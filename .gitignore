@@ -1,4 +1,6 @@
 /wt-*/
+# TokenEconomizer is a sibling checkout, not part of this repository.
+/TokenEconomizer/
 /.tokeneconomizer-venv/
 /.DS_Store
 __pycache__/
