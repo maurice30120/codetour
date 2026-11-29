@@ -1,5 +1,3 @@
-> **Memory interruption:** CodeTour no longer exposes or uses Knowledge or consolidation. A replacement in TokenEconomizer is planned but is not yet available; existing CodeTour knowledge is not migrated. Tour generation remains available.
-
 # CodeTour IA
 
 **Explore a codebase, understand a branch, and ask questions right beside the code.**
@@ -455,7 +453,6 @@ For real VS Code playback checks and screenshots, follow the
 [desktop smoke-test guide](test/vscode/README.md).
 
 - [CI and platform builds](docs/ci.md)
-- [Example Knowledge cards](docs/knowledge-exemple/README.md)
 - [Description renderer](packages/description-renderer/README.md)
 - [Changelog](CHANGELOG.md)
 - [Migration guide](MIGRATION.md)
