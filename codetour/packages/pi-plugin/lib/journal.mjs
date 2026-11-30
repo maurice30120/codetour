@@ -3,12 +3,12 @@ import path from "node:path";
 
 // The creation journal as the Pi hook reads it.
 //
-// `codetour create-project-tour` and `codetour create-changes-tour` append one
-// record per created Tour under `<workspace>/.tours/.log/creations/`
-// (DESIGN §3). A record carries the workspace, the created Tour, its creation
-// time and whatever session identity the creating process could observe; the
-// hook uses exactly those fields to decide whether a creation belongs to the
-// response it is closing.
+// `codetour create-project-tour`, `create-changes-tour` and `revise-tour` append
+// one record per written Tour under `<workspace>/.tours/.log/creations/`
+// (DESIGN §3). A record carries the workspace, the written Tour, its write
+// time, the `action` (`created` or `revised`) and whatever session identity the
+// creating process could observe; the hook uses exactly those fields to decide
+// whether a write belongs to the response it is closing.
 //
 // The journal is observability only: an unreadable, foreign or malformed entry
 // is a diagnostic, never a reason to report a Tour or to fail a response.
@@ -30,6 +30,14 @@ export const CREATION_RECORD_VERSION = 1;
 
 /** Records older than this can no longer be attributed (DESIGN §3). */
 export const CREATION_RECORD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The actions a record can name. A revision of an existing Tour writes
+ * `revised`; every other write creates it. The field is required of writers and
+ * optional to this reader, because records written before it existed carry no
+ * `action` and are all creations.
+ */
+export const CREATION_ACTIONS = ["created", "revised"];
 
 // The workspace spelling every comparison uses (ADR 0056). Node has *two*
 // realpath implementations with different answers on Windows: `realpathSync`
@@ -62,14 +70,15 @@ function creationDirectory(workspace) {
 
 /**
  * Whether a parsed entry is a creation record this build understands. Anything
- * else — another version, another writer, a truncated file — is foreign and is
- * never attributed.
+ * else — another version, another writer, an unknown `action`, a truncated file
+ * — is foreign and is never attributed.
  */
 export function isCreationRecord(value) {
   if (!value || typeof value !== "object") return false;
   const optionalString = candidate => candidate === null || typeof candidate === "string";
   return (
     value.version === CREATION_RECORD_VERSION &&
+    (value.action === undefined || CREATION_ACTIONS.includes(value.action)) &&
     typeof value.workspace === "string" &&
     value.workspace !== "" &&
     typeof value.tourPath === "string" &&
@@ -126,10 +135,10 @@ export async function readCreations(workspace, now = Date.now()) {
 }
 
 /**
- * The creations of this response: same workspace, same session identity, and
- * stamped inside the response window.
+ * The writes of this response — creations and revisions alike: same workspace,
+ * same session identity, and stamped inside the response window.
  *
- * A creation is attributed only when all three hold. Pi exposes no response
+ * A write is attributed only when all three hold. Pi exposes no response
  * identity, so the window is the `agent_start` instant and the settle instant;
  * a record without a session identity is never attributed, and a record that
  * predates the response belongs to an earlier one.
@@ -155,12 +164,27 @@ export function selectCreated(records, { workspace, sessionId, since, now = Date
   return selected.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
 }
 
-/** One line per attributed creation: its title and its absolute path. */
+/**
+ * The action of one record. A record written before `action` existed was a
+ * creation: every writer of that era only created Tours.
+ */
+function recordAction(record) {
+  return record.action ?? "created";
+}
+
+/**
+ * One line per attributed write: its title, its absolute path, and whether this
+ * response created or modified it.
+ */
 export function summaryLines(records) {
   if (!Array.isArray(records)) return [];
   return records
     .filter(isCreationRecord)
-    .map(record => `CodeTour: "${record.tourTitle}" (${record.tourPath})`);
+    .map(
+      record =>
+        `CodeTour: "${record.tourTitle}" (${record.tourPath}) — ` +
+        `${recordAction(record) === "revised" ? "modified" : "created"}`
+    );
 }
 
 const tokens = new Intl.NumberFormat("en-GB");

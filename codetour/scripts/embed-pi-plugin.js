@@ -33,6 +33,7 @@ for (const required of [
   "lib/journal.mjs",
   "lib/reader.mjs",
   "skills/codetour-generate/SKILL.md",
+  "skills/codetour-write/SKILL.md",
   "skills/codetour-generate/references/anchors.md",
   "skills/codetour-generate/references/mermaid.md",
   "skills/codetour-generate/references/project-tour.md",
