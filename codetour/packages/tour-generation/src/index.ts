@@ -1,12 +1,14 @@
-// Transport-free CodeTour creation rules.
+// Transport-free CodeTour creation and revision rules.
 //
-// A caller supplies the workspace to create in and the proposal it received;
-// the entry points validate, apply the Git, image, Mermaid and
-// workspace-confinement rules, write the Tour file atomically, and return the
-// outcome as a value. The command-line surface is the only consumer, so the
-// rules live here once instead of in each surface.
+// A caller supplies the workspace and the proposal it received; the entry
+// points validate, apply the Git, image, Mermaid and workspace-confinement
+// rules, write the Tour file atomically, and return the outcome as a value.
+// The command-line surface is the only consumer, so the rules live here once
+// instead of in each surface.
 
 export { createChangesTour, createProjectTour } from "./creation";
+export { reviseTour } from "./revision";
+export type { ReviseTourOptions, RevisedTour, RevisionResult } from "./revision";
 export {
   CREATIONS_DIRECTORY,
   CREATION_RECORD_VERSION,
