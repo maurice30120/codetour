@@ -32,7 +32,7 @@ A stable location in the codebase that associates a Tour step with the code or d
 _Avoid_: Pointer, target
 
 **Tour Generator**:
-An AI agent that analyzes a workspace and proposes a Project Tour or Changes Tour through the CodeTour generation skill and the local `codetour create-project-tour` / `create-changes-tour` commands.
+An AI agent that analyzes a workspace and proposes a Project Tour, a Changes Tour or a Tour Revision through the CodeTour generation and write skills and the local `codetour create-project-tour` / `create-changes-tour` / `revise-tour` commands.
 _Avoid_: MCP client, tour writer
 
 **Mermaid Diagram**:
@@ -63,7 +63,7 @@ The optional local text-to-speech rendering of the active Tour Step's descriptio
 _Avoid_: Voiceover, audio tour, TTS playback
 
 **Agent Plugin**:
-The versioned Agent Plugins 1.0 directory `packages/copilot-plugin/` (spec #223, ticket #228, ADR 0041; no server since ADR 0057): a `plugin.json` manifest with the Agent Plugins 1.0 `$schema`, Copilot components under `com.github.copilot/`, and a `skills/codetour-generate/SKILL.md` with its critical-review pack under `references/`. The standalone CodeTour CLI embeds and installs it. It declares that skill and the informative `agentStop` hook, not a server, not a second agent and not a model loop.
+The versioned Agent Plugins 1.0 directory `packages/copilot-plugin/` (spec #223, ticket #228, ADR 0041; no server since ADR 0057): a `plugin.json` manifest with the Agent Plugins 1.0 `$schema`, Copilot components under `com.github.copilot/`, and three skills — `codetour-generate` with its critical-review pack under `references/`, and `codetour-read` and `codetour-write` (spec #359). The standalone CodeTour CLI embeds and installs it. It declares those skills and the informative `agentStop` hook, not a server, not a second agent and not a model loop.
 _Avoid_: extension bundle, marketplace plugin, MCP declaration
 
 **Generation Run**:
@@ -71,11 +71,11 @@ One generation started by `/codetour generate` or by a plain request the agent a
 _Avoid_: session, task, generation attempt
 
 **Creation Journal**:
-The record the CLI appends after a successful write, one file per creation under `<workspace>/.tours/.log/creations/<createdAtMs>-<pid>-<rand>.json` (spec #320, DESIGN §3), carrying `version`, `workspace`, the absolute `tourPath`, `tourTitle`, `kind`, `at`, `sessionId`, `responseId` and `host`. It replaces the guarded Run State of the MCP era: it is written atomically, never appended to a shared file, pruned by readers after 24 hours of age, and it only describes what was created. Observability only: a failed journal write never fails or reports a failed creation.
+The record the CLI appends after a successful write, one file per write under `<workspace>/.tours/.log/creations/<createdAtMs>-<pid>-<rand>.json` (spec #320, DESIGN §3), carrying `version`, `workspace`, the absolute `tourPath`, `tourTitle`, `kind`, `action` (`created` or `revised`), `at`, `sessionId`, `responseId` and `host`. It replaces the guarded Run State of the MCP era: it is written atomically, never appended to a shared file, pruned by readers after 24 hours of age, and it describes what was created or revised. Readers accept a record without `action` as a creation (spec #359). Observability only: a failed journal write never fails or reports a failed write.
 _Avoid_: run state, hook cache, agent memory, transcript
 
 **Response Summary**:
-What the `agentStop` hook prints, on stderr, at the end of a response that created something (spec #320, DESIGN §4): the titles and paths of the Tours this response created and that the Creation Journal attributes to it, then at most one token reading for the response as a whole — `input`, `output`, `cache`, never per Tour and never counting cache twice. A reading whose scope is not exact is labelled approximate; an unavailable reading says unavailable, never zero. The summary is never a decision: it never blocks, never asks for a continuation and never changes the agent's exit status.
+What the `agentStop` hook prints, on stderr, at the end of a response that created or modified something (spec #320, DESIGN §4): the titles and paths of the Tours this response created or modified — each said as created or modified — and that the Creation Journal attributes to it, then at most one token reading for the response as a whole — `input`, `output`, `cache`, never per Tour and never counting cache twice. A reading whose scope is not exact is labelled approximate; an unavailable reading says unavailable, never zero. The summary is never a decision: it never blocks, never asks for a continuation and never changes the agent's exit status.
 _Avoid_: run telemetry claims, cost accounting, guard decision
 
 **Pre-Launch Report**:
