@@ -183,6 +183,12 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 
 ### Fixed
 
+- The one-line install works again from `main`: both documented URLs point at
+  the scripts where the workspace migration placed them
+  (`codetour/scripts/install-latest.sh` and `.ps1`). The scripts also install
+  the agent integrations non-interactively with `codetour --install all`
+  instead of the interactive picker, which fails when the script arrives
+  through `curl | sh` without a terminal.
 - A served generation prompt always states the run-identity contract: when no
   adapter identity exists, it says `runId` is optional and must be omitted
   rather than sent empty, and that consolidation closes through

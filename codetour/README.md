@@ -5,18 +5,21 @@
 **Install or update with one command.** The script detects your platform,
 downloads the VSIX that the Release workflow built and attached to the
 [latest GitHub release](https://github.com/maurice30120/codetour/releases), and
-installs it in VS Code; rerun it after each new release.
+installs it in VS Code. When the `codetour` CLI is on your `PATH`, it then runs
+`codetour --install all`, which adds the CodeTour agent integrations to the
+hosts this machine has (GitHub Copilot CLI, Pi). Rerun it after each new
+release.
 
 macOS, Linux, or Git Bash:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/maurice30120/codetour/main/scripts/install-latest.sh | sh
+curl -fsSL https://raw.githubusercontent.com/maurice30120/codetour/main/codetour/scripts/install-latest.sh | sh
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/maurice30120/codetour/main/scripts/install-latest.ps1 | iex
+irm https://raw.githubusercontent.com/maurice30120/codetour/main/codetour/scripts/install-latest.ps1 | iex
 ```
 
 The `main` URL tracks the latest stable release. From the `beta` branch, the
