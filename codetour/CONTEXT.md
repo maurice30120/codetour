@@ -1,6 +1,7 @@
 > CodeTour vocabulary only. The memory, Knowledge and research-harness terms this file used to define
 > described an engine CodeTour no longer has; they live in the TokenEconomizer repository
-> (`docs/archive-codetour-memory/glossary-memory-and-research.md`), as maurice30120/codetour#357 records.
+> (`docs/archive-codetour-memory/glossary-memory-and-research.md` on branch `chore/campagnes-codetour`,
+> commit `b065f5e`), as maurice30120/codetour#357 records.
 
 # AI-Generated Code Tours
 
