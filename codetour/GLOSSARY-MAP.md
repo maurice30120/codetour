@@ -10,4 +10,4 @@
 - **CONTEXT.md → GLOSSARY.md**: a Generation Run resolves and reports the Agent Profile that answered it, in the Response Summary's token reading. The reader vocabulary names the agents; the generation vocabulary names the run artefacts.
 - **No term is defined in both files.** A term belongs to exactly one context: the one whose work employs it. When a term is needed on both sides, the second context refers to it through its own vocabulary rather than restating it.
 
-The memory, Knowledge and research-harness vocabulary these files used to define belonged to an engine CodeTour no longer has; it now lives in the TokenEconomizer repository, under `docs/archive-codetour-memory/` on branch `chore/campagnes-codetour` (commit `b065f5e`), not on its `main`.
+The memory, Knowledge and research-harness vocabulary these files used to define belonged to an engine CodeTour no longer has; it was retired with that engine and is defined nowhere in this repository.
