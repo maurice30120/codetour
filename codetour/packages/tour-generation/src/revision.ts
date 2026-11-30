@@ -479,34 +479,40 @@ async function validateRevision(
   let stepDocuments: unknown[] = tour.steps;
   if (baseRef !== undefined && ref !== undefined) {
     const structural = validateSteps(tour.steps, ctx, { kind: "structure" });
-    const proposal: ValidatedProposal<ChangesParams> = {
-      ctx,
-      params: { baseRef, headRef: ref },
-      rawSteps: tour.steps,
-      steps: structural.steps ?? [],
-    };
-    let staged: StagedCommitAnchors;
-    try {
-      staged = await stageCommitAnchors(proposal, {
-        mergeBaseSha: baseRef,
-        includesLocalChanges: false,
-      });
-    } catch (error) {
-      // A stored commit that no longer resolves is an unreadable Git state, not
-      // an invalid proposal: the caller reports it as an IO failure.
-      throw new Error(
-        `Unable to validate the Tour against commit ${ref} (base ${baseRef}): ${(error as Error).message}`
+    issues.push(...structural.issues);
+    // The commit anchors can only be staged against structurally valid steps:
+    // with an invalid step, staging would add misleading "could not be read"
+    // issues on top of the real one.
+    if (structural.issues.length === 0) {
+      const proposal: ValidatedProposal<ChangesParams> = {
+        ctx,
+        params: { baseRef, headRef: ref },
+        rawSteps: tour.steps,
+        steps: structural.steps ?? [],
+      };
+      let staged: StagedCommitAnchors;
+      try {
+        staged = await stageCommitAnchors(proposal, {
+          mergeBaseSha: baseRef,
+          includesLocalChanges: false,
+        });
+      } catch (error) {
+        // A stored commit that no longer resolves is an unreadable Git state,
+        // not an invalid proposal: the caller reports it as an IO failure.
+        throw new Error(
+          `Unable to validate the Tour against commit ${ref} (base ${baseRef}): ${(error as Error).message}`
+        );
+      }
+      issues.push(...staged.issues);
+      steps = staged.steps;
+      // A step the proposal supplied is decorated exactly as a Changes Tour is
+      // created: the reader opens the diff of the stored comparison. A step it
+      // did not describe keeps the document the file holds, so a revision of one
+      // step changes one step.
+      stepDocuments = tour.steps.map((step) =>
+        tour.proposed.has(step) ? decorateDiffStep(step, staged.renames) : step
       );
     }
-    issues.push(...staged.issues);
-    steps = staged.steps;
-    // A step the proposal supplied is decorated exactly as a Changes Tour is
-    // created: the reader opens the diff of the stored comparison. A step it did
-    // not describe keeps the document the file holds, so a revision of one step
-    // changes one step.
-    stepDocuments = tour.steps.map((step) =>
-      tour.proposed.has(step) ? decorateDiffStep(step, staged.renames) : step
-    );
   } else {
     const validated = validateSteps(tour.steps, ctx);
     issues.push(...validated.issues);
