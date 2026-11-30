@@ -124,7 +124,7 @@ export type AnchorSource =
   | { kind: "structure" }
   | { kind: "commit"; anchors: ReadonlyMap<string, CommitAnchor> };
 
-function isPlainObject(value: unknown): value is RawObject {
+export function isPlainObject(value: unknown): value is RawObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

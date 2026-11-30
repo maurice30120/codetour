@@ -4,12 +4,14 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 import { validateCodetourTour } from "./codetour-schema";
 import { createContext } from "./context";
+import { failure, serializeTour, stepLimitWarnings } from "./creation";
 import { normalizeSlashes } from "./git";
 import { tourImageDirectoryName, validateImageDescriptions } from "./image-validation";
 import { recordCreation } from "./journal";
 import { validateMermaidDescriptions } from "./mermaid-validation";
 import { OutputPathError, writeTourAtomic } from "./persistence";
 import { StagedCommitAnchors, ValidatedProposal, stageCommitAnchors } from "./proposal-validation";
+import { schemaIssues } from "./revalidation";
 import {
   ChangesParams,
   CreationFailure,
@@ -20,7 +22,7 @@ import {
   WorkspaceContext,
 } from "./types";
 import {
-  MAX_RECOMMENDED_STEPS,
+  isPlainObject,
   orientationStepWarnings,
   validateProjectParams,
   validateSteps,
@@ -83,19 +85,6 @@ export interface RevisedTour {
 }
 
 export type RevisionResult = RevisedTour | CreationFailure;
-
-function failure(code: string, message: string, issues?: Issue[]): CreationFailure {
-  return {
-    ok: false,
-    code,
-    message,
-    ...(issues && issues.length > 0 ? { issues } : {}),
-  };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isStepIndex(value: unknown, stepCount: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < stepCount;
@@ -260,6 +249,12 @@ interface MergedTour {
   /** The current Tour with the proposed edits applied, before validation. */
   document: Record<string, unknown>;
   steps: unknown[];
+  /**
+   * The final step documents the proposal supplied, updated or inserted. The
+   * other final steps are the very documents the current file holds, so a step
+   * the user did not ask about is never rewritten (spec #359 US11).
+   */
+  proposed: ReadonlySet<unknown>;
 }
 
 // Merge the partial proposal over the current raw Tour. Only the fields the
@@ -295,7 +290,7 @@ function mergeProposal(
     return invalid(issues);
   }
 
-  const steps = applyEdits(currentSteps, updates, removals, insertions);
+  const { steps, proposed } = applyEdits(currentSteps, updates, removals, insertions);
   if (steps.length === 0) {
     return {
       ok: false,
@@ -314,7 +309,7 @@ function mergeProposal(
       },
     ]);
   }
-  return { ok: true, tour: { document, steps } };
+  return { ok: true, tour: { document, steps, proposed } };
 }
 
 // `updateSteps`: the whole step at a current index, replacing what the file
@@ -416,23 +411,36 @@ function readInsertions(raw: unknown, stepCount: number, issues: Issue[]): Inser
 }
 
 // Application order: replace updated steps, drop removed steps, then insert. An
-// insertion anchored after a removed step keeps the place that step had.
+// insertion anchored after a removed step keeps the place that step had. The
+// returned set records which documents came from the proposal, by identity.
 function applyEdits(
   currentSteps: unknown[],
   updates: ReadonlyMap<number, unknown>,
   removals: ReadonlySet<number>,
   insertions: Insertions
-): unknown[] {
+): { steps: unknown[]; proposed: Set<unknown> } {
+  const proposed = new Set<unknown>(insertions.start);
   const steps: unknown[] = [...insertions.start];
   for (let index = 0; index < currentSteps.length; index++) {
     if (!removals.has(index)) {
       const updated = updates.get(index);
-      steps.push(updated === undefined ? currentSteps[index] : updated);
+      if (updated === undefined) {
+        steps.push(currentSteps[index]);
+      } else {
+        steps.push(updated);
+        proposed.add(updated);
+      }
     }
-    steps.push(...(insertions.after.get(index) ?? []));
+    for (const inserted of insertions.after.get(index) ?? []) {
+      steps.push(inserted);
+      proposed.add(inserted);
+    }
   }
-  steps.push(...insertions.append);
-  return steps;
+  for (const appended of insertions.append) {
+    steps.push(appended);
+    proposed.add(appended);
+  }
+  return { steps, proposed };
 }
 
 interface ValidatedRevision {
@@ -468,7 +476,8 @@ async function validateRevision(
   issues.push(...validateImageDescriptions(tour.document, ctx, tourName));
 
   let steps: TourStep[] = [];
-  let stepDocuments: unknown[] = tour.steps;  if (baseRef !== undefined && ref !== undefined) {
+  let stepDocuments: unknown[] = tour.steps;
+  if (baseRef !== undefined && ref !== undefined) {
     const structural = validateSteps(tour.steps, ctx, { kind: "structure" });
     const proposal: ValidatedProposal<ChangesParams> = {
       ctx,
@@ -491,9 +500,13 @@ async function validateRevision(
     }
     issues.push(...staged.issues);
     steps = staged.steps;
-    // Decorate every step that anchors a file, exactly as a Changes Tour is
-    // created: the reader opens the diff of the stored comparison.
-    stepDocuments = tour.steps.map((step) => decorateDiffStep(step, staged.renames));
+    // A step the proposal supplied is decorated exactly as a Changes Tour is
+    // created: the reader opens the diff of the stored comparison. A step it did
+    // not describe keeps the document the file holds, so a revision of one step
+    // changes one step.
+    stepDocuments = tour.steps.map((step) =>
+      tour.proposed.has(step) ? decorateDiffStep(step, staged.renames) : step
+    );
   } else {
     const validated = validateSteps(tour.steps, ctx);
     issues.push(...validated.issues);
@@ -532,15 +545,6 @@ function decorateDiffStep(step: unknown, renames: ReadonlyMap<string, string>): 
   };
 }
 
-function schemaIssues(
-  errors: ReadonlyArray<{ instancePath?: string; message?: string }>
-): Issue[] {
-  return errors.map((error) => ({
-    path: error.instancePath || "$",
-    message: error.message ?? "does not satisfy the CodeTour schema",
-  }));
-}
-
 function reportUnknownFields(
   raw: Record<string, unknown>,
   allowed: readonly string[],
@@ -569,19 +573,6 @@ function canonicalJson(value: unknown): string {
   );
 }
 
-// Non-blocking warning when a Tour exceeds fifteen steps.
-function stepLimitWarnings(steps: TourStep[]): Warning[] {
-  if (steps.length <= MAX_RECOMMENDED_STEPS) {
-    return [];
-  }
-  return [
-    {
-      code: "STEP_LIMIT_EXCEEDED",
-      message: `The tour has ${steps.length} steps; the recommended maximum is ${MAX_RECOMMENDED_STEPS}.`,
-    },
-  ];
-}
-
 async function persistTour(
   ctx: WorkspaceContext,
   tourPath: string,
@@ -596,8 +587,4 @@ async function persistTour(
     throw error;
   }
   return null;
-}
-
-function serializeTour(tour: Record<string, unknown>): string {
-  return JSON.stringify(tour, null, 2) + "\n";
 }

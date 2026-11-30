@@ -61,7 +61,10 @@ function surfaceName(kind: TourKind, options: CreateTourOptions): string {
   return options.surface ?? `create-${kind}-tour`;
 }
 
-function failure(code: string, message: string, issues?: CreationFailure["issues"]): CreationFailure {
+// A refusal the caller reads as a value: the code it reacts to, the message it
+// shows and the issues the proposal has to correct. Shared with the revision
+// rules, which refuse in exactly the same shape.
+export function failure(code: string, message: string, issues?: CreationFailure["issues"]): CreationFailure {
   return {
     ok: false,
     code,
@@ -352,8 +355,9 @@ async function changesTour(
   };
 }
 
-// Non-blocking warning when a Tour exceeds fifteen steps.
-function stepLimitWarnings(steps: TourStep[]): Warning[] {
+// Non-blocking warning when a Tour exceeds fifteen steps. Shared with the
+// revision rules, whose merged Tour is held to the same limit.
+export function stepLimitWarnings(steps: TourStep[]): Warning[] {
   if (steps.length <= MAX_RECOMMENDED_STEPS) {
     return [];
   }
@@ -453,6 +457,6 @@ async function defaultChangesTitle(
   return `Changes at ${headRef.slice(0, 7)}`;
 }
 
-function serializeTour(tour: TourFile): string {
+export function serializeTour(tour: object): string {
   return JSON.stringify(tour, null, 2) + "\n";
 }
