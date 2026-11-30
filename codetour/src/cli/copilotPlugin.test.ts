@@ -143,7 +143,9 @@ test("the installed plugin totals exactly the declared components", () => {
       "skills/codetour-generate/references/mermaid.md",
       "skills/codetour-generate/references/project-tour.md",
       "skills/codetour-generate/references/upstream-LICENSE.txt",
-      "skills/codetour-generate/references/upstream-code-review.md"
+      "skills/codetour-generate/references/upstream-code-review.md",
+      "skills/codetour-read/SKILL.md",
+      "skills/codetour-write/SKILL.md"
     ]
   );
 });

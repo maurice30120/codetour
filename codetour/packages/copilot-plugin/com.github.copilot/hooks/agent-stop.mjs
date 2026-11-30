@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   canonicalWorkspace,
+  creationAction,
   isReported,
   listCreations,
   markReported,
@@ -10,7 +11,8 @@ import {
   summarizeUsage
 } from "../lib/run-log.mjs";
 
-// Copilot `agentStop` summary: what this response created, and what it cost.
+// Copilot `agentStop` summary: what this response created or modified, and what
+// it cost.
 //
 // Purely informative. The hook writes its summary to stderr, answers `{}` on
 // stdout whatever happens, and exits 0: it never blocks, never asks for a
@@ -20,10 +22,12 @@ import {
 // CLI appends to after a successful write (`<workspace>/.tours/.log/creations/`)
 // and the session transcript the Copilot CLI owns (`transcriptPath`). A Tour is
 // reported only when the attribution is established: same workspace, same
-// `sessionId` as the payload, created inside this response — the window between
-// the last `user.message` and the stop — and not in the future. A creation
+// `sessionId` as the payload, written inside this response — the window between
+// the last `user.message` and the stop — and not in the future. A record
 // without a session identity, or one the transcript cannot place, is never
-// guessed into the summary.
+// guessed into the summary. Each reported Tour says whether this response
+// created it or modified it (spec #359); a record written before revisions
+// carried an action still reports as created.
 //
 // The token reading is one per response, for the response as a whole: no Tour is
 // given a share it cannot have. `inputTokens` already includes the cache reads
@@ -33,7 +37,7 @@ import {
 // silent.
 //
 // Silences: no payload, a hook-triggered re-entry, an unusable workspace, no
-// session identity, no response boundary, and no attributed creation. Every
+// session identity, no response boundary, and no attributed record. Every
 // failure is a diagnostic on stderr, never a decision.
 
 const MAX_INPUT_BYTES = 1024 * 1024;
@@ -98,6 +102,27 @@ function tourPathOf(record, workspace) {
   return path.isAbsolute(record.tourPath) ? record.tourPath : path.resolve(workspace, record.tourPath);
 }
 
+// A revision is announced as "modified": the user's Tour changed, it was not
+// created. The journal action and the wording are not the same vocabulary.
+const ACTION_LABELS = { created: "created", revised: "modified" };
+const ACTION_ORDER = ["created", "revised"];
+
+// "1 Tour created, 1 Tour modified in this response": only the actions the
+// response really took are named, and each count carries its own noun, so a
+// response of creations only reads as it always did.
+function responseLine(records, approximate) {
+  const counts = new Map(ACTION_ORDER.map(action => [action, 0]));
+  for (const record of records) {
+    const action = creationAction(record);
+    counts.set(action, counts.get(action) + 1);
+  }
+  const parts = ACTION_ORDER.filter(action => counts.get(action) > 0).map(action => {
+    const count = counts.get(action);
+    return `${count} ${count === 1 ? "Tour" : "Tours"} ${ACTION_LABELS[action]}`;
+  });
+  return `${parts.join(", ")} in this response${approximate}`;
+}
+
 async function workspaceRealPath(cwd) {
   if (typeof cwd !== "string" || !cwd) return undefined;
   try {
@@ -150,9 +175,11 @@ async function reportResponse(input) {
   if (own.length === 0) return;
 
   const approximate = window.approximate ? " (approximate)" : "";
-  report(`${own.length} ${own.length === 1 ? "Tour" : "Tours"} created in this response${approximate}`);
+  report(responseLine(own, approximate));
   for (const record of own) {
-    report(`"${record.tourTitle}" — ${tourPathOf(record, workspace)}`);
+    report(
+      `"${record.tourTitle}" — ${tourPathOf(record, workspace)} — ${ACTION_LABELS[creationAction(record)]}`
+    );
   }
   report(usageLine(summarizeUsage(window.usageRecords), window.approximate));
   if (!(await markReported(workspace, sessionId, window.fromMs))) {
