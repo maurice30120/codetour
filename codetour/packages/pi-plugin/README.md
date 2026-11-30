@@ -57,9 +57,10 @@ what a command line does not say, the skill asks for in free text.
 - **`/codetour-read [title]`** reads a Tour in this terminal. It resolves the
   Tour by title, or lists the workspace Tours and lets you pick one when it does
   not know which; a single Tour opens directly, and a workspace with none says
-  `No CodeTours found in this workspace.` The reader plays in the session's own
-  terminal — never an independent window — and `q` returns to Pi. A session
-  without a TTY (print or JSON mode) is handed the exact command to run instead.
+  `No CodeTours found in this workspace. Create one with /codetour-write.` The
+  reader plays in the session's own terminal — never an independent window — and
+  `q` returns to Pi. A session without a TTY (print or JSON mode) is handed the
+  exact command to run instead.
 - **`/codetour-write [request]`** delivers
   `/skill:codetour-write [codetour-cli=[…]] [request=…]` to the agent: the skill
   decides whether the request creates or revises a Tour, and a revision shows a

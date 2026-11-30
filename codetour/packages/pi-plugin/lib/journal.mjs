@@ -166,9 +166,12 @@ export function selectCreated(records, { workspace, sessionId, since, now = Date
 
 /**
  * The action of one record. A record written before `action` existed was a
- * creation: every writer of that era only created Tours.
+ * creation: every writer of that era only created Tours. Only call it on a
+ * record `isCreationRecord` accepted. The Copilot hook keeps the same rule in
+ * `creationAction` (`packages/copilot-plugin/com.github.copilot/lib/run-log.mjs`)
+ * and the two may not disagree (`test/journal-parity.test.mjs`).
  */
-function recordAction(record) {
+export function creationAction(record) {
   return record.action ?? "created";
 }
 
@@ -183,7 +186,7 @@ export function summaryLines(records) {
     .map(
       record =>
         `CodeTour: "${record.tourTitle}" (${record.tourPath}) — ` +
-        `${recordAction(record) === "revised" ? "modified" : "created"}`
+        `${creationAction(record) === "revised" ? "modified" : "created"}`
     );
 }
 

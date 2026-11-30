@@ -16,11 +16,13 @@ const READERS = [
   {
     name: "copilot-plugin lib/run-log.mjs",
     isCreationRecord: copilotJournal.isCreationRecord,
+    creationAction: copilotJournal.creationAction,
     list: (workspace, now) => copilotJournal.listCreations(workspace, now),
   },
   {
     name: "pi-plugin lib/journal.mjs",
     isCreationRecord: piJournal.isCreationRecord,
+    creationAction: piJournal.creationAction,
     list: (workspace, now) => piJournal.readCreations(workspace, now),
   },
 ];
@@ -168,6 +170,20 @@ test("both journal copies classify every record shape the same way", () => {
       ).join(", ")})`
     );
     assert.equal(verdicts[0], fixture.isCreationRecord, fixture.label);
+  }
+  // The action a record reports is one rule too: a record written before
+  // `action` existed reports the creation it was, and a revision reports the
+  // revision. Neither copy may invent a third answer.
+  for (const fixture of FIXTURES) {
+    const actions = READERS.map(reader => reader.creationAction(fixture.record));
+    assert.deepEqual(
+      new Set(actions).size,
+      1,
+      `${fixture.label}: the two copies disagree (${READERS.map(
+        (reader, index) => `${reader.name}=${actions[index]}`
+      ).join(", ")})`
+    );
+    assert.equal(actions[0], fixture.record.action ?? "created", fixture.label);
   }
 });
 

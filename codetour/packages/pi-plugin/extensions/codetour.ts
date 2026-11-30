@@ -225,7 +225,11 @@ async function readTour(pi: ExtensionAPI, ctx: ExtensionContext, title: string) 
     selected = await resolve([`--internal-resolve-tour=${title}`]);
   } else {
     const tours: DiscoveredTour[] = await resolve(["--internal-list-tours"]);
-    if (tours.length === 0) throw new Error("No CodeTours found in this workspace.");
+    if (tours.length === 0) {
+      throw new Error(
+        "No CodeTours found in this workspace. Create one with /codetour-write."
+      );
+    }
     const labels = tours.map((tour, index) => `${index + 1}. ${tour.title}`);
     const choice = tours.length === 1 ? labels[0] : await ctx.ui.select("Select a CodeTour", labels);
     if (choice === undefined) return;
