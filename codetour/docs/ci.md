@@ -6,9 +6,10 @@ They run `npm ci` for the root, `packages/description-renderer` and
 the npm test and packaging scripts.
 
 The Test workflow runs for pull requests and for pushes to the default branch.
-Its matrix runs the compiled, renderer, script, package and standalone suites on
-Linux, macOS and Windows. These builds verify the VSIX but do not retain it as
-an Actions artifact.
+Its matrix runs the compiled, renderer, script and package suites on Linux,
+macOS and Windows, plus the standalone suite on macOS and Windows (the
+standalone packager has no Linux runtime). These builds verify the VSIX but do
+not retain it as an Actions artifact.
 
 To download an installable VSIX, publish a GitHub release. The Release workflow
 checks out its tag, packages each platform and attaches the VSIX files to that

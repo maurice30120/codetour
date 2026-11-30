@@ -48,7 +48,28 @@ function run(cwd: string, args: string[], overrides: Record<string, string> = {}
 // answers the picker. A host without `python3` skips the run.
 const ptyDriver = path.resolve(__dirname, "../../../test/agent-picker-pty.py");
 const python = spawnSync("python3", ["--version"], { encoding: "utf8" });
-const ptySkip = python.status === 0 ? false : "python3 is not available for a pseudo-terminal run";
+const ptySkip = process.platform === "win32"
+  ? "the pseudo-terminal driver needs termios, which Windows does not provide"
+  : python.status === 0 ? false : "python3 is not available for a pseudo-terminal run";
+
+// The host CLIs are not installed on CI runners. These stubs answer the probes
+// --agents and --doctor use, so a test about CodeTour's own installation state
+// does not depend on a host being present.
+function fakeHostPath(workspace: string): string {
+  const bin = path.join(workspace, "host-bin");
+  mkdirSync(bin, { recursive: true });
+  const stubs: Record<string, string> = {
+    copilot: "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'GitHub Copilot CLI 1.0.106'; fi\nexit 0\n",
+    pi: "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '0.1.0'; fi\nexit 0\n",
+    code: "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '1.101.0'; fi\nif [ \"$1\" = \"--list-extensions\" ]; then exit 0; fi\nexit 0\n"
+  };
+  for (const [name, content] of Object.entries(stubs)) {
+    const file = path.join(bin, name);
+    writeFileSync(file, content);
+    chmodSync(file, 0o755);
+  }
+  return bin + path.delimiter + (process.env.PATH ?? "");
+}
 
 // Answer the picker at a real terminal: the transcript carries both the
 // offered list and the outcome of the install.
@@ -300,34 +321,37 @@ test("a host that cannot host the integration is reported incompatible and insta
   }
 });
 
-test("the agent diagnostics report a missing plugin and a legacy duplicate", () => {
+test("the agent diagnostics report a missing plugin and a legacy duplicate", {
+  skip: process.platform === "win32"
+}, () => {
   const workspace = temporaryDirectory("codetour-plugin-status-");
+  const pathWithHosts = fakeHostPath(workspace);
   try {
-    assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
+    assert.equal(run(workspace, ["--install", "copilot"], { PATH: pathWithHosts }).status, 0);
     rmSync(pluginDirectory(workspace), { recursive: true, force: true });
 
     // With the retired adapter gone, a machine without the plugin holds
     // nothing CodeTour owns: the honest state is `not-installed`, with the
     // command that installs it.
-    const agents = run(workspace, ["--agents"]);
+    const agents = run(workspace, ["--agents"], { PATH: pathWithHosts });
     assert.equal(agents.status, 0, agents.stderr);
     assert.match(agents.stdout, /copilot\tGitHub Copilot CLI/);
     assert.match(agents.stdout, /pi\tPi coding agent/);
     assert.match(agents.stdout, /not-installed/);
     assert.match(agents.stdout, /Run 'codetour --install copilot' to install it/);
-    assert.match(run(workspace, ["--doctor"]).stdout, /^copilot: not-installed\. /m);
+    assert.match(run(workspace, ["--doctor"], { PATH: pathWithHosts }).stdout, /^copilot: not-installed\. /m);
 
-    assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
+    assert.equal(run(workspace, ["--install", "copilot"], { PATH: pathWithHosts }).status, 0);
     const file = path.join(workspace, "mcp-config.json");
     writeFileSync(file, JSON.stringify({ mcpServers: { codetour: { type: "local", command: "codetour", args: ["mcp"], tools: ["*"] } } }, null, 2) + "\n");
-    const drifted = run(workspace, ["--agents"]);
+    const drifted = run(workspace, ["--agents"], { PATH: pathWithHosts });
     assert.equal(drifted.status, 0, drifted.stderr);
     assert.match(drifted.stdout, /outdated/);
     assert.match(drifted.stdout, /retired 'codetour' MCP server this CLI registered/);
-    const repaired = run(workspace, ["--install", "copilot"]);
+    const repaired = run(workspace, ["--install", "copilot"], { PATH: pathWithHosts });
     assert.equal(repaired.status, 0, repaired.stderr);
     assert.equal(mcpConfig(workspace).mcpServers!.codetour, undefined);
-    assert.match(run(workspace, ["--doctor"]).stdout, /^copilot: installed\. /m);
+    assert.match(run(workspace, ["--doctor"], { PATH: pathWithHosts }).stdout, /^copilot: installed\. /m);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
@@ -493,7 +517,9 @@ test("an uninstall of the Pi package migrates the retired surfaces too", () => {
   }
 });
 
-test("--doctor reports the leftovers it cannot remove and their manual command", () => {
+test("--doctor reports the leftovers it cannot remove and their manual command", {
+  skip: process.platform === "win32"
+}, () => {
   const workspace = temporaryDirectory("codetour-doctor-retired-");
   const bin = path.join(workspace, "bin");
   mkdirSync(bin);

@@ -21,6 +21,11 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
         suite: [compiled, renderer, scripts, package, standalone]
+        # The standalone packager builds a Node runtime for darwin and win32
+        # only: there is no Linux artifact to verify.
+        exclude:
+          - os: ubuntu-latest
+            suite: standalone
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
