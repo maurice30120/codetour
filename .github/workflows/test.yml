@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         suite: [compiled, renderer, scripts, package, standalone]
         # The standalone packager builds a Node runtime for darwin and win32
         # only: there is no Linux artifact to verify.
@@ -62,3 +62,40 @@ jobs:
         if: matrix.suite == 'standalone'
         run: npm run test:standalone
 
+  # The hosted macOS runner pool only gives this repository one runner at a
+  # time; five parallel macOS jobs queue past the 15-minute acquisition limit
+  # and are cancelled. One job runs every suite on that single runner instead.
+  test-macos:
+    defaults:
+      run:
+        working-directory: codetour
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: codetour/.nvmrc
+      - name: Install pinned npm
+        run: npm install --global npm@12.0.1
+        working-directory: ${{ runner.temp }}
+      - name: Verify toolchain
+        run: node --version && npm --version
+      - run: npm ci
+      - run: npm ci --prefix packages/description-renderer
+      - run: npm ci --prefix packages/tour-generation
+      - name: Build application
+        run: npm run build
+      - name: Sync renderer dependency
+        run: node scripts/sync-renderer-dep.js
+      - name: Compiled tests
+        run: npx tsc -p tsconfig.test.json && node scripts/run-compiled-tests.js dist/test
+      - name: Renderer tests
+        run: npm test --prefix packages/description-renderer
+      - name: Script tests
+        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs
+      - name: Package extension
+        run: npm run package
+      - name: Test standalone distribution
+        run: npm run test:standalone
