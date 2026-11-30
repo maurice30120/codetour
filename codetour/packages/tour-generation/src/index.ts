@@ -13,7 +13,12 @@ export {
   creationIdentity,
   recordCreation,
 } from "./journal";
-export type { CreationIdentity, CreationRecord, CreationRecordInput } from "./journal";
+export type {
+  CreationIdentity,
+  CreationRecord,
+  CreationRecordInput,
+  JournalAction,
+} from "./journal";
 export { createContext, selectContext } from "./context";
 export {
   changedFiles,
