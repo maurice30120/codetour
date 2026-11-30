@@ -39,7 +39,9 @@ for (const required of [
   "skills/codetour-generate/references/changes-tour-critical.md",
   "skills/codetour-generate/references/codetour-adaptation.md",
   "skills/codetour-generate/references/upstream-code-review.md",
-  "skills/codetour-generate/references/upstream-LICENSE.txt"
+  "skills/codetour-generate/references/upstream-LICENSE.txt",
+  "skills/codetour-read/SKILL.md",
+  "skills/codetour-write/SKILL.md"
 ]) {
   if (!files.includes(required)) {
     throw new Error(`The Copilot plugin is missing ${required} in ${sourceDir}.`);
