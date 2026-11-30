@@ -19,7 +19,10 @@ export interface Revalidation {
   warnings: Warning[];
 }
 
-function schemaIssues(errors: ReadonlyArray<{ instancePath?: string; message?: string }>): Issue[] {
+/** The schema errors as the issues a caller reports, path and message each. */
+export function schemaIssues(
+  errors: ReadonlyArray<{ instancePath?: string; message?: string }>
+): Issue[] {
   return errors.map(error => ({
     path: error.instancePath || "$",
     message: error.message ?? "does not satisfy the CodeTour schema",

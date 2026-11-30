@@ -2,19 +2,29 @@
 
 CodeTour integrates with GitHub Copilot CLI through one Agent Plugins 1.0
 directory, [`packages/copilot-plugin/`](../packages/copilot-plugin/README.md).
-It ships two surfaces and no server:
+It ships three skills and one informative hook, and no server:
 
-- the `codetour-generate` skill, which explores the workspace and creates the
-  Tour with the local `codetour` CLI (`create-project-tour` /
-  `create-changes-tour`), with the critical-review pack it must read for a
-  critical Changes Tour in `skills/codetour-generate/references/`;
+- the `codetour-generate` skill, behind `/codetour-generate`, which explores the
+  workspace and creates the Tour with the local `codetour` CLI
+  (`create-project-tour` / `create-changes-tour`), with the critical-review pack
+  it must read for a critical Changes Tour in
+  `skills/codetour-generate/references/`;
+- the `codetour-write` skill, behind `/codetour-write <request>`, which decides
+  between a creation and a revision of an existing Tour: a revision previews
+  with `codetour revise-tour --dry-run` and writes only after the user approves
+  that preview, with the fingerprint the preview returned;
+- the `codetour-read` skill, behind `/codetour-read`, which lists the workspace
+  Tours and hands the user the exact `codetour "<title>"` command to launch;
 - an informative `agentStop` hook, which reports at the end of a response the
-  Tours that response created and one token reading, and never blocks.
+  Tours that response created or modified and one token reading, and never
+  blocks.
 
 The MCP server this plugin used to declare, the `/codetour` extension it used to
 be installed with, and the `mcp.json` that launched them are gone (ADR 0057).
-Generation is one CLI invocation, so the plugin needs no transport, and reading
-a Tour is the CLI's own job.
+Generation and revision are one CLI invocation each, so the plugin needs no
+transport. Reading is a hand-over, not a server call: an agent session cannot
+open an interactive reader itself, so `codetour-read` prints the command for the
+user's own shell and VS Code is never opened (spec #359).
 
 ## Install
 
@@ -57,14 +67,23 @@ and `copilot skill list` are the inspection surfaces.
 Start `copilot --experimental` in a trusted Git worktree, with extension mode
 set to Load Only or Load & Augment. GitHub's extension API remains experimental.
 
-## Generate in a session
+## Generate or revise in a session
 
 Invoke the skill directly, or ask for a Tour in plain language:
 
 ```text
-/codetour-generate type=project Explique le flux de paiement
+/codetour-write Explique le flux de paiement
+/codetour-write Ajoute une étape sur les remboursements
 /codetour-generate type=changes reviewMode=critical Revue de ma branche
 ```
+
+A `/codetour-write` request is the whole command line: the skill decides whether
+the request creates a Tour or revises an existing one, and asks in the user's
+language, in free text, only for what the request does not say. Nothing is
+defaulted silently and no menu is shown. A creation announces the new Tour and
+stops; a revision shows a preview and writes nothing until the user approves
+that exact preview. The `/codetour-generate` skill keeps its own choices
+(`type`, `reviewMode`) and is the direct route to a creation.
 
 The skill resolves the choices it is missing (Project or Changes; neutral or
 critical for a Changes Tour), explores the workspace, and hands one JSON
@@ -73,6 +92,7 @@ proposal to the installed CLI from the workspace root:
 ```sh
 codetour create-project-tour --workspace "<absolute workspace root>" --proposal -
 codetour create-changes-tour --workspace "<absolute workspace root>" --proposal -
+codetour revise-tour --workspace "<absolute workspace root>" --tour "<id or path>" --proposal - --dry-run
 ```
 
 The CLI validates the proposal, writes the `.tour` file atomically and answers
@@ -91,15 +111,17 @@ not to open that pack. See [the critical review skill](critical-review-skill.md)
 
 ## Read a Tour
 
-Reading is the standalone CLI:
+Reading starts from `/codetour-read`: the skill lists the workspace Tours and
+answers with the exact command to launch at the workspace root, because the
+agent session cannot take over an interactive reader. The CLI is the reader:
 
 ```sh
 codetour "My Tour"                     # interactive terminal reader
 codetour "My Tour" --renderer html     # browser page
-codetour --internal-open-vscode "<tour path>"
 ```
 
-The terminal reader paints the terminal it is given. In a Copilot session the
+That hand-over never opens VS Code and never starts reading at a chosen step
+(spec #359). The terminal reader paints the terminal it is given. In a Copilot session the
 hook command is the only CodeTour process the host starts, so a reading happens
 in the user's shell, not inside the session. The probe of the previous release's
 terminal handoff is recorded below as a verified limit rather than a route: the

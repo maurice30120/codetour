@@ -1,12 +1,16 @@
 # Plugin CI and downloads
 
 Both workflows use Node.js 24.18.0 (from `.nvmrc`) and npm 12.0.1.
-They run `npm ci` for the root and both packages using committed
-`package-lock.json` files, then run the npm test and packaging scripts.
+They run `npm ci` for the root, `packages/description-renderer` and
+`packages/tour-generation` using committed `package-lock.json` files, then run
+the npm test and packaging scripts.
 
-The Test workflow runs on every push and pull request. It runs the tests and
-packages the VS Code extension for Linux, macOS and Windows. These builds verify
-the VSIX but do not retain it as an Actions artifact.
+The Test workflow runs for pull requests and for pushes to the default branch.
+Linux and Windows run the compiled, renderer, script, package and standalone
+suites as a matrix (the standalone packager has no Linux runtime). The macOS
+suites share one hosted runner and run sequentially, because the macOS pool
+only gives this repository one runner at a time. These builds verify the VSIX
+but do not retain it as an Actions artifact.
 
 To download an installable VSIX, publish a GitHub release. The Release workflow
 checks out its tag, packages each platform and attaches the VSIX files to that

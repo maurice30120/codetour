@@ -8,17 +8,14 @@ function fail(message) {
 }
 
 function extract(artifact, destination) {
+  // Windows runners ship bsdtar, which reads the VSIX (a zip) directly. The
+  // PowerShell Expand-Archive path failed on the Windows runner's .NET
+  // overloads, so the extraction uses the same tool the standalone packager
+  // already relies on.
   const result = process.platform === "win32"
-    ? spawnSync(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `Expand-Archive -LiteralPath '${artifact.replace(/'/gu, "''")}' -DestinationPath '${destination.replace(/'/gu, "''")}' -Force`
-        ],
-        { stdio: "inherit" }
-      )
+    ? spawnSync("tar", ["-xf", artifact, "-C", destination], {
+        stdio: "inherit"
+      })
     : spawnSync("unzip", ["-q", "-o", artifact, "-d", destination], {
         stdio: "inherit"
       });

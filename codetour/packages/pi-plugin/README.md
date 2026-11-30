@@ -18,65 +18,91 @@ instead of whatever `codetour` happens to be on `PATH`.
 | Path | Role |
 | --- | --- |
 | `package.json` | Pi package manifest (`pi.extensions`, `pi.skills`, peer dependency on the host). |
-| `extensions/codetour.ts` | `/codetour` (generate or read a Tour) and the end-of-response report: the Tours the response created, then its token reading. |
-| `lib/journal.mjs` | Reads the creation journal and attributes a creation to a response; the token reading and the summary lines. |
-| `lib/reader.mjs` | The end-of-generation opening dialogue: the real interactive reader (terminal) or the Tour at its active step (VS Code). |
+| `extensions/codetour.ts` | `/codetour-read`, `/codetour-write`, the legacy `/codetour` forms, and the end-of-response report: the Tours the response created or modified, then its token reading. |
+| `lib/journal.mjs` | Reads the creation journal and attributes a write to a response; the token reading and the summary lines. |
+| `lib/reader.mjs` | The terminal reader: the shipped CLI's interactive reader, spawned in this terminal and waited for. |
 | `skills/codetour-generate/SKILL.md` | The generation entry point: the agent explores the workspace and creates the Tour with the CLI. |
+| `skills/codetour-write/SKILL.md` | Creation **or revision** from a request: a revision previews with `codetour revise-tour --dry-run` and writes only after the user approves that preview. |
 | `skills/codetour-generate/references/` | The path modules the skill reads before exploring (`project-tour.md`, `changes-tour-neutral.md`, `changes-tour-critical.md`), the Mermaid and anchor guidance, and the critical-review pack only the critical module carries: the CodeTour adaptation, the verbatim upstream skill and its MIT license. |
 
 ## No server, no checkout
 
-The package needs neither a server nor a CodeTour repository. The skill explores
-the workspace the session is in and calls the installed CodeTour CLI from the
+The package needs neither a server nor a CodeTour repository. The skills explore
+the workspace the session is in and call the installed CodeTour CLI from the
 workspace root:
 
 ```sh
 codetour create-project-tour --workspace . --proposal -
 codetour create-changes-tour --workspace . --proposal -
+codetour revise-tour --workspace . --tour "<id or .tour path>" --proposal - --dry-run
 ```
 
 The proposal is one JSON document on standard input (or in a file passed to
 `--proposal`); the result is one JSON document on standard output, with exit
-code `0` for a created Tour, `1` for a rejected proposal and `2` for a usage or
+code `0` for a written Tour, `1` for a rejected proposal and `2` for a usage or
 IO failure. A rejected proposal lists the `issues` to correct and writes
-nothing.
+nothing. `revise-tour` previews with `--dry-run` and then writes with the
+`fingerprint` that preview returned, so a Tour that changed in between is
+refused (`STALE_TOUR`) instead of silently overwritten.
 
 The extension passes the CLI it knows as the skill argument
 `codetour-cli=["<command>","<args>"…]` (the recorded launcher); without that
 argument the skill uses `codetour` from `PATH`.
 
-## `/codetour`
+## The three commands
 
-`/codetour` opens the native Pi menu **Generate / Read**. **Read** lists the
-workspace Tours and plays the selected Tour in Pi's terminal. Press `q` to
-return to Pi. Use `/codetour read "Tour title"` to open a Tour directly.
+Nothing here opens a menu of choices. The extension asks the user no question:
+what a command line does not say, the skill asks for in free text.
 
-**Generate** collects the choices (Project Tour, or Changes Tour with a neutral
-or critical review), then delivers
-`/skill:codetour-generate type=… [reviewMode=…] [codetour-cli=…] [request=…]`
-to the agent. No run state is written and no server is registered: the agent
-creates the Tour itself with the CLI. A cancelled choice starts nothing.
+- **`/codetour-read [title]`** reads a Tour in this terminal. It resolves the
+  Tour by title, or lists the workspace Tours and lets you pick one when it does
+  not know which; a single Tour opens directly, and a workspace with none says
+  `No CodeTours found in this workspace. Create one with /codetour-write.` The
+  reader plays in the session's own terminal — never an independent window — and
+  `q` returns to Pi. A session without a TTY (print or JSON mode) is handed the
+  exact command to run instead.
+- **`/codetour-write [request]`** delivers
+  `/skill:codetour-write [codetour-cli=[…]] [request=…]` to the agent: the skill
+  decides whether the request creates or revises a Tour, and a revision shows a
+  preview and waits for approval before writing anything.
+- **`/codetour`** keeps its legacy forms, all of them menu-free:
+  - `/codetour read [title]` — the same reader as `/codetour-read`;
+  - `/codetour generate …`, `/codetour project …`, `/codetour changes
+    [neutral|critical] …` — forwarded to `codetour-generate` as
+    `/skill:codetour-generate [type=…] [reviewMode=…] [codetour-cli=…]
+    [request=…]`. A missing type or review mode is **left out**, so the skill
+    asks in free text instead of the extension defaulting one;
+  - `/codetour` alone prints a one-line usage notice.
+
+No run state is written and no server is registered: the agent creates or
+revises the Tour itself with the CLI.
 
 ## The end-of-response report
 
 When a response settles (`agent_settled`), the extension reads
 `<workspace>/.tours/.log/creations/` — the journal the CLI writes after every
-successful creation — and reports, once per response:
+successful write, creation or revision — and reports, once per response:
 
-- one line per Tour created **by this response**: title and path;
+- one line per Tour created or modified **by this response**, in the order the
+  writes happened: `CodeTour: "Title" (/absolute/path.tour) — created`, or
+  `— modified` for a revision (`action: "revised"` in the record; a record
+  written before that field existed reads as `created`);
 - one token reading for the response: `input`, `output`, `cache`, with
   `(approximate)` when the scope is not exact and `unavailable` when the host
   reports nothing.
 
 The report never blocks, never asks for a continuation, never calls a model and
-never changes the exit status. It has nothing to say when no creation is
+never changes the exit status. It has nothing to say when no write is
 attributed, and it prints at most one token reading per response.
 
 Attribution requires the same canonical workspace, the same session identity
 (the CLI's `PI_SESSION_ID` equals `ctx.sessionManager.getSessionId()`), and a
-creation record not older than the response's `agent_start`. A creation without
-a session identity is never reported; an unreadable or foreign journal entry is
-ignored.
+record not older than the response's `agent_start`. A record without a session
+identity is never reported; an unreadable or foreign journal entry is ignored.
+
+The report is the whole answer to a creation: nothing follows it. No reader is
+spawned and no VS Code question is asked — a created Tour is announced, never
+opened (`/codetour-read` opens it when the user wants to read it).
 
 Verified limits of this surface (Pi 1.6.0):
 
@@ -88,48 +114,29 @@ Verified limits of this surface (Pi 1.6.0):
   extension context carries no run id, so the response boundary is the
   `agent_start` timestamp compared with each record's `at`. `responseId` stays
   `null` in the journal; the extension never invents one.
-- **Only creations made through the agent's shell tool are attributable.**
+- **Only writes made through the agent's shell tool are attributable.**
   `pi.exec()` does not export `PI_SESSION_ID`, so a child spawned by the
-  extension has no session identity — the skill must run the creation command
-  through its shell tool.
+  extension has no session identity — the skill must run the creation or
+  revision command through its shell tool.
 - **Sub-agent sessions are not attributable**: the sub-agent's shell exports the
   sub-agent's `PI_SESSION_ID`, while the parent hook sees the parent session, so
-  the report stays silent instead of attributing the creation to the wrong
+  the report stays silent instead of attributing the write to the wrong
   session.
 - Token figures come from the `Usage` of the assistant messages of the response
   (`agent_end`); some providers report all-zero usage, which is shown as
   unavailable, never as zero. `input` already excludes the cache, so `cache`
   (`cacheRead + cacheWrite`) is never added twice.
 
-## The opening dialogue
-
-When a Tour is attributed to the response, the extension reports it and then
-asks the user how to open it — never a step list or a summary in the Tour's
-place:
-
-- **Terminal** — the real interactive reader, spawned at once from the managed
-  launcher (the `launcher.json` CLI, not whatever `codetour` happens to be on
-  `PATH`): `codetour --internal-tour "<tour path>"` (or the default reading path
-  on the recorded title). The spawn inherits the session's terminal — never a
-  PTY or an independent window — the extension waits for the reading to end,
-  then the terminal is back with the session. A non-interactive session or a
-  failed spawn degrades to the documented hand-over command, never a crash.
-- **VS Code** — the managed launcher executes
-  `--internal-open-vscode "<tour path>"` at the workspace root: the
-  Open-in-VS Code contract of ticket #244, the Tour at its active step. The
-  decision lives once in the CLI's `openInVscode` module; a failure is reported
-  with a manual command.
-
-The ask is once per created Tour; a declined ask hands over nothing and leaves
-no substitute text.
-
 ## Requirements
 
 - A Pi version that supports package manifests with `pi.skills` and
   `pi.extensions`, `registerCommand`, `agent_start` / `agent_end` /
-  `agent_settled`, and `ctx.ui.notify`.
+  `agent_settled`, `ctx.ui.notify` and the native picker `ctx.ui.select`. The
+  picker survives in one place only: choosing which Tour to read when the
+  workspace holds several and no title was given.
 - The CodeTour CLI: the managed install records its absolute path in
   `launcher.json` and passes it to the skill; a direct `pi install` of this
   source expects `codetour` on `PATH`.
-- No Node subprocess and no extra hook runtime: everything runs inside Pi. The
-  CLI is run by the agent's shell tool, as part of the generation it performs.
+- No Node subprocess for the report and no extra hook runtime: everything runs
+  inside Pi. The reader and the CLI are run by the extension through the managed
+  launcher or by the agent's shell tool, as part of the work it performs.

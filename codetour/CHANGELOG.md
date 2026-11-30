@@ -7,6 +7,21 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 
 ### Added
 
+- `/codetour-read` and `/codetour-write` create and read Tours without a menu in
+  both the Copilot plugin and the Pi extension: a request in free text is
+  enough, the agent asks in the user's language only for what is missing, a
+  created Tour is announced and never opened, and reading is a command the user
+  launches. The legacy `/codetour-generate` (Copilot) and `/codetour` (Pi) forms
+  keep working, menu-free, and a creation is no longer followed by a
+  Terminal/VS Code question. The plugin ships three skills (`codetour-generate`,
+  `codetour-read`, `codetour-write`) beside its `agentStop` hook. See spec #359.
+- `codetour revise-tour` revises an existing Tour from a partial proposal: the
+  fields and steps the proposal does not describe are preserved exactly, the
+  preview (`--dry-run`) returns the SHA-256 fingerprint of the current file, and
+  a write requires that fingerprint and refuses with `STALE_TOUR` — writing
+  nothing — when the file changed in between. The creation journal records the
+  `action` of every write (`created` or `revised`), and the response summary
+  reports the Tours a response created or modified. See ADR 0058 and spec #359.
 - Both generation skills are one public `codetour-generate` skill that routes a
   Project Tour and a neutral or critical Changes Tour to its own reference
   module, read before exploring, and the critical module alone carries the

@@ -1,5 +1,3 @@
-> **Memory interruption:** CodeTour no longer exposes or uses Knowledge or consolidation. A replacement in TokenEconomizer is planned but is not yet available; existing CodeTour knowledge is not migrated. Tour generation remains available.
-
 # CodeTour IA
 
 **Explore a codebase, understand a branch, and ask questions right beside the code.**
@@ -291,21 +289,23 @@ without a checkout or network:
    [`packages/copilot-plugin/`](packages/copilot-plugin/README.md), embedded in
    the CLI bundle by `scripts/embed-copilot-plugin.js`.
 
-The plugin carries no server. It ships the `codetour-generate` skill, which
-explores the workspace and creates the Tour with the installed `codetour`
-command, the critical-review pack a `critical` Changes Tour follows, and an
-informative `agentStop` hook. The install also retires what an older release
-left behind: the MCP-routed adapter in `<COPILOT_HOME>/extensions/codetour`, the
-`codetour` entry of `~/.copilot/mcp-config.json` when its bytes match a launch
-shape this CLI wrote, and the guarded run states of the workspace. A same-named
-server written by someone else is preserved and reported.
+The plugin carries no server. It ships three skills — `codetour-generate`, which
+creates a Tour with the installed `codetour` command, `codetour-read`, which hands
+the user the command that opens a Tour, and `codetour-write`, which creates or
+revises one from a free-text request — the critical-review pack a `critical`
+Changes Tour follows, and an informative `agentStop` hook. The install also
+retires what an older release left behind: the MCP-routed adapter in
+`<COPILOT_HOME>/extensions/codetour`, the `codetour` entry of
+`~/.copilot/mcp-config.json` when its bytes match a launch shape this CLI wrote,
+and the guarded run states of the workspace. A same-named server written by
+someone else is preserved and reported.
 
 Verify the installed surfaces (the plugin needs GitHub Copilot CLI 1.0.106 or
 later; Agent Plugins 1.0 and the `agentStop` contract were verified on 1.0.106):
 
 ```sh
 copilot plugin list           # codetour
-copilot skill list            # codetour-generate, from the plugin
+copilot skill list            # codetour-generate, codetour-read, codetour-write
 codetour --agents             # integration state and repair command
 ```
 
@@ -321,10 +321,10 @@ create-project-tour --workspace <dir>`. The CLI validates the proposal, writes
 the Tour atomically and answers with one JSON document; a refused proposal
 writes nothing and reports the fields to fix. When the response settles, the
 hook reads the creation journal (`<workspace>/.tours/.log/creations/`) and
-reports the Tours that response created with one token reading. It never blocks,
-never asks for a continuation and never writes Tour content. See the
-[plugin README](packages/copilot-plugin/README.md) for details and the verified
-limits of that report.
+reports the Tours that response created or modified, with one token reading. It
+never blocks, never asks for a continuation and never writes Tour content. See
+the [plugin README](packages/copilot-plugin/README.md) for details and the
+verified limits of that report.
 
 ### Choose an agent in the terminal reader
 
@@ -346,16 +346,18 @@ from the same CLI revision, without a checkout or network:
    `codetour` on `PATH` cannot serve the session.
 
 A direct `pi install ./packages/pi-plugin` installs the same package without
-that launcher. `/codetour` opens the native **Générer / Lire** menu; the
-generation choices are delivered to the `codetour-generate` skill, which
-explores the workspace and creates the Tour with the installed CLI
-(`codetour create-project-tour --workspace . --proposal -`). No MCP server is
-registered and no run state is written. When the response settles, the
-extension reads the creation journal and reports the Tours that response
-created, with one token reading; the report never blocks and stays silent when
-nothing is attributed. The [plugin README](packages/pi-plugin/README.md)
-documents the surface and its verified limits (TUI-only report, no response
-identity, sub-agent sessions not attributable).
+that launcher. Nothing here shows a menu: `/codetour-write <request>` delivers
+the request to the `codetour-write` skill, which creates or revises a Tour with
+the installed CLI (`codetour create-project-tour --workspace . --proposal -`, or
+`codetour revise-tour` after a previewed and approved revision); `/codetour-read`
+opens an existing Tour in the terminal reader, and the legacy `/codetour read` /
+`/codetour generate` forms keep working. No MCP server is registered and no run
+state is written. When the response settles, the extension reads the creation
+journal and reports the Tours that response created or modified, with one token
+reading; the report never blocks and stays silent when nothing is attributed.
+The [plugin README](packages/pi-plugin/README.md) documents the surface and its
+verified limits (TUI-only report, no response identity, sub-agent sessions not
+attributable).
 
 ```sh
 codetour --install pi         # package + declaration
@@ -455,7 +457,6 @@ For real VS Code playback checks and screenshots, follow the
 [desktop smoke-test guide](test/vscode/README.md).
 
 - [CI and platform builds](docs/ci.md)
-- [Example Knowledge cards](docs/knowledge-exemple/README.md)
 - [Description renderer](packages/description-renderer/README.md)
 - [Changelog](CHANGELOG.md)
 - [Migration guide](MIGRATION.md)

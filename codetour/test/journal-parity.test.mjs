@@ -16,11 +16,13 @@ const READERS = [
   {
     name: "copilot-plugin lib/run-log.mjs",
     isCreationRecord: copilotJournal.isCreationRecord,
+    creationAction: copilotJournal.creationAction,
     list: (workspace, now) => copilotJournal.listCreations(workspace, now),
   },
   {
     name: "pi-plugin lib/journal.mjs",
     isCreationRecord: piJournal.isCreationRecord,
+    creationAction: piJournal.creationAction,
     list: (workspace, now) => piJournal.readCreations(workspace, now),
   },
 ];
@@ -37,6 +39,7 @@ function record(overrides = {}) {
     tourPath: "/tmp/workspace/.tours/project.tour",
     tourTitle: "Payment flow",
     kind: "project",
+    action: "created",
     at: new Date(READ_NOW - HOUR).toISOString(),
     sessionId: "01a212c3-e2e1-7637-85e8-e0c0e49eed8e",
     responseId: null,
@@ -50,6 +53,13 @@ function withoutIdentity(overrides = {}) {
   return rest;
 }
 
+// A record the CLI wrote before spec #359 added the action: every one of them
+// created its Tour.
+function withoutAction(overrides = {}) {
+  const { action, ...rest } = record(overrides);
+  return rest;
+}
+
 // `read` states what the directory read must yield: `"record"` for a record the
 // reader may attribute, `"ignored"` for a foreign or expired entry that is not
 // even a diagnostic.
@@ -57,6 +67,18 @@ const FIXTURES = [
   {
     label: "valid record with a session identity",
     record: record(),
+    isCreationRecord: true,
+    read: "record",
+  },
+  {
+    label: "record of a revision",
+    record: record({ action: "revised" }),
+    isCreationRecord: true,
+    read: "record",
+  },
+  {
+    label: "record written before the action field existed",
+    record: withoutAction(),
     isCreationRecord: true,
     read: "record",
   },
@@ -149,6 +171,20 @@ test("both journal copies classify every record shape the same way", () => {
     );
     assert.equal(verdicts[0], fixture.isCreationRecord, fixture.label);
   }
+  // The action a record reports is one rule too: a record written before
+  // `action` existed reports the creation it was, and a revision reports the
+  // revision. Neither copy may invent a third answer.
+  for (const fixture of FIXTURES) {
+    const actions = READERS.map(reader => reader.creationAction(fixture.record));
+    assert.deepEqual(
+      new Set(actions).size,
+      1,
+      `${fixture.label}: the two copies disagree (${READERS.map(
+        (reader, index) => `${reader.name}=${actions[index]}`
+      ).join(", ")})`
+    );
+    assert.equal(actions[0], fixture.record.action ?? "created", fixture.label);
+  }
 });
 
 test("both journal copies reach the same verdict on one journal directory", async () => {
@@ -175,7 +211,7 @@ test("both journal copies reach the same verdict on one journal directory", asyn
       pi.records.map(entry => entry.tourTitle)
     );
     assert.deepEqual(copilot.problems, pi.problems);
-    assert.deepEqual(copilot.records.length, 3, "valid, null-identity and future records");
+    assert.deepEqual(copilot.records.length, 5, "created, revised, old, null-identity and future records");
     assert.deepEqual(copilot.problems.length, FIXTURES.filter(fixture => fixture.read === "problem").length + 1);
   } finally {
     rmSync(root, { recursive: true, force: true });

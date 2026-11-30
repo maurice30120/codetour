@@ -10,36 +10,42 @@ import {
   tokenReading,
 } from "../lib/journal.mjs";
 import {
-  TERMINAL_OPTION,
-  VSCODE_OPTION,
   existingTourReader,
   interactiveSession,
-  openingOptions,
-  openingQuestion,
-  playInTerminal,
   readerInvocation,
   runTerminalReader,
-  vscodeCommand,
 } from "../lib/reader.mjs";
 
 // CodeTour for Pi.
 //
-// The package is two surfaces:
+// The package is three surfaces:
 //
 //  - the `codetour-generate` skill, which makes the agent create a Tour with
 //    the CodeTour CLI (`codetour create-project-tour` / `create-changes-tour`)
 //    from the workspace it is in: no MCP server and no CodeTour checkout;
-//  - this extension, which reads the creation journal when a response settles
-//    and reports, once, the Tours that response created and the response's
-//    token reading.
+//  - the `codetour-write` skill, behind `/codetour-write [request]`, which
+//    creates or revises a Tour, a revision previewing first and writing only
+//    after the user approves that preview;
+//  - this extension, which reads a Tour in this terminal (`/codetour-read`) and
+//    reads the creation journal when a response settles to report, once, the
+//    Tours that response created or modified and the response's token reading.
 //
 // The report is purely informative (DESIGN §4): it never blocks, never asks for
 // a continuation, never calls a model, never writes Tour content, and never
-// changes the agent's exit status. It has nothing to say when no creation is
-// attributed to the response.
+// changes the agent's exit status. It has nothing to say when no write is
+// attributed to the response. A Tour is announced, never opened: no command
+// here follows a creation with a reader or a VS Code question.
 
 const PACKAGE_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const SKILL_COMMAND = "/skill:codetour-generate";
+const GENERATE_SKILL = "/skill:codetour-generate";
+const WRITE_SKILL = "/skill:codetour-write";
+
+// What `/codetour` says when it is given nothing to do. Nothing is selected and
+// nothing is defaulted: the user picks the form.
+const USAGE =
+  "CodeTour: /codetour read [tour] reads a Tour, " +
+  "/codetour generate [project|changes [neutral|critical]] [request] creates one. " +
+  "Also /codetour-read [tour] and /codetour-write [request].";
 
 type RunKind = "project" | "changes";
 type ReviewMode = "neutral" | "critical";
@@ -54,6 +60,7 @@ interface CreationRecord {
   tourPath: string;
   tourTitle: string;
   kind: RunKind;
+  action?: "created" | "revised";
   at: string;
   sessionId: string | null;
   responseId: string | null;
@@ -134,13 +141,20 @@ function parseChoices(raw: string): GenerationChoices {
   return { type, reviewMode, request: words.slice(index).join(" ") };
 }
 
-function skillInvocation(choices: {
-  type: RunKind;
-  reviewMode?: ReviewMode;
-  cli?: string[];
-  request: string;
-}): string {
-  const parts = [SKILL_COMMAND, `type=${choices.type}`];
+function skillInvocation(
+  skill: string,
+  choices: {
+    type?: RunKind;
+    reviewMode?: ReviewMode;
+    cli?: string[];
+    request: string;
+  }
+): string {
+  const parts = [skill];
+  // A choice the command line did not carry is left out, so the skill asks for
+  // it in free text: the extension never picks a type or a review mode for the
+  // user (DESIGN §9).
+  if (choices.type) parts.push(`type=${choices.type}`);
   if (choices.type === "changes" && choices.reviewMode) {
     parts.push(`reviewMode=${choices.reviewMode}`);
   }
@@ -150,6 +164,11 @@ function skillInvocation(choices: {
   if (choices.cli) parts.push(`codetour-cli=${JSON.stringify(choices.cli)}`);
   if (choices.request) parts.push(`request=${choices.request}`);
   return parts.join(" ");
+}
+
+/** The Tour title a read command names, without the quotes it was typed with. */
+function tourTitle(raw: string): string {
+  return raw.trim().replace(/^(["'])(.*)\1$/, "$2");
 }
 
 /** The usage of the assistant messages of the last agent run of the response. */
@@ -183,6 +202,11 @@ interface DiscoveredTour {
   title: string;
 }
 
+/**
+ * Read one Tour in this terminal: resolve it by title, or pick it from the list
+ * when the workspace holds several. No Tour is an error the caller reports; a
+ * cancelled pick reads nothing.
+ */
 async function readTour(pi: ExtensionAPI, ctx: ExtensionContext, title: string) {
   const words = cliWords(await installedLauncher());
   const cli = { command: words[0], args: words.slice(1) };
@@ -201,7 +225,11 @@ async function readTour(pi: ExtensionAPI, ctx: ExtensionContext, title: string) 
     selected = await resolve([`--internal-resolve-tour=${title}`]);
   } else {
     const tours: DiscoveredTour[] = await resolve(["--internal-list-tours"]);
-    if (tours.length === 0) throw new Error("No CodeTours found in this workspace.");
+    if (tours.length === 0) {
+      throw new Error(
+        "No CodeTours found in this workspace. Create one with /codetour-write."
+      );
+    }
     const labels = tours.map((tour, index) => `${index + 1}. ${tour.title}`);
     const choice = tours.length === 1 ? labels[0] : await ctx.ui.select("Select a CodeTour", labels);
     if (choice === undefined) return;
@@ -235,7 +263,7 @@ async function readTour(pi: ExtensionAPI, ctx: ExtensionContext, title: string) 
 export default function codetourPlugin(pi: ExtensionAPI) {
   // The response window of DESIGN §4: `agent_start` opens it and
   // `agent_settled` closes it. Pi exposes no response identity (#323 recon
-  // §5.c), so the boundary is this instant, compared with the creation
+  // §5.c), so the boundary is this instant, compared with the journal
   // records' own `at`.
   let responseStart: number | undefined;
   // The usage of the last run's assistant messages, and how many starts and
@@ -245,20 +273,19 @@ export default function codetourPlugin(pi: ExtensionAPI) {
   let runStarts = 0;
 
   // Observability must not become a chorus: one report per response window,
-  // and one opening dialogue per created Tour whatever the host re-emits.
+  // whatever the host re-emits.
   const reportedResponses = new Set<number>();
-  const offeredTours = new Set<string>();
 
   /**
-   * The end-of-response report: the Tours this response created, then its
-   * single token reading. Silent when no creation is attributed.
+   * The end-of-response report: the Tours this response created or modified,
+   * then its single token reading. Silent when no write is attributed.
    */
   async function reportResponse(
     ctx: ExtensionContext,
-    created: CreationRecord[],
+    written: CreationRecord[],
     windowStart: number
   ): Promise<void> {
-    for (const line of summaryLines(created)) {
+    for (const line of summaryLines(written)) {
       ctx.ui.notify(line, "info");
     }
     // The reading is exact only when it covers the whole response: a single
@@ -270,80 +297,6 @@ export default function codetourPlugin(pi: ExtensionAPI) {
     const usages = fromRun ? runUsages : sessionUsages(ctx, windowStart);
     const approximate = !fromRun || runCount !== 1 || runStarts !== 1;
     ctx.ui.notify(tokenLine(tokenReading(usages, { approximate })), "info");
-  }
-
-  /**
-   * The opening dialogue of ticket #242, re-pointed at the creation journal:
-   * the real interactive reader in this terminal, or the Tour at its active
-   * step in VS Code. Never a textual summary, never an independent window, and
-   * never a second question for the same Tour.
-   */
-  async function offerReader(
-    ctx: ExtensionContext,
-    record: CreationRecord,
-    workspace: string
-  ): Promise<void> {
-    const key = `${record.tourPath}|${record.at}`;
-    if (offeredTours.has(key)) return;
-    offeredTours.add(key);
-    // Print and JSON modes have no dialogue to offer (ctx.hasUI === false).
-    if (ctx.hasUI === false) return;
-    const tour = { tourPath: record.tourPath, tourTitle: record.tourTitle, workspace };
-    const question = openingQuestion(tour);
-    if (!question) return;
-    const choice = await ctx.ui.select(question, openingOptions());
-    const words = cliWords(await installedLauncher());
-    if (choice === TERMINAL_OPTION) {
-      // The real reader opens immediately: the installed CLI is spawned with
-      // inherited stdio — this very terminal, never an independent window — and
-      // the call returns only when the reading ends. A non-interactive session
-      // or a failed spawn degrades to the documented hand-over command.
-      const outcome = await playInTerminal(tour, { command: words[0], args: words.slice(1) });
-      if (outcome.degraded && outcome.command) {
-        ctx.ui.notify(
-          outcome.reason
-            ? `CodeTour: ${outcome.reason} Run ${outcome.command} at the ` +
-              "workspace root — the reader plays in this terminal, never an independent window."
-            : `Run ${outcome.command} at the workspace root — the reader plays ` +
-              "in this terminal, never an independent window.",
-          "warning"
-        );
-      } else if (outcome.played && outcome.exitCode !== 0) {
-        ctx.ui.notify(
-          `CodeTour: the reader ended (${outcome.signal || outcome.exitCode}); ` +
-            "the terminal is back with your session.",
-          "warning"
-        );
-      }
-    } else if (choice === VSCODE_OPTION) {
-      const command = vscodeCommand(tour);
-      if (!command) {
-        ctx.ui.notify("CodeTour: the created Tour has no path to open in VS Code.", "warning");
-        return;
-      }
-      try {
-        const result = await pi.exec(
-          words[0],
-          [...words.slice(1), "--internal-open-vscode", record.tourPath, ctx.cwd],
-          { cwd: ctx.cwd }
-        );
-        if (result.code !== 0) {
-          ctx.ui.notify(
-            `CodeTour: could not open the Tour in VS Code: ${
-              result.stderr.trim() || `exit ${result.code}`
-            }. Run ${command} at the workspace root.`,
-            "warning"
-          );
-        }
-      } catch (error) {
-        ctx.ui.notify(
-          `CodeTour: could not open the Tour in VS Code: ${
-            error instanceof Error ? error.message : String(error)
-          }. Run ${command} at the workspace root.`,
-          "warning"
-        );
-      }
-    }
   }
 
   // The window opens at the first run of the response, so a retry or a queued
@@ -376,23 +329,14 @@ export default function codetourPlugin(pi: ExtensionAPI) {
       const workspace = await realWorkspace(ctx.cwd);
       if (!workspace) return;
       const { records } = await readCreations(workspace);
-      const created = selectCreated(records, {
+      const written = selectCreated(records, {
         workspace,
         sessionId: ctx.sessionManager.getSessionId(),
         since: start,
         now: Date.now(),
       }) as CreationRecord[];
-      if (created.length === 0) return;
-      await reportResponse(ctx, created, start);
-      for (const record of created) {
-        // One dialogue per Tour: a host that cannot open one still gets the
-        // report, and the next Tour keeps its own offer.
-        try {
-          await offerReader(ctx, record, workspace);
-        } catch {
-          // An opening never fails the response.
-        }
-      }
+      if (written.length === 0) return;
+      await reportResponse(ctx, written, start);
     } catch {
       // The journal is observability only: a reading failure is never a
       // response failure and never a Tour to report.
@@ -400,82 +344,90 @@ export default function codetourPlugin(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("codetour", {
-    description: "Read an existing CodeTour: /codetour read [tour]; generate one: /codetour generate",
+    description:
+      "Read an existing CodeTour (/codetour read [tour]) or generate one (/codetour generate ...)",
     handler: async (rawArgs, ctx) => {
-      let input = rawArgs.trim();
+      const input = rawArgs.trim();
       if (!input) {
-        const choice = await ctx.ui.select("CodeTour", ["Generate", "Read"]);
-        if (choice === undefined) return;
-        input = choice === "Generate" ? "generate" : "read";
+        ctx.ui.notify(USAGE, "info");
+        return;
       }
       if (/^read(?:\s|$)/.test(input)) {
-        const title = input.slice(4).trim().replace(/^(["'])(.*)\1$/, "$2");
-        try {
-          await readTour(pi, ctx, title);
-        } catch (error) {
-          ctx.ui.notify(`CodeTour: ${error instanceof Error ? error.message : String(error)}`, "error");
-        }
+        await readCommand(ctx, input.slice(4));
         return;
       }
+      // `/codetour generate`, `/codetour project`, `/codetour changes critical
+      // explain the renderer`: whatever the command line does not say travels
+      // missing, and the skill asks the user for it in free text.
       const choices = parseChoices(input);
-
-      let type = choices.type;
-      let reviewMode = choices.reviewMode;
-      if (!type) {
-        const choice = await ctx.ui.select("Which tour should be generated?", [
-          "Project Tour",
-          "Changes Tour — Neutral",
-          "Changes Tour — Critical",
-        ]);
-        if (!choice) {
-          ctx.ui.notify("CodeTour: generation cancelled.", "info");
-          return;
-        }
-        type = choice === "Project Tour" ? "project" : "changes";
-        if (type === "changes") {
-          reviewMode = choice === "Changes Tour — Critical" ? "critical" : "neutral";
-        }
-      }
-      if (type === "changes" && !reviewMode) {
-        const mode = await ctx.ui.select("Review mode", ["Neutral", "Critical"]);
-        if (!mode) {
-          ctx.ui.notify("CodeTour: generation cancelled.", "info");
-          return;
-        }
-        reviewMode = mode === "Critical" ? "critical" : "neutral";
-      }
-
-      const workspace = await realWorkspace(ctx.cwd);
-      if (!workspace) {
-        ctx.ui.notify(`CodeTour: ${ctx.cwd} is not a usable workspace.`, "error");
-        return;
-      }
-      // The agent creates the Tour with the installed CLI; no run state, no
-      // MCP registration and nothing to release afterwards.
-      try {
-        pi.sendUserMessage(
-          skillInvocation({
-            type,
-            reviewMode,
-            cli: await cliForSkill(),
-            request: choices.request,
-          }),
-          { expandPromptTemplates: true }
-        );
-      } catch (error) {
-        ctx.ui.notify(
-          `CodeTour: could not start the generation (${
-            error instanceof Error ? error.message : String(error)
-          }).`,
-          "error"
-        );
-      }
+      await deliverSkill(
+        ctx,
+        skillInvocation(GENERATE_SKILL, {
+          type: choices.type,
+          reviewMode: choices.reviewMode,
+          cli: await cliForSkill(),
+          request: choices.request,
+        })
+      );
     },
   });
+
+  pi.registerCommand("codetour-read", {
+    description: "Read a CodeTour in this terminal: /codetour-read [tour]",
+    handler: async (rawArgs, ctx) => {
+      await readCommand(ctx, rawArgs);
+    },
+  });
+
+  pi.registerCommand("codetour-write", {
+    description: "Create or revise a CodeTour: /codetour-write [request]",
+    handler: async (rawArgs, ctx) => {
+      await deliverSkill(
+        ctx,
+        skillInvocation(WRITE_SKILL, {
+          cli: await cliForSkill(),
+          request: rawArgs.trim(),
+        })
+      );
+    },
+  });
+
+  /** `/codetour-read` and `/codetour read`: a Tour title, or none to pick one. */
+  async function readCommand(ctx: ExtensionContext, raw: string): Promise<void> {
+    try {
+      await readTour(pi, ctx, tourTitle(raw));
+    } catch (error) {
+      ctx.ui.notify(`CodeTour: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  }
 
   /** The argv words the skill must call, recorded only when the CLI is known. */
   async function cliForSkill(): Promise<string[] | undefined> {
     const launcher = await installedLauncher();
     return launcher ? cliWords(launcher) : undefined;
+  }
+
+  /**
+   * Deliver one skill invocation to the agent. The workspace is resolved first
+   * (`ctx.cwd`, real path), so an unusable one names itself here instead of
+   * failing later inside the skill. Nothing is written on this side: the agent
+   * and the CLI own the Tour, so no run state has to be created or released.
+   */
+  async function deliverSkill(ctx: ExtensionContext, invocation: string): Promise<void> {
+    const workspace = await realWorkspace(ctx.cwd);
+    if (!workspace) {
+      ctx.ui.notify(`CodeTour: ${ctx.cwd} is not a usable workspace.`, "error");
+      return;
+    }
+    try {
+      pi.sendUserMessage(invocation, { expandPromptTemplates: true });
+    } catch (error) {
+      ctx.ui.notify(
+        `CodeTour: could not reach the agent (${
+          error instanceof Error ? error.message : String(error)
+        }).`,
+        "error"
+      );
+    }
   }
 }

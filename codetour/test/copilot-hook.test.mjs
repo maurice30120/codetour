@@ -197,7 +197,7 @@ test("one creation of the current response is reported with its title, path and 
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "${record.tourTitle}" — ${record.tourPath}`,
+      `CodeTour: "${record.tourTitle}" — ${record.tourPath} — created`,
       "CodeTour: tokens 18,821 in (of which 18,818 cached reads, 966 cached writes), 1,160 out"
     ]);
   } finally {
@@ -227,9 +227,50 @@ test("several creations of the response are all reported, in creation order", ()
     const stderr = runHook(payload({ cwd: workspace, timestamp: Date.now(), transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 2 Tours created in this response",
-      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")}`,
-      `CodeTour: "Revue critique des changements" — ${path.join(workspace, ".tours", "review.tour")}`,
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
+      `CodeTour: "Revue critique des changements" — ${path.join(workspace, ".tours", "review.tour")} — created`,
       "CodeTour: tokens 100 in, 10 out"
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a revision is reported as modified and an old record without an action stays a creation", () => {
+  const { root, workspace } = workspaceWithSpaces();
+  try {
+    const now = Date.now();
+    // A record written before revisions existed carries no `action` at all.
+    writeCreation(workspace, {
+      at: iso(now - 30000),
+      tourPath: path.join(workspace, ".tours", "project.tour"),
+      tourTitle: "Project Overview"
+    });
+    // A record whose action this reader does not know is foreign, never a Tour.
+    writeCreation(workspace, {
+      at: iso(now - 25000),
+      action: "deleted",
+      tourPath: path.join(workspace, ".tours", "gone.tour"),
+      tourTitle: "Tour supprimé"
+    });
+    // A revision of an existing Tour (spec #359) names its action.
+    writeCreation(workspace, {
+      at: iso(now - 20000),
+      action: "revised",
+      tourPath: path.join(workspace, ".tours", "flux.tour"),
+      tourTitle: "Flux de facturation"
+    });
+    const transcriptPath = writeTranscript(root, [
+      userMessage(now - 40000),
+      usageRecord(now - 27000, { inputTokens: 300, outputTokens: 30 })
+    ]);
+    const stderr = runHook(payload({ cwd: workspace, timestamp: Date.now(), transcriptPath }));
+    assert.match(stderr, /CodeTour agentStop: ignored creation record \([^)]*: malformed\)/);
+    assert.deepEqual(summaryLines(stderr), [
+      "CodeTour: 1 Tour created, 1 Tour modified in this response",
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
+      `CodeTour: "Flux de facturation" — ${path.join(workspace, ".tours", "flux.tour")} — modified`,
+      "CodeTour: tokens 300 in, 30 out"
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -291,7 +332,7 @@ test("the response boundary is the last user message before the stop", () => {
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Réponse courante" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Réponse courante" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens 400 in, 40 out"
     ]);
   } finally {
@@ -311,7 +352,7 @@ test("a response without a user message falls back to the session start and says
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response (approximate)",
-      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens 300 in, 30 out (approximate)"
     ]);
   } finally {
@@ -328,7 +369,7 @@ test("missing usage is reported as unavailable, never as zero", () => {
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens unavailable (no usage records in this response)"
     ]);
   } finally {
@@ -348,7 +389,7 @@ test("partial usage reports only the figures the session recorded", () => {
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens 2,500 in (of which 2,400 cached reads)"
     ]);
   } finally {
@@ -368,7 +409,7 @@ test("usage records without token figures are unavailable, not a zero reading", 
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens unavailable (no token figures in this response)"
     ]);
   } finally {
@@ -389,7 +430,7 @@ test("cache is shown as a part of the input total, never added to it", () => {
     const stderr = runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Project Overview" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       // 18,821 + 19,787 in; 18,818 read; 18,818 + 966 written. The input total
       // already contains both cache figures (recon §5.c).
       "CodeTour: tokens 38,608 in (of which 18,818 cached reads, 19,784 cached writes), 23 out"
@@ -440,7 +481,7 @@ test("a later response of the same session reports its own creation again", () =
     const stderr = runHook(payload({ cwd: workspace, timestamp: now + 100, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Seconde réponse" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "Seconde réponse" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens 1,500 in, 150 out"
     ]);
   } finally {
@@ -459,7 +500,7 @@ test("one creation of many responses in the same second uses the millisecond bou
     const stderr = runHook(payload({ cwd: workspace, timestamp: boundary + 10000, transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "À la frontière" — ${path.join(workspace, ".tours", "project.tour")}`,
+      `CodeTour: "À la frontière" — ${path.join(workspace, ".tours", "project.tour")} — created`,
       "CodeTour: tokens unavailable (no usage records in this response)"
     ]);
   } finally {
@@ -484,7 +525,7 @@ test("an unreadable journal or an unwritable marker never fails the stop", () =>
     writeCreation(workspace, { at: iso(now - 20000), tourTitle: "Lisible" });
     writeFileSync(path.join(creationsDirectory(workspace), `${now - 25000}-1-deadbeef.json`), "{not json");
     assert.deepEqual(summaryLines(runHook(payload({ cwd: workspace, timestamp: now, transcriptPath }))).slice(1, 2), [
-      `CodeTour: "Lisible" — ${path.join(workspace, ".tours", "project.tour")}`
+      `CodeTour: "Lisible" — ${path.join(workspace, ".tours", "project.tour")} — created`
     ]);
 
     // The marker directory cannot be created: the summary is still printed.
@@ -546,7 +587,7 @@ test("the command from the skill creates a Tour that the hook then reports", () 
     const stderr = runHook(payload({ cwd: workspace, timestamp: Date.now(), transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 1 Tour created in this response",
-      `CodeTour: "Flux de facturation" — ${result.tourPath}`,
+      `CodeTour: "Flux de facturation" — ${result.tourPath} — created`,
       "CodeTour: tokens 2,400 in (of which 2,000 cached reads), 240 out"
     ]);
   } finally {
@@ -601,8 +642,8 @@ test("a critical Changes Tour created by the CLI in the same response is reporte
     const stderr = runHook(payload({ cwd: workspace, timestamp: Date.now(), transcriptPath }));
     assert.deepEqual(summaryLines(stderr), [
       "CodeTour: 2 Tours created in this response",
-      `CodeTour: "Architecture" — ${JSON.parse(project.stdout).tourPath}`,
-      `CodeTour: "Revue critique des changements" — ${JSON.parse(changes.stdout).tourPath}`,
+      `CodeTour: "Architecture" — ${JSON.parse(project.stdout).tourPath} — created`,
+      `CodeTour: "Revue critique des changements" — ${JSON.parse(changes.stdout).tourPath} — created`,
       "CodeTour: tokens 900 in, 90 out"
     ]);
 

@@ -7,7 +7,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import plugin from "../packages/pi-plugin/extensions/codetour.ts";
 import { CREATIONS_DIRECTORY } from "../packages/pi-plugin/lib/journal.mjs";
-import { TERMINAL_OPTION, VSCODE_OPTION } from "../packages/pi-plugin/lib/reader.mjs";
 
 // The Pi extension at its hook boundary: the events Pi emits, and what the
 // extension tells the user through `ctx.ui.notify`.
@@ -88,7 +87,7 @@ function journalDirectory(workspace) {
 // response are ordered by name: the report follows the creation order.
 let creationIndex = 0;
 
-/** One creation record as the CLI writes it. */
+/** One journal record as the CLI writes it. */
 function writeCreation(workspace, overrides = {}) {
   const record = {
     version: 1,
@@ -96,6 +95,7 @@ function writeCreation(workspace, overrides = {}) {
     tourPath: path.join(workspace, ".tours", "project.tour"),
     tourTitle: "Payment flow",
     kind: "project",
+    action: "created",
     at: new Date().toISOString(),
     sessionId: SESSION,
     responseId: null,
@@ -147,7 +147,7 @@ test("one creation of the response is reported with its title and its path", asy
 
     assert.equal(result, undefined, "the hook never answers the host");
     const [summary] = summaryMessages(context.notifications);
-    assert.equal(summary.message, `CodeTour: "Payment flow" (${record.tourPath})`);
+    assert.equal(summary.message, `CodeTour: "Payment flow" (${record.tourPath}) — created`);
     assert.equal(summary.level, "info");
     // One token reading for the response, and only one.
     assert.equal(tokenMessages(context.notifications).length, 1);
@@ -173,8 +173,8 @@ test("several creations of one response are all reported, with one token reading
     assert.deepEqual(
       summaryMessages(context.notifications).map(entry => entry.message),
       [
-        `CodeTour: "Payment flow" (${project.tourPath})`,
-        `CodeTour: "Renderer changes" (${changes.tourPath})`,
+        `CodeTour: "Payment flow" (${project.tourPath}) — created`,
+        `CodeTour: "Renderer changes" (${changes.tourPath}) — created`,
       ]
     );
     assert.equal(tokenMessages(context.notifications).length, 1);
@@ -463,17 +463,17 @@ test("the hook never continues, never blocks and never writes a Tour", async () 
     writeCreation(workspace);
     const settled = await respondTail(host, context.ctx);
     assert.equal(settled, undefined);
-    // Nothing but the summary and the token line: no opening dialogue when the
-    // host has no UI, no execution, no message sent to the agent.
+    // Nothing but the summary and the token line: no question of any kind, no
+    // execution, no message sent to the agent.
     assert.deepEqual(host.executions, []);
     assert.deepEqual(host.sent, []);
-    assert.equal(context.selects.length, 1);
+    assert.equal(context.selects.length, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("print and JSON modes report without offering a dialogue", async () => {
+test("print and JSON modes report the write too", async () => {
   const { root, workspace } = temporaryWorkspace();
   try {
     const host = fakeHost();
@@ -497,10 +497,11 @@ test("reading an existing Tour still works without any MCP server", async () => 
     ];
     const host = fakeHost({ code: 0, stdout: JSON.stringify(tours), stderr: "" });
     const context = fakeContext(workspace);
-    context.selections.push("Read", "2. Shared Tour");
-    await host.commands.get("codetour").handler("", context.ctx);
+    // Several Tours and no title: the native picker still chooses which one,
+    // and the chosen Tour is read by identity.
+    context.selections.push("2. Shared Tour");
+    await host.commands.get("codetour-read").handler("", context.ctx);
     assert.deepEqual(context.selects, [
-      { title: "CodeTour", options: ["Generate", "Read"] },
       { title: "Select a CodeTour", options: ["1. Shared Tour", "2. Shared Tour"] },
     ]);
     assert.deepEqual(host.executions, [
@@ -532,29 +533,31 @@ test("explicit choices deliver the skill invocation and create no run state", as
   }
 });
 
-test("a cancelled generation selection starts nothing", async () => {
+test("an argument-free /codetour states its usage and starts nothing", async () => {
   const { root, workspace } = temporaryWorkspace();
   try {
     const host = fakeHost();
     const context = fakeContext(workspace);
-    await host.commands.get("codetour").handler("generate", context.ctx);
+    await host.commands.get("codetour").handler("", context.ctx);
     assert.deepEqual(host.sent, []);
-    assert.match(context.notifications[0].message, /generation cancelled/);
+    assert.equal(context.selects.length, 0);
+    assert.match(context.notifications[0].message, /\/codetour-read/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("the native generation menu sends the selected review mode", async () => {
+test("a generation without a type forwards only the request and lets the skill ask", async () => {
   const { root, workspace } = temporaryWorkspace();
   try {
     const host = fakeHost();
     const context = fakeContext(workspace);
-    context.selections.push("Changes Tour — Critical");
     await host.commands.get("codetour").handler("explain the payment flow", context.ctx);
+    assert.equal(context.selects.length, 0);
     assert.equal(host.sent.length, 1);
-    assert.match(host.sent[0].text, /type=changes reviewMode=critical/);
-    assert.match(host.sent[0].text, /request=explain the payment flow/);
+    // No type, no review mode and no invented default: the skill asks in free
+    // text for what the command line did not say.
+    assert.equal(host.sent[0].text, "/skill:codetour-generate request=explain the payment flow");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -580,81 +583,19 @@ test("the installed launcher travels to the skill exactly as recorded", async ()
       host.sent[0].text,
       '/skill:codetour-generate type=project codetour-cli=["/custom node","/custom cli.js"]'
     );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a creation is offered to the terminal reader, once", async () => {
-  const { root, workspace } = temporaryWorkspace();
-  try {
-    const host = fakeHost();
-    const context = fakeContext(workspace);
-    await host.handlers.get("agent_start")({}, context.ctx);
-    const record = writeCreation(workspace, { tourTitle: "Payment Flow" });
-    context.selections.push(TERMINAL_OPTION);
-    await respondTail(host, context.ctx);
-    assert.equal(context.selects.length, 1);
-    assert.match(context.selects[0].title, /"Payment Flow"/);
-    assert.deepEqual(context.selects[0].options.length, 2);
-    // The terminal is not interactive in this test process: the documented
-    // hand-over command is reported instead, never a summary in the Tour's
-    // place.
-    const handOver = context.notifications.find(entry =>
-      entry.message.includes(`codetour "Payment Flow"`)
+    // The write command records the same launcher, and forwards the request
+    // without inventing a type for it.
+    await host.commands.get("codetour-write").handler("add a step about payments", context.ctx);
+    assert.equal(
+      host.sent[1].text,
+      '/skill:codetour-write codetour-cli=["/custom node","/custom cli.js"] request=add a step about payments'
     );
-    assert.ok(handOver, `expected the reader hand-over, got ${JSON.stringify(context.notifications)}`);
-    assert.match(handOver.message, /never an independent window/);
-    // A second settlement of the same window asks nothing again.
-    await host.handlers.get("agent_settled")({ aborted: false }, context.ctx);
-    assert.equal(context.selects.length, 1);
-    assert.ok(record.tourPath);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("the VS Code choice delegates to the explicit open-in-VS Code contract", async () => {
-  const { root, workspace } = temporaryWorkspace();
-  try {
-    const host = fakeHost();
-    const context = fakeContext(workspace);
-    await host.handlers.get("agent_start")({}, context.ctx);
-    const record = writeCreation(workspace);
-    context.selections.push(VSCODE_OPTION);
-    await respondTail(host, context.ctx);
-    assert.deepEqual(host.executions, [
-      {
-        command: "codetour",
-        args: ["--internal-open-vscode", record.tourPath, workspace],
-        options: { cwd: workspace },
-      },
-    ]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a failed VS Code opening reports the failure and the manual command", async () => {
-  const { root, workspace } = temporaryWorkspace();
-  try {
-    const host = fakeHost({ code: 1, stderr: "VS Code unavailable", stdout: "" });
-    const context = fakeContext(workspace);
-    await host.handlers.get("agent_start")({}, context.ctx);
-    writeCreation(workspace);
-    context.selections.push(VSCODE_OPTION);
-    await respondTail(host, context.ctx);
-    const warning = context.notifications.find(
-      entry => entry.level === "warning" && entry.message.includes("VS Code unavailable")
-    );
-    assert.ok(warning);
-    assert.match(warning.message, /codetour --internal-open-vscode/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a declined opening leaves no substitute text", async () => {
+test("a creation is announced, never opened", async () => {
   const { root, workspace } = temporaryWorkspace();
   try {
     const host = fakeHost();
@@ -662,11 +603,15 @@ test("a declined opening leaves no substitute text", async () => {
     await host.handlers.get("agent_start")({}, context.ctx);
     writeCreation(workspace, { tourTitle: "Payment Flow" });
     await respondTail(host, context.ctx);
-    assert.equal(context.selects.length, 1);
-    const handOver = context.notifications.filter(entry =>
-      /--internal-|never an independent window|code --open-url/.test(entry.message)
+    // No question, no reader, no VS Code opening and no substitute text: the
+    // report is the whole answer to a creation.
+    assert.equal(context.selects.length, 0);
+    assert.deepEqual(host.executions, []);
+    assert.equal(summaryMessages(context.notifications).length, 1);
+    const openings = context.notifications.filter(entry =>
+      /--internal-|never an independent window|code --open-url|open .* now\?/i.test(entry.message)
     );
-    assert.deepEqual(handOver, []);
+    assert.deepEqual(openings, []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -710,7 +655,7 @@ test("a Tour created by the real CLI in this response is reported end to end", a
     await respondTail(host, context.ctx);
 
     const [summary] = summaryMessages(context.notifications);
-    assert.equal(summary.message, `CodeTour: "Orientation" (${result.tourPath})`);
+    assert.equal(summary.message, `CodeTour: "Orientation" (${result.tourPath}) — created`);
     // The written Tour is the one the record names.
     assert.equal(path.isAbsolute(result.tourPath), true);
   } finally {

@@ -15,6 +15,10 @@ import { createInterface } from "node:readline";
 export const CREATIONS_DIRECTORY = path.join(".tours", ".log", "creations");
 /** The journal version this reader understands. */
 export const CREATION_RECORD_VERSION = 1;
+/** The actions a record may carry: a creation, or a revision of an existing Tour. */
+export const CREATION_ACTIONS = ["created", "revised"];
+/** A record written before `action` existed was a creation (spec #359). */
+export const DEFAULT_CREATION_ACTION = "created";
 /** Response markers, relative to the workspace root. */
 export const REPORTED_DIRECTORY = path.join(CREATIONS_DIRECTORY, ".reported");
 /** Readers ignore older creation records (spec #320). */
@@ -64,7 +68,9 @@ export function reportedDirectory(workspace) {
  *
  * The identity fields are part of the contract (DESIGN §3): a creating process
  * that observes no session, response or host writes `null`, so a field that is
- * absent or of another type is a foreign record, not an anonymous creation. The
+ * absent or of another type is a foreign record, not an anonymous creation.
+ * `action` is optional because the records written before revisions existed
+ * carry none, and `creationAction` answers the action those records had. The
  * Pi hook keeps a copy of this rule in `packages/pi-plugin/lib/journal.mjs` and
  * the two may not disagree (`test/journal-parity.test.mjs`).
  */
@@ -80,10 +86,19 @@ export function isCreationRecord(value) {
     typeof value.tourTitle === "string" &&
     typeof value.at === "string" &&
     Number.isFinite(Date.parse(value.at)) &&
+    (value.action === undefined || CREATION_ACTIONS.includes(value.action)) &&
     optionalString(value.sessionId) &&
     optionalString(value.responseId) &&
     optionalString(value.host)
   );
+}
+
+/**
+ * What a record reports: its own action, or the creation an old record was.
+ * Only call it on a record `isCreationRecord` accepted.
+ */
+export function creationAction(record) {
+  return record.action ?? DEFAULT_CREATION_ACTION;
 }
 
 /**

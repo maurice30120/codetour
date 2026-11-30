@@ -11,6 +11,7 @@ import { loadTour } from "../store/tourSchema";
 import { discoverToursFromRoot, visibleTours } from "../core/tourDiscovery";
 import { renderDescription } from "codetour-description-renderer";
 import { runCreateTourCommand } from "./createTour";
+import { runReviseTourCommand } from "./reviseTour";
 import { createStandaloneTourHtml } from "./html";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, generationAgentIds, terminalSelectionSession } from "./agentSelection";
@@ -108,6 +109,18 @@ function buildProgram(): Command {
         process.exitCode = await runCreateTourCommand(kind, args);
       });
   }
+  // Tour Revision: the same convention as the creation commands — its own
+  // argument parsing and exit codes, one JSON result on stdout, and a reserved
+  // token no Tour title can shadow.
+  command
+    .command("revise-tour [args...]")
+    .description("revise an existing CodeTour from a partial Tour proposal")
+    .allowUnknownOption()
+    .passThroughOptions()
+    .helpOption(false)
+    .action(async (args: string[]) => {
+      process.exitCode = await runReviseTourCommand(args);
+    });
   return command;
 }
 

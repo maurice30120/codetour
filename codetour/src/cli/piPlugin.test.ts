@@ -26,6 +26,7 @@ test("the embedded Pi package matches the versioned sources", () => {
     "lib/journal.mjs",
     "lib/reader.mjs",
     "skills/codetour-generate/SKILL.md",
+    "skills/codetour-write/SKILL.md",
     "skills/codetour-generate/references/anchors.md",
     "skills/codetour-generate/references/mermaid.md",
     "skills/codetour-generate/references/project-tour.md",
@@ -124,26 +125,42 @@ test("the end-of-response report reads the creation journal and never continues"
   assert.doesNotMatch(extension, /run-log|RunState|guard\.mjs|continuationMessage/);
 });
 
-test("the closing offer opens the real reader or asks for VS Code; the spawn lives in lib/reader.mjs", () => {
+test("the extension registers the read and write commands and opens nothing by itself", () => {
   const extension = source("extensions/codetour.ts");
-  // The end of response asks the user: the real interactive reader of the
-  // created Tour — spawned immediately, in the same terminal — or the Tour at
-  // its active step in VS Code. The decision logic AND the reader spawn live in
-  // the lib/reader.mjs module; the extension only asks and debouches.
-  for (const word of ["openingOptions", "openingQuestion", "playInTerminal", "vscodeCommand"]) {
-    assert.ok(extension.includes(word), `the extension must consume lib/reader.mjs (${word})`);
+  // The Pi surface of spec #359: a read command, a write command, and the
+  // legacy `/codetour` forms. None of them asks a generation question.
+  for (const command of ["codetour", "codetour-read", "codetour-write"]) {
+    assert.match(
+      extension,
+      new RegExp(`pi\\.registerCommand\\(\\s*"${command}"`),
+      `${command} is registered`
+    );
   }
+  // The write command hands the write skill to the agent, as the legacy forms
+  // hand the generation skill to it.
+  assert.match(extension, /\/skill:codetour-write/);
+  assert.match(extension, /\/skill:codetour-generate/);
+  // No end-of-creation offer survives: no reader spawn and no VS Code opening
+  // anywhere in the extension, and the module behind it keeps only the reader
+  // the read command plays.
+  assert.doesNotMatch(extension, /openingOptions|openingQuestion|playInTerminal/);
+  assert.doesNotMatch(extension, /vscodeCommand|--internal-open-vscode/);
   assert.doesNotMatch(
     extension,
     /child_process|spawn\(/,
     "the extension must not spawn the reader itself"
   );
+  // The menus of the old surface are gone: Generate/Read, the Tour type and the
+  // review mode. The one picker left chooses which Tour to read, and a missing
+  // generation choice is forwarded missing instead of being defaulted.
+  assert.doesNotMatch(extension, /\["Generate", "Read"\]/);
+  assert.doesNotMatch(extension, /Which tour should be generated/);
+  assert.doesNotMatch(extension, /"Review mode"/);
+  assert.match(extension, /ctx\.ui\.select\("Select a CodeTour"/);
   const reader = source("lib/reader.mjs");
-  assert.match(reader, /codetour --internal-tour/);
-  assert.match(reader, /--internal-open-vscode/);
-  // The URI construction stays single-seam in the CLI's Open-in-VS Code
-  // contract; the package duplicates neither the URI nor the plan.
-  assert.doesNotMatch(reader, /vscode:\/\//);
+  assert.match(reader, /--internal-tour-id/);
+  assert.match(reader, /stdio: "inherit"/);
+  assert.doesNotMatch(reader, /--internal-open-vscode|vscode:\/\/|TERMINAL_OPTION/);
 });
 
 test("the skill creates the Tour with the CLI and names no MCP tool", () => {
@@ -182,15 +199,13 @@ test("the skill carries the kind, the review mode, the orientation and the works
   assert.match(skill, /codetour --install pi/);
 });
 
-test("the skill ends the generation with the two real openings, never a summary", () => {
+test("the skill announces the Tour, offers no reader and never a summary", () => {
   const skill = source("skills/codetour-generate/SKILL.md");
-  // The real interactive reader: the default reading path and the direct
-  // Tour-file path, run at the workspace root.
-  assert.match(skill, /codetour "<Tour title>"/);
-  assert.match(skill, /codetour --internal-tour/);
-  // The Open-in-VS Code contract: the CLI's opening command, the only spelling
-  // of the opening (single seam).
-  assert.match(skill, /--internal-open-vscode/);
+  // A creation is announced, never opened (spec #359): no reader offer at the
+  // end of a generation, no VS Code opening, and reading is /codetour-read.
+  assert.match(skill, /announced, never opened/);
+  assert.match(skill, /\/codetour-read/);
+  assert.doesNotMatch(skill, /codetour "<Tour title>"|--internal-tour|--internal-open-vscode/);
   assert.doesNotMatch(skill, /code --open-url/);
   // No textual summary answers for the reader, whatever the choice.
   assert.match(skill, /never replace the Tour with a step list/i);
