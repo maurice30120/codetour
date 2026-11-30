@@ -810,6 +810,7 @@ test("a successful creation records one journal entry with the observed session 
     tourPath: created.tourPath,
     tourTitle: "Journaled",
     kind: "project",
+    action: "created",
     at: record.at,
     sessionId: "session-abc",
     responseId: "response-1",

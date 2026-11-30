@@ -3,11 +3,11 @@ import { promises as fs } from "fs";
 import * as path from "path";
 import { TourKind } from "./types";
 
-// Creation journal: one record per created Tour, under
+// Creation journal: one record per written Tour, under
 // `<workspace>/.tours/.log/creations/`. The hook surfaces of the agents read
-// it to report the Tours a response actually created; the record therefore
-// carries the creation time and whatever session identity the creating
-// process could observe, and nothing else.
+// it to report the Tours a response actually created or revised; the record
+// therefore carries the creation time and whatever session identity the
+// creating process could observe, and nothing else.
 //
 // It is observability only. A record is an independent file, written
 // atomically after the Tour exists, so concurrent creations never contend for
@@ -19,6 +19,14 @@ export const CREATIONS_DIRECTORY = path.join(".tours", ".log", "creations");
 
 export const CREATION_RECORD_VERSION = 1;
 
+/**
+ * What a journal record describes: a created Tour (`create-project-tour`,
+ * `create-changes-tour`) or a revised one (`revise-tour`). A reader that meets
+ * a record without it reads `"created"`: records written before revisions
+ * existed only ever described creations.
+ */
+export type JournalAction = "created" | "revised";
+
 export interface CreationRecord {
   version: number;
   /** Canonical workspace root the creation was requested for. */
@@ -27,6 +35,8 @@ export interface CreationRecord {
   tourPath: string;
   tourTitle: string;
   kind: TourKind;
+  /** Whether this record describes a created or a revised Tour. */
+  action: JournalAction;
   /** ISO timestamp of the successful write. */
   at: string;
   sessionId: string | null;
@@ -77,6 +87,8 @@ export interface CreationRecordInput {
   tourPath: string;
   tourTitle: string;
   kind: TourKind;
+  /** Defaults to `"created"`: a creation is the caller that names no action. */
+  action?: JournalAction;
 }
 
 // Write one creation record. Returns the written file, or undefined when the
@@ -93,6 +105,7 @@ export async function recordCreation(
     tourPath: input.tourPath,
     tourTitle: input.tourTitle,
     kind: input.kind,
+    action: input.action ?? "created",
     at: createdAt.toISOString(),
     sessionId: identity.sessionId,
     responseId: identity.responseId,
