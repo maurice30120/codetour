@@ -138,7 +138,10 @@ test("a commit that breaks the Copilot hook tests is refused before it reaches h
   const hook = path.join(root, "packages/copilot-plugin/com.github.copilot/hooks/agent-stop.mjs");
   writeFileSync(
     hook,
-    readFileSync(hook, "utf8").replace('report(`${own.length} ${own.length === 1 ? "Tour" : "Tours"} created in this response', 'report(`${own.length} created')
+    readFileSync(hook, "utf8").replace(
+      'return `${parts.join(", ")} in this response${approximate}`;',
+      'return `${parts.join(", ")} in this run${approximate}`;'
+    )
   );
 
   const result = commit(root, "break the Copilot hook");
