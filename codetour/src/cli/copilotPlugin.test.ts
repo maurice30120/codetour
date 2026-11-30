@@ -90,11 +90,13 @@ test("the plugin skill carries the CLI creation workflow and names no server sur
   assert.doesNotMatch(skill, /knowledge_save|knowledge_close_run/);
 });
 
-test("the plugin skill keeps the reader hand-over rules", () => {
+test("the plugin skill announces the Tour and opens nothing", () => {
   const skill = source("skills/codetour-generate/SKILL.md");
-  assert.match(skill, /codetour "<Tour title>"/);
-  assert.match(skill, /codetour --internal-tour "<tour path>"/);
-  assert.match(skill, /codetour --internal-open-vscode "<tour path>"/);
+  // A created Tour is announced, never opened (spec #359): no reader offer, no
+  // VS Code opening, and reading is the separate /codetour-read request.
+  assert.match(skill, /announced, never opened/);
+  assert.match(skill, /\/codetour-read/);
+  assert.doesNotMatch(skill, /--internal-open-vscode|codetour "<Tour title>"/);
   assert.match(skill, /never replace the created Tour with a step list/i);
 });
 

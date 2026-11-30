@@ -166,15 +166,13 @@ standard error carries diagnostics only.
   document.
 - `warnings` on a success are advisory: mention them in one line at most.
 
-## 5. Hand over to a reader
+## 5. Announce the Tour
 
-The extension reports the Tours it attributed to this response and offers
-**Terminal** or **VS Code**; do not duplicate that question when it did.
-Otherwise offer, to run at the workspace root:
-
-- `codetour "<Tour title>"` for the interactive terminal reader, or
-  `codetour --internal-tour "<tour path>"` without a title;
-- `codetour --internal-open-vscode "<tour path>"` for VS Code.
+Report the title and the path of the Tour you just created, in one line, and
+stop. A Tour is announced, never opened: do not offer a reader, do not open
+VS Code and do not ask a second question about what to do with it. Reading is
+`/codetour-read` in this session; the user starts it when they want to read the
+Tour.
 
 Never replace the Tour with a step list, an excerpt or a prose summary.
 

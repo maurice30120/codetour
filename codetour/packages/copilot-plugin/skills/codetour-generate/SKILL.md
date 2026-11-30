@@ -160,15 +160,13 @@ If `codetour` is missing, say so and stop: the generation needs the CLI on
 `PATH`, and `codetour --install copilot` reinstalls this plugin when the skill
 itself is missing. A text answer is not a Tour.
 
-## 6. Hand the Tour over to a reader
+## 6. Announce the Tour
 
-Never replace the created Tour with a step list, an excerpt or a summary. Offer
-the real readers, to run at the workspace root:
+Never replace the created Tour with a step list, an excerpt or a summary. Report
+the title and the absolute path it was written to, in one line, and stop: a Tour
+is announced, never opened. Do not offer a reader, do not open VS Code and do
+not ask what to do with the Tour next.
 
-- Terminal — `codetour "<Tour title>"`, or
-  `codetour --internal-tour "<tour path>"` to open the file directly;
-- VS Code — `codetour --internal-open-vscode "<tour path>"`, which opens the
-  Tour at its first step.
-
-A reading failure is reported with the command to run manually; it never
+Reading is a separate request: point at `/codetour-read`, which lists the
+workspace Tours and gives the exact command to launch. A reading failure never
 invalidates the Tour that was created.

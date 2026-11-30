@@ -199,15 +199,13 @@ test("the skill carries the kind, the review mode, the orientation and the works
   assert.match(skill, /codetour --install pi/);
 });
 
-test("the skill ends the generation with the two real openings, never a summary", () => {
+test("the skill announces the Tour, offers no reader and never a summary", () => {
   const skill = source("skills/codetour-generate/SKILL.md");
-  // The real interactive reader: the default reading path and the direct
-  // Tour-file path, run at the workspace root.
-  assert.match(skill, /codetour "<Tour title>"/);
-  assert.match(skill, /codetour --internal-tour/);
-  // The Open-in-VS Code contract: the CLI's opening command, the only spelling
-  // of the opening (single seam).
-  assert.match(skill, /--internal-open-vscode/);
+  // A creation is announced, never opened (spec #359): no reader offer at the
+  // end of a generation, no VS Code opening, and reading is /codetour-read.
+  assert.match(skill, /announced, never opened/);
+  assert.match(skill, /\/codetour-read/);
+  assert.doesNotMatch(skill, /codetour "<Tour title>"|--internal-tour|--internal-open-vscode/);
   assert.doesNotMatch(skill, /code --open-url/);
   // No textual summary answers for the reader, whatever the choice.
   assert.match(skill, /never replace the Tour with a step list/i);
