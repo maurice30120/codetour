@@ -218,15 +218,20 @@ test("a creation recorded twice is reported once", () => {
   assert.equal(selected.length, 1);
 });
 
-test("the summary names the title and the absolute path of every created Tour", () => {
+test("the summary names the title, the absolute path and the action of every written Tour", () => {
   assert.deepEqual(
     summaryLines([
       record(),
-      record({ tourPath: "/tmp/workspace/.tours/changes.tour", tourTitle: "Renderer changes" }),
+      record({
+        tourPath: "/tmp/workspace/.tours/changes.tour",
+        tourTitle: "Renderer changes",
+        action: "revised",
+      }),
     ]),
     [
-      'CodeTour: "Payment flow" (/tmp/workspace/.tours/project.tour)',
-      'CodeTour: "Renderer changes" (/tmp/workspace/.tours/changes.tour)',
+      // A record written before `action` existed created its Tour.
+      'CodeTour: "Payment flow" (/tmp/workspace/.tours/project.tour) — created',
+      'CodeTour: "Renderer changes" (/tmp/workspace/.tours/changes.tour) — modified',
     ]
   );
   // No creation identified: the hook prints nothing.
