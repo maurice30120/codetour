@@ -133,3 +133,13 @@ _Avoid_: Auto model, hidden model
 **Agent Probe**:
 The one bounded handshake that turns an Agent Profile's unknown or unverified availability into a state the reader can act on, without asking a question.
 _Avoid_: Health check, ping, preflight
+
+### Distribution
+
+**Host**:
+A tool that receives a CodeTour integration: VS Code receives the extension, GitHub Copilot CLI and Pi receive the Agent Plugin.
+_Avoid_: Agent (for the install target), target, platform
+
+**Installer**:
+The one-command script that installs or updates every CodeTour component on a machine — the VS Code extension, the standalone CLI and the integration of each chosen Host.
+_Avoid_: Setup script, bootstrap, install-local
