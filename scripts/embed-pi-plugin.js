@@ -14,11 +14,18 @@ const root = path.resolve(__dirname, "..");
 const sourceDir = path.join(root, "packages", "pi-plugin");
 const target = path.join(root, "src", "cli", "pi-plugin.generated.ts");
 
+// Directories that are build sources, not part of the installed package.
+// critical-review/ is the readable pack embed-review-skill.js copies into the
+// shipped skills/codetour-generate/references/, so embedding it again would
+// ship a second, unreferenced copy inside the package.
+const SOURCE_ONLY_DIRECTORIES = new Set(["critical-review"]);
+
 function walk(directory, prefix = "") {
   const entries = [];
   for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.node_modules || entry.name === "node_modules") continue;
+    if (entry.isDirectory() && SOURCE_ONLY_DIRECTORIES.has(entry.name)) continue;
+    if (entry.name === "node_modules") continue;
     if (entry.isDirectory()) entries.push(...walk(path.join(directory, entry.name), relative));
     else if (entry.isFile()) entries.push(relative);
   }

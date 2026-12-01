@@ -170,5 +170,7 @@ diagnostic, and an unavailable token figure only shortens the summary.
   executed in this environment; the hook uses `exec`-free Node APIs and the
   declaration quotes `${PLUGIN_ROOT}`, but Windows remains unverified.
 
-See [COPILOT-CLI.md](COPILOT-CLI.md) for the GitHub Copilot CLI surface: the
-extension, the hook, and what a session does when the response settles.
+See [COPILOT-CLI.md](https://github.com/maurice30120/codetour/blob/main/packages/copilot-plugin/COPILOT-CLI.md)
+for the GitHub Copilot CLI surface: the extension, the hook, and what a session
+does when the response settles. The installed plugin ships this README only, so
+the link is absolute on purpose.

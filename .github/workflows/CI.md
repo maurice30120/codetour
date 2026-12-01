@@ -7,19 +7,22 @@ the npm test and packaging scripts.
 
 The Test workflow runs for pull requests and for pushes to the default branch.
 Linux and Windows run the compiled, renderer, script, package and standalone
-suites as a matrix. The macOS
-suites share one hosted runner and run sequentially, because the macOS pool
-only gives this repository one runner at a time. These builds verify the VSIX
-but do not retain it as an Actions artifact.
+suites as a matrix. The macOS suites share one job and run sequentially on
+`macos-15-intel`: the hosted arm64 macOS pool (`macos-latest`) often exceeds
+GitHub's 15-minute acquisition limit, which cancelled the job, while the Intel
+image runs the same Darwin code paths. These builds verify the VSIX but do not
+retain it as an Actions artifact.
 
 To download an installable VSIX, publish a GitHub release. The Release workflow
 checks out its tag and, on five runners (`darwin-arm64`, `darwin-x64`,
 `linux-x64`, `linux-arm64`, `win32-x64`), packages the platform VSIX and the
 standalone CLI archive (`codetour-cli-<target>-<version>.tar.gz`, `.zip` on
-Windows) and attaches both to that release. A final job writes `SHA256SUMS`
-over every asset. A last job then runs the Installer against that release on
-macOS, Linux and Windows, checks the installed `codetour --version` and
-`--agents`, and uninstalls. Download the file matching your platform from the release's **Assets**
+Windows) and attaches both to that release. The `darwin-arm64` build runs on the
+arm64 macOS pool: when GitHub cannot hand out that runner, re-run the failed
+`Release` job, which uploads the missing asset with `--clobber`. A final job
+writes `SHA256SUMS` over every asset. A last job then runs the Installer
+against that release on macOS, Linux and Windows, checks the installed
+`codetour --version` and `--agents`, and uninstalls. Download the file matching your platform from the release's **Assets**
 section, then use **Extensions: Install from VSIX...** in VS Code. The
 README's *Install or update with one command* (`scripts/install-latest.sh`)
 wraps the same download, verifies it against `SHA256SUMS`, installs the CLI
