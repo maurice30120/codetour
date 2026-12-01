@@ -56,13 +56,15 @@ jobs:
         if: matrix.suite == 'standalone'
         run: npm run test:standalone
 
-  # The hosted macOS runner pool only gives this repository one runner at a
-  # time; five parallel macOS jobs queue past the 15-minute acquisition limit
-  # and are cancelled. One job runs every suite on that single runner instead.
+  # Darwin suites. The hosted arm64 macOS pool (macos-latest) repeatedly fails
+  # to hand out a runner inside GitHub's 15-minute acquisition limit, which
+  # cancelled this job on every recent push to the default branch. The Intel
+  # image runs the same Darwin code paths, and the arch-specific rasterizer
+  # binaries are proved by the Release workflow, on one runner per target.
   test-macos:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     timeout-minutes: 45
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
