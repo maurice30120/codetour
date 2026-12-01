@@ -1,7 +1,7 @@
 # Copilot CLI plugin (experimental)
 
 CodeTour integrates with GitHub Copilot CLI through one Agent Plugins 1.0
-directory, [`packages/copilot-plugin/`](../packages/copilot-plugin/README.md).
+directory, [`packages/copilot-plugin/`](README.md).
 It ships three skills and one informative hook, and no server:
 
 - the `codetour-generate` skill, behind `/codetour-generate`, which explores the
@@ -89,7 +89,7 @@ The critical-review method is part of the plugin: the
 Changes Tour to requires reading `codetour-adaptation.md`,
 `upstream-code-review.md` and `upstream-LICENSE.txt`, which ship byte for byte
 beside it; on a Project Tour or a neutral Changes Tour the skill tells the agent
-not to open that pack. See [the critical review skill](critical-review-skill.md).
+not to open that pack. See [the critical review skill](../tour-generation/CRITICAL-REVIEW.md).
 
 ## Read a Tour
 
@@ -173,7 +173,7 @@ All of that is removed with the server it spoke to:
   surfaces; the CLI commands and the shipped `references/` pack replace them.
 
 See
-[ADR 0038](adr/0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
+[ADR 0038](../../docs/adr/0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
 for the decision.
 
 ## Verification
@@ -200,7 +200,7 @@ Observed on GitHub Copilot CLI 1.0.106 (bundled runtime 1.0.114), macOS,
 still shipped. These findings are kept as the historical record of the removed
 surfaces; the current plugin is verified by the automated lanes above and the
 `agentStop` summary is documented with its limits in the
-[plugin README](../packages/copilot-plugin/README.md).
+[plugin README](README.md).
 
 - Agent Plugins 1.0 installed and listed; the skill listed; the `agentStop` hook
   fired on a real session (`hook.start`/`hook.end` with `output:{}` on an
@@ -217,8 +217,6 @@ surfaces; the current plugin is verified by the automated lanes above and the
 - The terminal handoff probe described in **Read a Tour** above.
 
 Windows was not executed here: the hook uses Node APIs without a shell, and both
-installed and workspace paths containing spaces were exercised on macOS. A
-previous probe of the installed extension API is recorded in
-[the Copilot generation probe](copilot-generation-probe.md).
+installed and workspace paths containing spaces were exercised on macOS.
 
 Primary API references: [GitHub SDK extensions](https://github.com/github/copilot-sdk/blob/main/nodejs/docs/extensions.md), [agent authoring](https://github.com/github/copilot-sdk/blob/main/nodejs/docs/agent-author.md), [Copilot plugin creation](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/plugins-creating), [hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference). The installed CLI's bundled SDK declarations and schemas are the compatibility reference for the recorded probe.

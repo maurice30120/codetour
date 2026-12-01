@@ -1,6 +1,6 @@
 # CodeTour IA user guide
 
-Detailed recording, playback and sharing reference, adapted from the original CodeTour documentation. For the fork’s AI features and installation, see the [README](../README.md).
+Detailed recording, playback and sharing reference, adapted from the original CodeTour documentation. For the fork’s AI features and installation, see the [README](README.md).
 
 ## Recording Tours
 

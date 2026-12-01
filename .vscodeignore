@@ -32,3 +32,4 @@ dist/extension-web.js*
 dist/test/**
 
 test/**
+USER-GUIDE.md

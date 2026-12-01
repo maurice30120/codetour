@@ -10,7 +10,7 @@ import { PI_PLUGIN_FILES } from "./pi-plugin.generated";
 // SKILL.md, because no server serves it any more.
 
 const repository = path.resolve(__dirname, "../../..");
-const sourceDirectory = path.join(repository, "docs", "critical-review");
+const sourceDirectory = path.join(repository, "packages", "copilot-plugin", "critical-review");
 const skills = [
   {
     name: "Copilot",
@@ -35,7 +35,7 @@ for (const skill of skills) {
       assert.equal(
         readFileSync(copy, "utf8"),
         source,
-        `${name} diverges from docs/critical-review; run node scripts/embed-review-skill.js`
+        `${name} diverges from packages/copilot-plugin/critical-review; run node scripts/embed-review-skill.js`
       );
     }
   });

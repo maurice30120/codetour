@@ -41,3 +41,10 @@ Design constraints:
 
 The result is `{ ok: true, kind, tourPath, title, stepCount, warnings }` on
 success and `{ ok: false, code, message, issues? }` on refusal.
+
+## Related documents
+
+- [Critical review mode](CRITICAL-REVIEW.md) — the `reviewMode` field and the
+  pack both generation skills read before writing a critical Changes Tour.
+- [Project Tour example](examples/project-tour-c4.md) — a complete
+  `.tours/project.tour` with C4-style steps.

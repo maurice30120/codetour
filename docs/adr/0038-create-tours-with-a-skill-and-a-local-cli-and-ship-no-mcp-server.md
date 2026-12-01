@@ -41,8 +41,8 @@ travel with the same document the agent is following. Both shipped skills
 (`packages/copilot-plugin/skills/codetour-generate/` and
 `packages/pi-plugin/skills/codetour-generate/`) are generated from one source
 and carry the critical-review pack in `references/`, copied byte for byte from
-`docs/critical-review/` by `scripts/embed-review-skill.js` and pinned by a test;
-`docs/critical-review-skill.md` documents the route.
+`packages/copilot-plugin/critical-review/` by `scripts/embed-review-skill.js` and pinned by a test;
+`packages/tour-generation/CRITICAL-REVIEW.md` documents the route.
 
 **Why the CLI stays.** It owns the rules that must not be re-implemented by an
 agent: schema and semantic validation, workspace confinement, Git reference

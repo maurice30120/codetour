@@ -145,7 +145,7 @@ small read-only launcher of its own, which changes nothing in your Pi
 configuration; where it cannot be provided — on Windows, for example — Pi is
 listed as a connection error instead of running unrestricted. See
 [ADR 0034](docs/adr/0034-restrict-pi-tools-through-a-replacement-launcher.md)
-and the [Pi smoke test](docs/pi-agent-smoke.md).
+and the [Pi smoke test](src/agent/pi-agent-smoke.md).
 
 If an agent fails before producing answer text, CodeTour tries the next Agent
 Profile, unless you picked one. Once an answer has started, it reports an error
@@ -182,7 +182,7 @@ _These four demonstrations come from the original CodeTour and illustrate
 workflows retained in CodeTour IA. They show an older VS Code interface;
 current Command Palette commands use the CodeTour IA name._
 
-See the [user guide](docs/user-guide.md) for recording, navigation, Markdown,
+See the [user guide](USER-GUIDE.md) for recording, navigation, Markdown,
 sharing, keyboard shortcuts, settings, and the extension API.
 
 ## Development
@@ -208,8 +208,9 @@ For real VS Code playback checks and screenshots, follow the
 integration have separate acceptance checks; a successful development launch
 alone does not establish them.
 
-- [User guide](docs/user-guide.md)
-- [CI and platform builds](docs/ci.md)
+- [User guide](USER-GUIDE.md)
+- [CI and platform builds](.github/workflows/CI.md)
+- [Standalone distribution](src/cli/standalone-distribution.md)
 - [Description renderer](packages/description-renderer/README.md)
 - [Changelog](CHANGELOG.md)
 

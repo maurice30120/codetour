@@ -66,7 +66,7 @@ document — `{"ok":true,…}` with the absolute `tourPath`, or `{"ok":false,…
 with the `issues` to correct — and standard error carries diagnostics only.
 Exit codes are `0` for a created Tour, `1` for a refused proposal that wrote
 nothing and `2` for a usage or IO failure. The
-[creation rules](../packages/tour-generation/README.md) list the fields and the
+[creation rules](../../packages/tour-generation/README.md) list the fields and the
 validation.
 
 The retired `mcp` token is now an ordinary word: a Tour titled `mcp` opens like
