@@ -219,8 +219,7 @@ export function registerTreeProvider(
 
         revealCurrentStepNode();
       } else {
-        // TODO: Once VS Code supports it, we want
-        // to de-select the step node once the tour ends.
+        // VS Code offers no API to de-select the step node once the tour ends.
         treeView.message = undefined;
       }
     }

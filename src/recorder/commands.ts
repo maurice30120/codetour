@@ -434,7 +434,6 @@ export function registerRecorderCommands() {
         if (contents && match && match.length === 1) {
           step.pattern = pattern;
         } else {
-          // TODO: Try to get smarter about how to handle this.
           step.line = range.start.line + 1;
         }
       } else {

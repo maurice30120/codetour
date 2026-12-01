@@ -135,8 +135,8 @@ export async function startPlayer() {
     CONTROLLER_LABEL
   );
 
-  // TODO: Correctly limit the commenting ranges
-  // to files within the workspace root
+  // Recording offers commenting ranges in every document, including files
+  // outside the workspace root.
   controller.commentingRangeProvider = {
     provideCommentingRanges: (document: TextDocument) => {
       if (store.isRecording) {
@@ -585,9 +585,6 @@ async function showDocument(uri: Uri, range: Range, selection?: Selection, versi
     }));
 
   if (version !== renderVersion || !store.activeTour) return;
-
-  // TODO: Figure out how to force focus when navigating
-  // to documents which are already open.
 
   if (selection) {
     document.selection = selection;
