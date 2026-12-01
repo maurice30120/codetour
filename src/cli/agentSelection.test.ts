@@ -3,13 +3,13 @@ import * as assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "os";
 import * as path from "path";
-import { AgentReport, findAgentIntegration } from "./agentIntegrations";
+import { AgentReport } from "./agentIntegrations";
 import {
-  generationAgents, generationAgentIds, installChosenAgents, parseAgentSelection, SelectionSession
+  installChosenAgents, parseAgentSelection, pickerHosts, preselectedHosts, SelectionSession
 } from "./agentSelection";
 
-// The interactive agent picker (spec #320, decision §8). The decisions —
-// which agents are offered, what an answer selects, what a non-interactive
+// The interactive Host picker (spec #320, decision §8). The decisions —
+// which Hosts are offered and preselected, what an answer selects, what a non-interactive
 // invocation does — are driven through the session seam, so a test never needs
 // a real terminal to check them; `agentIntegrations.test.ts` runs the same
 // picker once under a real pseudo-terminal.
@@ -19,7 +19,7 @@ const reports: AgentReport[] = [
   { id: "pi", displayName: "Pi coding agent", state: "absent", detail: "" }
 ];
 
-function session(answer: string, interactive = true): SelectionSession & { printed: string[] } {
+function session(answer: string | undefined, interactive = true): SelectionSession & { printed: string[] } {
   const printed: string[] = [];
   return {
     interactive,
@@ -36,14 +36,39 @@ function offlineEnvironment(workspace: string): void {
   process.env.CODETOUR_PI_SETTINGS = path.join(workspace, "pi agent dir", "settings.json");
   process.env.CODETOUR_COPILOT_PLUGIN_DIR = path.join(workspace, "copilot plugin");
   process.env.COPILOT_HOME = path.join(workspace, "copilot home");
+  // A test never installs the extension into the developer's real VS Code.
+  process.env.CODETOUR_DISABLE_AGENTS = "vscode";
 }
 
-test("only the generation agents of this delivery are offered", () => {
-  assert.deepEqual(generationAgents().map(agent => agent.id), ["copilot", "pi"]);
-  assert.equal(generationAgentIds(), "copilot, pi");
-  // The VS Code extension stays installable by naming it, so it is a valid
-  // explicit id that the picker never offers.
-  assert.equal(findAgentIntegration("vscode").supportsGeneration, false);
+test("the picker offers every Host except the disabled ones", () => {
+  const disabled = process.env.CODETOUR_DISABLE_AGENTS;
+  try {
+    delete process.env.CODETOUR_DISABLE_AGENTS;
+    assert.deepEqual(pickerHosts().map(host => host.id), ["copilot", "pi", "vscode"]);
+    process.env.CODETOUR_DISABLE_AGENTS = "vscode";
+    assert.deepEqual(pickerHosts().map(host => host.id), ["copilot", "pi"]);
+  } finally {
+    if (disabled === undefined) delete process.env.CODETOUR_DISABLE_AGENTS;
+    else process.env.CODETOUR_DISABLE_AGENTS = disabled;
+  }
+});
+
+test("VS Code is preselected only when it can receive the extension", () => {
+  const vscode = (state: AgentReport["state"]): AgentReport =>
+    ({ id: "vscode", displayName: "Visual Studio Code", state, detail: "" });
+  assert.deepEqual(preselectedHosts([...reports, vscode("not-installed")]), ["vscode"]);
+  assert.deepEqual(preselectedHosts([...reports, vscode("installed")]), ["vscode"]);
+  assert.deepEqual(preselectedHosts([...reports, vscode("absent")]), []);
+  assert.deepEqual(preselectedHosts([...reports, vscode("incompatible")]), []);
+  // Copilot and Pi are never preselected, whatever their state.
+  assert.deepEqual(preselectedHosts(reports), []);
+});
+
+test("an empty answer accepts the preselection; none and the end of input select nothing", () => {
+  assert.deepEqual(parseAgentSelection("", reports, ["vscode"]), ["vscode"]);
+  assert.deepEqual(parseAgentSelection("none", reports, ["vscode"]), []);
+  assert.deepEqual(parseAgentSelection(undefined, reports, ["vscode"]), []);
+  assert.deepEqual(parseAgentSelection("pi", reports, ["vscode"]), ["pi"], "an answer replaces the preselection");
 });
 
 test("a numbered answer selects the offered agent", () => {
@@ -58,15 +83,15 @@ test("explicit ids, mixed answers and repeated agents select once each", () => {
   assert.deepEqual(parseAgentSelection("Copilot", reports), ["copilot"]);
 });
 
-test("an empty answer selects nothing instead of everything", () => {
+test("without a preselection an empty answer selects nothing instead of everything", () => {
   assert.deepEqual(parseAgentSelection("", reports), []);
   assert.deepEqual(parseAgentSelection("   ", reports), []);
 });
 
 test("a selection outside the offered list is an explicit error", () => {
   assert.throws(() => parseAgentSelection("3", reports), /Unknown agent selection: 3/);
-  assert.throws(() => parseAgentSelection("vscode", reports), /Unknown agent selection: vscode/);
-  assert.throws(() => parseAgentSelection("pi,vscode", reports), /copilot, pi/);
+  assert.throws(() => parseAgentSelection("codex", reports), /Unknown agent selection: codex/);
+  assert.throws(() => parseAgentSelection("pi,codex", reports), /copilot, pi/);
 });
 
 test("without a terminal the picker fails with one instruction and installs nothing", async () => {
@@ -109,9 +134,8 @@ test("the selected agent is installed and the other one is left alone", async ()
     assert.ok(existsSync(path.join(workspace, "pi agent dir", "packages", "codetour-plugin", "package.json")));
     assert.ok(!existsSync(path.join(workspace, "copilot plugin")), "an unselected agent is untouched");
     // The numbers are the offered list, in registry order.
-    assert.match(terminal.printed.join("\n"), /1\. GitHub Copilot CLI/);
-    assert.match(terminal.printed.join("\n"), /2\. Pi coding agent/);
-    assert.match(terminal.printed.join("\n"), /--install vscode/, "the VS Code exception is stated where it matters");
+    assert.match(terminal.printed.join("\n"), /1\. \[ \] GitHub Copilot CLI/);
+    assert.match(terminal.printed.join("\n"), /2\. \[ \] Pi coding agent/);
     const settings = JSON.parse(readFileSync(path.join(workspace, "pi agent dir", "settings.json"), "utf8"));
     assert.deepEqual(settings.packages, [path.resolve(workspace, "pi agent dir", "packages", "codetour-plugin")]);
   } finally {

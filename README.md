@@ -2,21 +2,29 @@
 
 **Explore a codebase, understand a branch, and ask questions right beside the code.**
 
-**Install or update with one command.** The script detects your platform,
-downloads the VSIX that the Release workflow built and attached to the
-[latest GitHub release](https://github.com/maurice30120/codetour/releases), and
-installs it in VS Code. When the `codetour` CLI is on your `PATH`, it then runs
-`codetour --install all`, which adds the CodeTour agent integrations to the
-hosts this machine has (GitHub Copilot CLI, Pi). Rerun it after each new
-release.
+**Install or update with one command.** The Installer detects your platform,
+downloads the assets that the Release workflow attached to the
+[latest GitHub release](https://github.com/maurice30120/codetour/releases),
+checks them against the release's `SHA256SUMS`, and installs:
 
-macOS, Linux, or Git Bash:
+- the standalone `codetour` CLI for your user only, with its own Node, in
+  `~/.codetour` (Windows: `%LOCALAPPDATA%\codetour`), and adds its `bin`
+  directory to your `PATH`. No admin rights or `npm` are needed;
+- the VS Code extension, when the `code` command is available. Without VS Code
+  the extension is skipped and everything else is still installed;
+- the CodeTour integrations of the Hosts you choose in the `codetour --install`
+  picker (VS Code, GitHub Copilot CLI, Pi).
+
+Rerun it after each new release; it replaces the previous installation. Open a
+new terminal afterwards so the `codetour` command is on your `PATH`.
+
+macOS or Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/maurice30120/codetour/main/scripts/install-latest.sh | sh
 ```
 
-Windows PowerShell:
+Windows, in PowerShell (also when you work in Git Bash):
 
 ```powershell
 irm https://raw.githubusercontent.com/maurice30120/codetour/main/scripts/install-latest.ps1 | iex
@@ -25,6 +33,12 @@ irm https://raw.githubusercontent.com/maurice30120/codetour/main/scripts/install
 The `main` URL tracks the latest stable release. From the `beta` branch, the
 same command with `CODETOUR_CHANNEL=beta` (PowerShell: `$env:CODETOUR_CHANNEL`)
 also accepts pre-releases; `CODETOUR_TAG=<tag>` pins an exact release.
+`CODETOUR_HOSTS=copilot,pi` (or `all`, or `none`) answers the Host picker in
+advance. Without a terminal and without `CODETOUR_HOSTS`, every compatible Host
+is installed. `CODETOUR_VSIX_URL` and `CODETOUR_CLI_URL` install an explicit
+file instead of the release's. A file named this way is not checked against
+`SHA256SUMS`. `codetour --uninstall` removes the integrations, the installed
+CLI and the `PATH` line the Installer added.
 
 CodeTour IA is a VS Code desktop extension for guided code walkthroughs. Create
 tours with an AI agent or record them yourself, then follow explanations anchored
@@ -67,8 +81,9 @@ GitHub release.
 2. In VS Code, run **Extensions: Install from VSIX...** and select the file.
 3. Open a project folder and find **CodeTour** in the Explorer.
 
-The one-command scripts at the top of this README wrap the platform detection,
-the download below, and this terminal installation:
+The Installer at the top of this README wraps the platform detection, the
+download, the checksum verification and this terminal installation, and also
+installs the `codetour` CLI:
 
 ```bash
 code --install-extension ./codetour-<platform>-<version>.vsix
@@ -233,19 +248,22 @@ packaged launcher, the artifact layout and the acceptance suite.
 
 ### Select the agents to install
 
-`codetour --install` lists the agents this delivery generates Tours with — the
-GitHub Copilot CLI and the Pi coding agent — with their current state, and
-installs the ones you choose:
+`codetour --install` lists the Hosts CodeTour integrates with — the GitHub
+Copilot CLI, the Pi coding agent and VS Code — with their current state, and
+installs the ones you choose. VS Code is preselected (`[x]`) when the `code`
+command is detected:
 
 ```text
-Select the CodeTour agents to install; the VS Code extension stays available with 'codetour --install vscode'.
-  1. GitHub Copilot CLI (installed)
-  2. Pi coding agent (absent)
-Agent numbers or ids (empty to cancel): 1,2
+Select the CodeTour Hosts to install:
+  1. [ ] GitHub Copilot CLI (installed)
+  2. [ ] Pi coding agent (absent)
+  3. [x] Visual Studio Code (not-installed)
+Host numbers or ids (Enter for the preselected [x], 'none' to cancel): 1,3
 ```
 
-A numbered answer, an agent id, or both are accepted; an empty answer installs
-nothing. Without an interactive terminal the command fails with one
+A numbered answer, a Host id, or both are accepted. Enter installs the
+preselected Hosts and `none` installs nothing; with nothing preselected, an
+empty answer installs nothing. Without an interactive terminal the command fails with one
 instruction instead of installing everything. `codetour --install all` is the
 non-interactive batch over **every host this machine actually has**, from one
 CLI revision, without a checkout or network:
@@ -261,9 +279,13 @@ Compatibility means the host is present and can hold the integration. An
 absent host is **skipped with its reason**, never a fatal error; an agent that
 fails is reported and makes the command exit non-zero without stopping the
 others. `--install <agent>` names exactly one agent, and `--uninstall` removes
-every integration this CLI installed. `CODETOUR_DISABLE_AGENTS=vscode,pi` keeps
-agents out of a batch (CI, a shared account, a machine served by another
-build); naming an agent explicitly ignores it.
+every integration this CLI installed. When the running CLI is the one the
+Installer put in `~/.codetour` (`%LOCALAPPDATA%\codetour`), `--uninstall` also
+removes that directory and the `PATH` line it added. It never deletes a
+development build or a CLI installed any other way.
+`CODETOUR_DISABLE_AGENTS=vscode,pi` keeps agents out of a batch and out of the
+picker (CI, a shared account, a machine served by another build); naming an
+agent explicitly ignores it.
 
 `codetour --agents` reports one state per agent: `absent` (the host is not
 installed), `incompatible` (the host is installed but cannot hold the

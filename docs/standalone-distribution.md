@@ -4,7 +4,7 @@ The standalone distribution is a single artifact with one launcher and one produ
 
 ## Build
 
-Build on the target OS and architecture (Windows x64, macOS Intel, or macOS Apple Silicon), using the pinned development toolchain and the normal dependency installation described in the root README:
+Build on the target OS and architecture (Windows x64, macOS Intel, macOS Apple Silicon, Linux x64 or Linux arm64), using the pinned development toolchain and the normal dependency installation described in the root README:
 
 ```sh
 npm ci
@@ -14,9 +14,26 @@ npm run package:standalone -- --output /path/to/new/codetour-distribution
 npm run test:standalone
 ```
 
-On Windows provide a Windows output path such as `C:\Users\you\codetour-distribution`. The output directory must not already exist. The build needs `curl` and `tar`. It downloads the official Node runtime for the host target and verifies its pinned SHA-256 before extraction. For offline builds, set `CODETOUR_NODE_ARCHIVE` to the matching official archive; the same checksum validation is applied. When updating the Node pin in ADR 0009, update the version and all three checksums in `scripts/package-standalone.js`.
+On Windows provide a Windows output path such as `C:\Users\you\codetour-distribution`. The output directory must not already exist. The build needs `curl` and `tar`. It downloads the official Node runtime for the host target and verifies its pinned SHA-256 before extraction. For offline builds, set `CODETOUR_NODE_ARCHIVE` to the matching official archive; the same checksum validation is applied. When updating the Node pin in ADR 0009, update the version and all five checksums in `scripts/package-standalone.js`.
 
-Package the output directory as a zip with all files and permissions preserved for distribution. On macOS the executable bit on both `codetour` and `node` must remain set. The bundled `NODE-LICENSE`, `RESVG-LICENSE`, CLI notices and TermDOM package licenses are part of the distribution.
+Package the output directory as an archive with all files and permissions preserved for distribution. On macOS and Linux the executable bit on both `codetour` and `node` must remain set.
+
+## Release archives and the Installer
+
+The Release workflow builds the distribution on each of the five targets and attaches it to the GitHub release as `codetour-cli-<target>-<version>.tar.gz` (`codetour-cli-win32-x64-<version>.zip` on Windows), next to the platform VSIX. Each archive holds one top-level directory with the archive's base name, which contains the launcher (`codetour`, `codetour.cmd` on Windows), `node` and `dist/`. The release also carries `SHA256SUMS`, one `<sha256>  <filename>` line per asset.
+
+The Installer (`scripts/install-latest.sh`, `scripts/install-latest.ps1`; ADR 0040) downloads the archive and the VSIX for the running platform and refuses to install either unless it matches `SHA256SUMS`. It then lays out one per-user directory, `~/.codetour` on macOS and Linux and `%LOCALAPPDATA%\codetour` on Windows:
+
+```text
+~/.codetour/
+  bin/codetour          launcher on PATH (bin\codetour.cmd on Windows)
+  cli/                  the extracted distribution and the platform VSIX
+  installation.json     marks the directory as Installer-managed
+```
+
+Only `bin/` goes on `PATH`, so the bundled `node` never shadows the user's. On macOS and Linux the Installer appends one line ending in `# Added by the CodeTour Installer` to the shell profile (`~/.zshrc`, `~/.bashrc` and `~/.bash_profile` or `~/.profile`, or `~/.profile`). On Windows it adds `bin` to the user `Path`. A re-run swaps `cli/` in place and adds no second `PATH` entry. Because the VSIX sits next to the launcher, `codetour --install vscode` finds it. The Installer then runs `codetour --install`, the picker, on the terminal. `CODETOUR_HOSTS` answers the picker in advance, and without a terminal the Installer runs `--install all`. When `code` is absent, the extension is skipped and the Installer still succeeds.
+
+`codetour --uninstall`, with no agent id, removes every integration. When the running launcher belongs to an Installer-managed directory, it also removes the `PATH` line or entry and the directory. On Windows the directory is removed a few seconds later by a detached `cmd`, because a running `node.exe` cannot delete itself. The bundled `NODE-LICENSE`, `RESVG-LICENSE`, CLI notices and TermDOM package licenses are part of the distribution.
 
 ## Run
 
@@ -69,10 +86,11 @@ integration), `not-installed`, `installed`, `outdated` or `incomplete`; an
 installed integration keeps reporting its own files when its host is missing,
 because they stay removable.
 
-`codetour --install` with no value asks which agents to install: it lists the
-generation agents of this delivery (Pi and Copilot CLI) with their state and
+`codetour --install` with no value asks which Hosts to install: it lists
+Copilot CLI, Pi and VS Code with their state, preselects VS Code when `code` is
+detected, and
 reads a numbered answer, an agent id, or both. An empty answer installs
-nothing. Without an interactive terminal the command fails and names the
+the preselected Hosts, or nothing when none is preselected, and `none` installs nothing. Without an interactive terminal the command fails and names the
 alternatives instead of installing everything. `codetour --install all` is
 the non-interactive batch over every compatible agent, and `--install <agent>`
 still names exactly one.
@@ -91,9 +109,9 @@ the `code` CLI when a `.vsix` is found next to the launcher or in the current
 directory (or through `CODETOUR_VSIX`), and verifies the installed extension
 afterwards. `codetour --uninstall vscode` removes the extension. An absent
 VS Code CLI is a clear message, not a failed command, and a host without a
-distributable `.vsix` is reported as `incompatible`. The extension is a
-reader integration: it stays available by name and is never part of the
-generation picker.
+distributable `.vsix` is reported as `incompatible`. An installed extension
+whose version differs from the `.vsix` found is reported as `outdated`, and a
+reinstall replaces it.
 
 The launcher records nothing ambient: every creation names its workspace with
 `--workspace`, so a client never depends on a working directory it cannot set.

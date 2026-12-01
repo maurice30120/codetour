@@ -47,12 +47,6 @@ export interface AgentReport {
 export interface AgentIntegration {
   id: string;
   displayName: string;
-  /**
-   * This host generates Tours from the CodeTour skill in this delivery, so the
-   * interactive picker offers it. The VS Code extension is a reader
-   * integration: `--install vscode` still names it explicitly.
-   */
-  supportsGeneration: boolean;
   detect(): Promise<DetectionResult>;
   status(): Promise<InstallationStatus>;
   install(): Promise<void>;
@@ -72,14 +66,6 @@ const execFileAsync = (executable: string, args: string[]): Promise<string | und
       resolve(error ? undefined : stdout);
     });
   });
-
-async function runAgentCommand(executable: string, args: string[]): Promise<string> {
-  const output = await execFileAsync(executable, args);
-  if (output === undefined) {
-    throw new Error(`'${executable}' could not be executed. Make sure it is installed and on PATH.`);
-  }
-  return output;
-}
 
 function firstLine(output: string): string {
   return output.trim().split(/\r?\n/)[0] || "";
@@ -397,7 +383,6 @@ async function copilotSupportsPlugins(): Promise<boolean> {
 const copilotIntegration: AgentIntegration = {
   id: "copilot",
   displayName: "GitHub Copilot CLI",
-  supportsGeneration: true,
   async detect() {
     const version = await execFileAsync("copilot", ["--version"]);
     return version
@@ -720,7 +705,6 @@ async function writePiManagedFiles(directory: string): Promise<void> {
 const piIntegration: AgentIntegration = {
   id: "pi",
   displayName: "Pi coding agent",
-  supportsGeneration: true,
   async detect() {
     const version = await execFileAsync("pi", ["--version"]);
     return version
@@ -837,6 +821,24 @@ const piIntegration: AgentIntegration = {
 
 const VSCODE_EXTENSION_ID = "maurice30120.codetour";
 
+// VS Code's command is `code.cmd` on Windows, which only a shell can start;
+// each argument is quoted for cmd.exe because a path may contain spaces.
+function codeCommand(args: string[]): Promise<string | undefined> {
+  if (process.platform !== "win32") return execFileAsync("code", args);
+  return new Promise(resolve => {
+    execFile("code", args.map(arg => `"${arg}"`), { encoding: "utf8", windowsHide: true, shell: true },
+      (error, stdout) => resolve(error ? undefined : stdout));
+  });
+}
+
+async function runCodeCommand(args: string[]): Promise<string> {
+  const output = await codeCommand(args);
+  if (output === undefined) {
+    throw new Error("'code' could not be executed. Make sure it is installed and on PATH.");
+  }
+  return output;
+}
+
 function findVsix(): string | undefined {
   const candidates: string[] = [];
   if (process.env.CODETOUR_VSIX) candidates.push(process.env.CODETOUR_VSIX);
@@ -853,12 +855,16 @@ function findVsix(): string | undefined {
   return candidates.find(candidate => existsSync(candidate));
 }
 
+// The version in a packaged VSIX name, `codetour-<target>-<version>.vsix`.
+function vsixVersion(vsix: string | undefined): string | undefined {
+  return vsix ? /-(\d+\.\d+\.\d+[^-]*)\.vsix$/i.exec(path.basename(vsix))?.[1] : undefined;
+}
+
 const vscodeIntegration: AgentIntegration = {
   id: "vscode",
   displayName: "Visual Studio Code",
-  supportsGeneration: false,
   async detect() {
-    const version = await execFileAsync("code", ["--version"]);
+    const version = await codeCommand(["--version"]);
     return version
       ? { state: "detected", detail: firstLine(version) }
       : { state: "absent", detail: "The 'code' command was not found on PATH." };
@@ -866,14 +872,26 @@ const vscodeIntegration: AgentIntegration = {
   async status() {
     let listing: string;
     try {
-      listing = await runAgentCommand("code", ["--list-extensions"]);
+      listing = await runCodeCommand(["--list-extensions", "--show-versions"]);
     } catch {
       // An unavailable VS Code CLI keeps --agents and --doctor usable; the
       // integration state is simply unknown rather than a failed command.
       return { state: "not-installed" as const, detail: "The 'code' command is not available; the state is unknown." };
     }
-    const installed = listing.split(/\r?\n/).some(id => id.trim() === VSCODE_EXTENSION_ID);
-    return installed
+    const entry = listing.split(/\r?\n/).map(line => line.trim())
+      .find(line => line.split("@")[0].toLowerCase() === VSCODE_EXTENSION_ID);
+    const installed = entry?.split("@")[1];
+    // A VSIX of another version makes the extension outdated, so re-running
+    // the Installer updates it instead of reporting it as already installed.
+    const available = vsixVersion(findVsix());
+    if (entry && installed && available && installed !== available) {
+      return {
+        state: "outdated" as const,
+        detail: `Extension ${VSCODE_EXTENSION_ID} ${installed} is installed; ` +
+          `run 'codetour --install vscode' to install ${available}.`
+      };
+    }
+    return entry
       ? { state: "installed" as const, detail: `Extension ${VSCODE_EXTENSION_ID} is installed.` }
       : {
         state: "not-installed" as const,
@@ -898,7 +916,7 @@ const vscodeIntegration: AgentIntegration = {
         "Package one with 'npm run package' or point CODETOUR_VSIX at it."
       );
     }
-    console.log(await runAgentCommand("code", ["--install-extension", vsix]));
+    console.log(await runCodeCommand(["--install-extension", vsix, "--force"]));
     const status = await this.status();
     if (status.state !== "installed") {
       throw new Error(`Visual Studio Code did not report ${VSCODE_EXTENSION_ID} after installation.`);
@@ -910,7 +928,7 @@ const vscodeIntegration: AgentIntegration = {
       console.log(`Extension ${VSCODE_EXTENSION_ID} is not installed; nothing to remove.`);
       return;
     }
-    console.log(await runAgentCommand("code", ["--uninstall-extension", VSCODE_EXTENSION_ID]));
+    console.log(await runCodeCommand(["--uninstall-extension", VSCODE_EXTENSION_ID]));
   }
 };
 
@@ -950,7 +968,7 @@ const ALL_AGENTS = "all";
 // a machine where an agent CLI exists but must not be touched (CI, a shared
 // account, a machine served by another build). An explicit `--install <agent>`
 // ignores it, because naming the agent is the instruction.
-function disabledAgents(): Set<string> {
+export function disabledAgents(): Set<string> {
   return new Set(
     (process.env.CODETOUR_DISABLE_AGENTS || "")
       .split(",")

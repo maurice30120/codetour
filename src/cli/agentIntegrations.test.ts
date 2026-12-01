@@ -70,9 +70,12 @@ function fakeHostPath(workspace: string): string {
 
 // Answer the picker at a real terminal: the transcript carries both the
 // offered list and the outcome of the install.
-function answerPicker(cwd: string, answer: string) {
+// VS Code is disabled unless a test overrides it: an answer must never install
+// the extension into the developer's real editor.
+function answerPicker(cwd: string, answer: string, overrides: Record<string, string> = {}) {
   return spawnSync("python3", [ptyDriver, process.execPath, cli, answer], {
-    cwd, encoding: "utf8", timeout: 180000, env: agentEnvironment(cwd)
+    cwd, encoding: "utf8", timeout: 180000,
+    env: agentEnvironment(cwd, { CODETOUR_DISABLE_AGENTS: "vscode", ...overrides })
   });
 }
 
@@ -309,13 +312,13 @@ test("the plugins still ship the critical review pack beside their skill", () =>
   }
 });
 
-test("vscode stays a valid explicit agent outside the generation picker", () => {
+test("vscode is a valid explicit agent", () => {
   const workspace = temporaryDirectory("codetour-agents-vscode-");
   const emptyPath = path.join(workspace, "empty-path");
   mkdirSync(emptyPath, { recursive: true });
   try {
-    // Naming the reader integration is accepted; only its missing host stops
-    // it, never the fact that the picker does not offer it.
+    // Naming the extension's Host is accepted; only its missing `code`
+    // command stops it.
     const installed = run(workspace, ["--install", "vscode"], { PATH: emptyPath });
     assert.equal(installed.status, 1);
     assert.doesNotMatch(installed.stderr, /Unsupported agent/);
@@ -429,11 +432,28 @@ test("the picker installs the agent chosen at a real terminal", { skip: ptySkip 
   try {
     const result = answerPicker(workspace, "2");
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.match(result.stdout, /1\. GitHub Copilot CLI \(/);
-    assert.match(result.stdout, /2\. Pi coding agent \(/);
+    assert.match(result.stdout, /1\. \[ \] GitHub Copilot CLI \(/);
+    assert.match(result.stdout, /2\. \[ \] Pi coding agent \(/);
     assert.match(result.stdout, /^  pi: installed$/m);
     assert.ok(existsSync(path.join(workspace, "pi-agent", "packages", "codetour-plugin", "package.json")));
     assert.ok(!existsSync(path.join(workspace, "copilot-plugin")), "the unselected agent is untouched");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("the picker offers VS Code, preselected when code is detected", { skip: ptySkip }, () => {
+  const workspace = temporaryDirectory("codetour picker vscode-");
+  try {
+    const vsix = path.join(workspace, "codetour-test.vsix");
+    writeFileSync(vsix, "");
+    const result = answerPicker(workspace, "none", {
+      PATH: fakeHostPath(workspace), CODETOUR_VSIX: vsix, CODETOUR_DISABLE_AGENTS: ""
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /3\. \[x\] Visual Studio Code \(not-installed\)/);
+    assert.match(result.stdout, /Enter for the preselected/);
+    assert.match(result.stdout, /No agent selected; nothing was installed\./);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

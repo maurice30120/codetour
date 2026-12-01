@@ -32,7 +32,7 @@ try:
                 output.extend(os.read(fd, 65536))
             except OSError:
                 pass
-        if not sent and b"Agent numbers or ids" in output:
+        if not sent and b"numbers or ids" in output:
             os.write(fd, (answer + "\n").encode())
             sent = True
         done, result = os.waitpid(pid, os.WNOHANG)

@@ -96,6 +96,8 @@ const cliConfig = {
   },
   plugins: [
     ...nodeConfig.plugins,
+    // `codetour --version` reports the release the standalone CLI was built from.
+    new webpack.DefinePlugin({ CODETOUR_VERSION: JSON.stringify(require("./package.json").version) }),
     new webpack.BannerPlugin({ banner: "#!/usr/bin/env node", raw: true, entryOnly: true })
   ]
 };

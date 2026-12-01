@@ -17,12 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # The standalone packager bundles a Node runtime for every release
+        # target, Linux included, so each OS verifies its own artifact.
         suite: [compiled, renderer, scripts, package, standalone]
-        # The standalone packager builds a Node runtime for darwin and win32
-        # only: there is no Linux artifact to verify.
-        exclude:
-          - os: ubuntu-latest
-            suite: standalone
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -51,7 +48,7 @@ jobs:
         run: npm test --prefix packages/description-renderer
       - name: Script tests
         if: matrix.suite == 'scripts'
-        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs
+        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs test/installer-script.test.mjs
       - name: Package extension
         if: matrix.suite == 'package'
         run: npm run package
@@ -88,7 +85,7 @@ jobs:
       - name: Renderer tests
         run: npm test --prefix packages/description-renderer
       - name: Script tests
-        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs
+        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs test/installer-script.test.mjs
       - name: Package extension
         run: npm run package
       - name: Test standalone distribution

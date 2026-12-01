@@ -14,7 +14,8 @@ import { runCreateTourCommand } from "./createTour";
 import { runReviseTourCommand } from "./reviseTour";
 import { createStandaloneTourHtml } from "./html";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
-import { installChosenAgents, generationAgentIds, terminalSelectionSession } from "./agentSelection";
+import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
+import { installerManagedDirectory, removeInstallerInstallation } from "./installation";
 import { resolveReadonlyStepContext } from "./stepContext";
 import { readTourImages } from "./stepImages";
 import { runTerminalTour } from "./terminal";
@@ -25,6 +26,9 @@ import { defaultTerminalSession, handOffTtyToTourReader, HANDOFF_FLAG } from "./
 import { resolveTourSelection } from "./tourResolution";
 
 const USAGE = "Usage: codetour [tour] [--renderer terminal|html|vscode]";
+
+// Replaced by the CLI bundle with the package version (webpack.config.js).
+declare const CODETOUR_VERSION: string;
 
 // Only the CLI itself may describe the running script as the installed launcher.
 // An embedder (a compiled test, another tool importing this module) used to be
@@ -60,16 +64,18 @@ function buildProgram(): Command {
     .enablePositionalOptions()
     .allowExcessArguments(false)
     .description("Read guided Tours of a codebase, and generate them with AI agents.")
+    .version(typeof CODETOUR_VERSION === "string" ? CODETOUR_VERSION : "development", "--version", "print the CodeTour version")
     .argument("[title]", "Tour title or Tour file name")
     .option("--renderer <type>", "open the Tour as terminal (default), html, or vscode")
     .option(
       "--install [agent]",
       "install an agent integration: " + agentIds() +
-        "; with no value, choose from the generation agents (" + generationAgentIds() + "); with 'all', every compatible agent"
+        "; with no value, choose the Hosts in a picker; with 'all', every compatible agent"
     )
     .option(
       "--uninstall [agent]",
-      "remove an agent integration installed by this CLI; with no value or 'all', every installed agent"
+      "remove an agent integration installed by this CLI; with no value or 'all', every installed agent " +
+        "and the CLI installed by the CodeTour Installer"
     )
     .option("--agents", "list every agent integration and its state")
     .option("--doctor", "diagnose this CLI and every agent integration")
@@ -232,7 +238,7 @@ async function openFileInBrowser(file: string): Promise<void> {
 }
 
 // `--install` without a value is the interactive picker (decision §8 of spec
-// #320): the terminal chooses among the generation agents. `all` keeps the
+// #320): the terminal chooses among the Hosts (Copilot, Pi, VS Code). `all` keeps the
 // non-interactive batch, and any other value names one agent.
 // `--uninstall` has no picker: without a value it removes every integration
 // this CLI installed, which stays scriptable.
@@ -292,8 +298,18 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
     return;
   }
   if (options.uninstall) {
-    const report = await uninstallAgents(agentId(options.uninstall));
+    const id = agentId(options.uninstall);
+    const report = await uninstallAgents(id);
     if (report.failed) process.exitCode = 1;
+    // Removing everything also removes the Installer's own copy of this CLI,
+    // never a development build or an npm-installed CLI. After a failure the
+    // CLI stays, so the removal can be retried.
+    const managed = id === undefined ? installerManagedDirectory(process.env.CODETOUR_CLI_ENTRY) : undefined;
+    if (managed && report.failed) {
+      console.error(`CodeTour: the CLI at ${managed} was kept so that 'codetour --uninstall' can be retried.`);
+    } else if (managed) {
+      await removeInstallerInstallation(managed);
+    }
     return;
   }
 
@@ -406,6 +422,7 @@ async function main(): Promise<void> {
     await command.parseAsync(process.argv, { from: "node" });
   } catch (error) {
     if ((error as CommanderError).code === "commander.helpDisplayed") return;
+    if ((error as CommanderError).code === "commander.version") return;
     // A command with subcommands but no action prints its help and raises
     // `commander.help`: that is an informational success, not a JSON result.
     if ((error as CommanderError).code === "commander.help") return;

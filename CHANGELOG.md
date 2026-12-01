@@ -7,6 +7,20 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 
 ### Added
 
+- The Installer (`scripts/install-latest.sh`, `scripts/install-latest.ps1`)
+  installs everything. It puts the standalone `codetour` CLI, with its bundled
+  Node, in a per-user directory (`~/.codetour`, `%LOCALAPPDATA%\codetour`) and
+  adds its `bin` to `PATH` through one marked shell-profile line or the user
+  `Path`. It also installs the VS Code extension, skipped without failing when
+  `code` is absent, and the integrations of the Hosts chosen in the
+  `codetour --install` picker. `CODETOUR_HOSTS` answers the picker in advance.
+  The VSIX and the CLI archive are verified against the release's
+  `SHA256SUMS`, and nothing is installed on a mismatch. Release CI builds the
+  CLI archives for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64` and
+  `win32-x64`, publishes `SHA256SUMS`, and runs the Installer against the
+  release on macOS, Linux and Windows. `codetour --uninstall` also removes the
+  Installer-managed CLI and its `PATH` line, and `codetour --version` prints the
+  version. See ADR 0040.
 - `/codetour-read` and `/codetour-write` create and read Tours without a menu in
   both the Copilot plugin and the Pi extension: a request in free text is
   enough, the agent asks in the user's language only for what is missing, a
@@ -28,16 +42,16 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   critical-review pack. `baseRef` and the full 40-character `headRef` are
   mandatory for every Changes Tour, in the skill and in every module example.
   See spec #329.
-- `codetour --install` with no value is an interactive picker over the agents
-  that generate Tours in this delivery (GitHub Copilot CLI and Pi): numbered
-  selection, agent ids, and an empty answer that installs nothing. Without an
+- `codetour --install` with no value is an interactive picker over the Hosts
+  (GitHub Copilot CLI, Pi and VS Code, preselected when `code` is detected):
+  numbered selection, Host ids, Enter for the preselection and `none` to
+  install nothing. Without an
   interactive terminal the command fails with one instruction instead of
   installing every agent; `--install all` remains the non-interactive batch,
   and `--install <agent>`, `--uninstall <agent>`, `--agents` and `--doctor`
   stay scriptable. `--agents` and `--doctor` report one state per agent —
   `absent`, `incompatible`, `not-installed`, `installed`, `outdated`,
-  `incomplete` — with a line saying what is wrong and what to run; the VS Code
-  extension remains installable by name but is never offered by the picker.
+  `incomplete` — with a line saying what is wrong and what to run.
   Reinstalling a current installation rewrites no file, and uninstall keeps
   removing only what this CLI wrote. See spec #320.
 - A Copilot Agent Plugins 1.0 plugin ships the `codetour-generate` skill and a
@@ -105,9 +119,9 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 
 - The one-line install works again from `main`: both documented URLs point at
   the scripts at the repository root (`scripts/install-latest.sh` and
-  `.ps1`). The scripts also install the agent integrations non-interactively
-  with `codetour --install all` instead of the interactive picker, which fails
-  when the script arrives through `curl | sh` without a terminal.
+  `.ps1`). Under `curl | sh` the Installer opens the picker on the terminal
+  (`/dev/tty`), and falls back to `codetour --install all` when no terminal is
+  available.
 - Refused Project and Changes Tour creations report what the diagram engine
   itself failed on: the Mermaid validation diagnostic carries the engine's
   parse message — whitespace-collapsed and excerpt-bounded next to the source
