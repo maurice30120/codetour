@@ -108,6 +108,11 @@ The CLI enforces these rules, and a rejected proposal writes nothing:
 - `questions` at most four non-empty strings;
 - a Changes Tour needs `baseRef` and the full 40-character `headRef` SHA.
 
+The CLI resolves every anchor as it writes the Tour and returns each failure in
+`issues`, one `path` per anchor. Never re-implement that check in a script of
+your own: the reported anchors are the whole correction, and a rejected proposal
+writes nothing.
+
 With `includeUncommittedChanges` left at `false`, the Tour compares committed
 state only: ground every claim in the committed diff and the files at
 `headRef`, not the current working tree — dirty or untracked files can contain
@@ -119,7 +124,10 @@ even if it appears in the current skill or project files.
 Two readability rules are warnings, never refusals: the first step should be a
 locator-free orientation step (no `file`, no `directory`) with at least one
 Mermaid diagram, and that first diagram should stay small enough to read. The
-success document lists them; the Tour is still created.
+success document lists them; the Tour is still created. A third limit is
+advisory the same way: keep the Tour at fifteen steps or fewer, count before
+submitting and merge overlapping steps, because the CLI reports
+`STEP_LIMIT_EXCEEDED` in the success document of a Tour it has already written.
 
 Optional `fileName` is a bare name (no path separator): the Tour is always
 written under `.tours/`, `.tours/project.tour` or `.tours/changes.tour` by
