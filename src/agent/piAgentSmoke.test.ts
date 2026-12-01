@@ -21,7 +21,7 @@ import { piAcpEntry } from "./piReadonlyLauncher";
  *
  * It is skipped by default and never blocks CI: `node --test
  * dist/test/agent/piAgentSmoke.test.js` passes without a Pi, and
- * `CODETOUR_PI_SMOKE=1` runs it (docs/pi-agent-smoke.md). Every wait is
+ * `CODETOUR_PI_SMOKE=1` runs it (src/agent/pi-agent-smoke.md). Every wait is
  * bounded and every spawned process is disposed, so a hung Pi fails one test
  * instead of hanging the suite.
  */
@@ -40,7 +40,7 @@ assert.ok(PI_PROFILE, "Pi is part of the versioned catalogue");
 const MISSING_COMMANDS = ["pi", "pi-acp"].filter(command => !commandExists(command));
 const SKIPPED: string | false =
   process.env.CODETOUR_PI_SMOKE !== "1"
-    ? "The Pi smoke test is manual: set CODETOUR_PI_SMOKE=1 to run it (docs/pi-agent-smoke.md)."
+    ? "The Pi smoke test is manual: set CODETOUR_PI_SMOKE=1 to run it (src/agent/pi-agent-smoke.md)."
     : MISSING_COMMANDS.length > 0
       ? `Pi is not installed (missing: ${MISSING_COMMANDS.join(", ")}).`
       : process.platform === "win32"
@@ -48,7 +48,7 @@ const SKIPPED: string | false =
         : false;
 
 const UNAUTHENTICATED =
-  "Pi asks for authentication: run `pi auth login` in a terminal and re-run (docs/pi-agent-smoke.md).";
+  "Pi asks for authentication: run `pi auth login` in a terminal and re-run (src/agent/pi-agent-smoke.md).";
 
 /**
  * The extension the smoke test loads into the real Pi process: it reports the

@@ -8,12 +8,12 @@ The mode is generation data only: it lives in the proposal the agent hands to `c
 
 The critical mode is based on Matt Pocock's [`code-review` skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/code-review/SKILL.md), vendored verbatim in this repository:
 
-- Upstream file: `docs/critical-review/upstream-code-review.md` (blob SHA `83183e0ad36fd0eef25d37c7e483284b7e34c1f0`, byte-identical to upstream).
+- Upstream file: `packages/copilot-plugin/critical-review/upstream-code-review.md` (blob SHA `83183e0ad36fd0eef25d37c7e483284b7e34c1f0`, byte-identical to upstream).
 - Source revision (commit SHA of the upstream file when vendored): `7739eaed7f8f3915437a8def198a6d0d7206dbc7`.
-- Upstream license: MIT, Copyright (c) 2026 Matt Pocock — verbatim copy in `docs/critical-review/upstream-LICENSE.txt`.
-- The CodeTour adaptation is a distinct document (`docs/critical-review/codetour-adaptation.md`); it is not part of the upstream skill.
+- Upstream license: MIT, Copyright (c) 2026 Matt Pocock — verbatim copy in `packages/copilot-plugin/critical-review/upstream-LICENSE.txt`.
+- The CodeTour adaptation is a distinct document (`packages/copilot-plugin/critical-review/codetour-adaptation.md`); it is not part of the upstream skill.
 
-No network access or upstream plugin installation is needed for the critical mode. The Markdown files under `docs/critical-review/` are the readable source of truth; `scripts/embed-review-skill.js` copies them byte for byte into `references/` beside each shipped skill:
+No network access or upstream plugin installation is needed for the critical mode. The Markdown files under `packages/copilot-plugin/critical-review/` are the readable source of truth; `scripts/embed-review-skill.js` copies them byte for byte into `references/` beside each shipped skill:
 
 - `packages/copilot-plugin/skills/codetour-generate/references/`;
 - `packages/pi-plugin/skills/codetour-generate/references/`.

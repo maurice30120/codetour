@@ -169,3 +169,6 @@ diagnostic, and an unavailable token figure only shortens the summary.
   spaces in the installed plugin path and the workspace path. Windows was not
   executed in this environment; the hook uses `exec`-free Node APIs and the
   declaration quotes `${PLUGIN_ROOT}`, but Windows remains unverified.
+
+See [COPILOT-CLI.md](COPILOT-CLI.md) for the GitHub Copilot CLI surface: the
+extension, the hook, and what a session does when the response settles.

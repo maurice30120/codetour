@@ -21,7 +21,7 @@
 # (comma-separated Host ids, "all" or "none"), $env:CODETOUR_VSIX_URL and
 # $env:CODETOUR_CLI_URL (explicit downloads; a file given this way is not in
 # SHA256SUMS and is not verified), $env:GITHUB_TOKEN (GitHub API requests only).
-# See README.md >> Install or update with one command.
+# See README.md >> Install, in the one-command block.
 
 $ErrorActionPreference = "Stop"
 

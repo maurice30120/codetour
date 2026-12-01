@@ -9,12 +9,12 @@ const path = require("node:path");
 // Tour. It no longer travels through a server, so each shipped skill carries its
 // own copy next to the SKILL.md that names it.
 //
-// docs/critical-review/ is the readable source of truth. After editing it, run
+// packages/copilot-plugin/critical-review/ is the readable source of truth. After editing it, run
 // `node scripts/embed-review-skill.js` and commit the copies;
 // src/cli/criticalReviewSkill.test.ts fails when a copy diverges.
 
 const root = path.resolve(__dirname, "..");
-const sourceDirectory = path.join(root, "docs", "critical-review");
+const sourceDirectory = path.join(root, "packages", "copilot-plugin", "critical-review");
 const skillDirectories = [
   path.join(root, "packages", "copilot-plugin", "skills", "codetour-generate"),
   path.join(root, "packages", "pi-plugin", "skills", "codetour-generate")
