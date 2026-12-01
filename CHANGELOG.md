@@ -3,7 +3,7 @@
 All notable changes to CodeTour IA are documented in this file. Entries below
 v0.1.0 document the original microsoft/codetour releases the fork builds on.
 
-## Unreleased
+## v0.2.0 (12/01/2026)
 
 ### Added
 
@@ -96,6 +96,22 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   stop that observes them; an unreadable session events file is reported as
   `usage not observed`, never invented.
 
+- The standalone terminal reader answers Step questions over ACP in its own
+  right-hand panel: the suggested questions of the Step are listed there,
+  `a` opens a free-form prompt, `1`-`4` ask a suggestion, and the answer
+  streams into the panel while the Step keeps its own scroll position.
+  Only an installed agent is used (Vibe, Copilot CLI, Codex or Claude Code),
+  the conversation stays in memory per Step, and the ACP client is read-only
+  exactly as in the extension. The HTML reader remains a static document with
+  no agent. See ADR 0023.
+
+- Optional `fileName` argument on both creation commands: a bare file name
+  under which the tour is written inside `.tours/`, with the `.tour` suffix
+  appended when absent. This lets an agent keep several generated tours side by
+  side (for example one Changes Tour per functional slice) without renaming
+  `changes.tour` between calls. Omitted, the reserved destinations
+  (`.tours/changes.tour`, `.tours/project.tour`) apply as before.
+
 ### Changed
 
 - The Changes Tour contract now rejects a proposal that anchors no modified file
@@ -114,60 +130,6 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   closing the reader — the follow-up history rules no longer differ between
   surfaces, and the terminal's chat benefits from the ordered ACP provider
   failover previously extension-only. See ADR 0027.
-
-### Fixed
-
-- The one-line install works again from `main`: both documented URLs point at
-  the scripts at the repository root (`scripts/install-latest.sh` and
-  `.ps1`). Under `curl | sh` the Installer opens the picker on the terminal
-  (`/dev/tty`), and falls back to `codetour --install all` when no terminal is
-  available.
-- Refused Project and Changes Tour creations report what the diagram engine
-  itself failed on: the Mermaid validation diagnostic carries the engine's
-  parse message — whitespace-collapsed and excerpt-bounded next to the source
-  excerpt it already carried. The served edge-label guidance prefers the
-  canonical quoted form for every labeled edge instead of quoting only
-  punctuated labels, while stating that Mermaid documents other valid
-  syntaxes. Engine-level regression tests keep the historical colon-label
-  form rejected and the canonical example rendering.
-
-### Removed
-
-- The legacy Copilot extension (`.github/extensions/codetour/`, its embed script
-  and generated mirror): the Agent Plugins 1.0 plugin's skill supersedes it. The critical-review pack it served
-  now ships in both generation skills as `references/`, generated from
-  `docs/critical-review/` by `scripts/embed-review-skill.js`.
-- The migration of pre-release installations: `codetour --install`,
-  `--uninstall`, `--agents` and `--doctor` handle only what this version
-  writes, and no longer look for the MCP registration, the Copilot adapter, the
-  standalone Knowledge skill or the guarded run states of earlier pre-releases.
-
-### Compatibility
-
-- Tours are unaffected: `.tour` files written before this change still open with
-  `codetour <title>`, the HTML renderer and the VS Code extension.
-
-## v0.1.2
-
-### Added
-
-- The standalone terminal reader answers Step questions over ACP in its own
-  right-hand panel: the suggested questions of the Step are listed there,
-  `a` opens a free-form prompt, `1`-`4` ask a suggestion, and the answer
-  streams into the panel while the Step keeps its own scroll position.
-  Only an installed agent is used (Vibe, Copilot CLI, Codex or Claude Code),
-  the conversation stays in memory per Step, and the ACP client is read-only
-  exactly as in the extension. The HTML reader remains a static document with
-  no agent. See ADR 0023.
-
-- Optional `fileName` argument on both creation commands: a bare file name
-  under which the tour is written inside `.tours/`, with the `.tour` suffix
-  appended when absent. This lets an agent keep several generated tours side by
-  side (for example one Changes Tour per functional slice) without renaming
-  `changes.tour` between calls. Omitted, the reserved destinations
-  (`.tours/changes.tour`, `.tours/project.tour`) apply as before.
-
-### Changed
 
 - Standalone readers show Mermaid diagrams only where a reader can actually
   read them: the terminal reader draws diagrams with `termaid` when that
@@ -213,6 +175,38 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 - Uncommitted-change detection now ignores every `.tour` file under `.tours/`,
   not just the two reserved paths, so a previously generated tour never
   triggers its own dirty-workspace warning.
+
+### Fixed
+
+- The one-line install works again from `main`: both documented URLs point at
+  the scripts at the repository root (`scripts/install-latest.sh` and
+  `.ps1`). Under `curl | sh` the Installer opens the picker on the terminal
+  (`/dev/tty`), and falls back to `codetour --install all` when no terminal is
+  available.
+- Refused Project and Changes Tour creations report what the diagram engine
+  itself failed on: the Mermaid validation diagnostic carries the engine's
+  parse message — whitespace-collapsed and excerpt-bounded next to the source
+  excerpt it already carried. The served edge-label guidance prefers the
+  canonical quoted form for every labeled edge instead of quoting only
+  punctuated labels, while stating that Mermaid documents other valid
+  syntaxes. Engine-level regression tests keep the historical colon-label
+  form rejected and the canonical example rendering.
+
+### Removed
+
+- The legacy Copilot extension (`.github/extensions/codetour/`, its embed script
+  and generated mirror): the Agent Plugins 1.0 plugin's skill supersedes it. The critical-review pack it served
+  now ships in both generation skills as `references/`, generated from
+  `docs/critical-review/` by `scripts/embed-review-skill.js`.
+- The migration of pre-release installations: `codetour --install`,
+  `--uninstall`, `--agents` and `--doctor` handle only what this version
+  writes, and no longer look for the MCP registration, the Copilot adapter, the
+  standalone Knowledge skill or the guarded run states of earlier pre-releases.
+
+### Compatibility
+
+- Tours are unaffected: `.tour` files written before this change still open with
+  `codetour <title>`, the HTML renderer and the VS Code extension.
 
 ## v0.1.0 (10/12/2026)
 

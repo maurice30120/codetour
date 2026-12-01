@@ -121,7 +121,7 @@ test("the real Copilot CLI installs, inspects and uninstalls the Agent Plugins 1
     const entries = JSON.parse(plugins.stdout);
     const entry = entries.find(plugin => plugin.name === "codetour");
     assert.ok(entry, plugins.stdout);
-    assert.equal(entry.version, "0.1.2");
+    assert.equal(entry.version, "0.2.0");
     assert.equal(entry.enabled, true);
     const cached = installedPlugin(home);
     assert.ok(cached?.cache_path, "the installed cache path is recorded");
