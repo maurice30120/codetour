@@ -18,8 +18,7 @@ const targets = {
 // Measured standalone budget for dist/cli.js. The bundle carries the reader,
 // the terminal surface, the two creation commands and the plugin files the
 // installer writes; removing the embedded MCP server measured 6,901,524 bytes
-// (the retired entry and its dependencies are gone, the frozen legacy snapshot
-// is in), so the budget keeps a finite margin above the measurement instead of
+// (the retired entry and its dependencies are gone), so the budget keeps a finite margin above the measurement instead of
 // growing unbounded. Update it with a new measurement when the bundle
 // intentionally grows.
 const MAX_CLI_BUNDLE_BYTES = 8_000_000;

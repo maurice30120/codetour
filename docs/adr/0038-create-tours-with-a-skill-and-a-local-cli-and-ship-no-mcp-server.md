@@ -63,7 +63,7 @@ blocks, never asks for a continuation and never changes the exit status
 
 **Migration removes only what CodeTour can prove it owns.** `--install` and
 `--uninstall` of either generation agent carry the migration; no new command is
-introduced. The ownership predicates are frozen literals in
+introduced. The ownership predicates were frozen literals in
 `src/cli/agentMigration.ts`, because the writers they compared against no longer
 exist: the two launch shapes of the retired server (`codetour mcp`, and the
 absolute Node launcher with the `mcp` subcommand), the byte-exact adapter files

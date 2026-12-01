@@ -107,30 +107,26 @@ test("packaged CLI reads a Tour without a globally available Node executable", (
   }
 });
 
-test("packaged codetour removes a leftover Knowledge skill offline, never installs one", () => {
-  const workspace = path.join(shared.tmp, "skill workspace");
+test("packaged codetour installs and uninstalls the Copilot plugin offline", () => {
+  const workspace = path.join(shared.tmp, "plugin workspace");
   fs.mkdirSync(workspace);
+  const pluginDirectory = path.join(workspace, "copilot plugin");
   const env = {
     ...restrictedEnv(),
     COPILOT_HOME: path.join(workspace, "copilot home"),
-    CODETOUR_COPILOT_MCP_CONFIG: path.join(workspace, "mcp-config.json"),
-    CODETOUR_COPILOT_EXTENSIONS_DIR: path.join(workspace, "copilot-extensions"),
-    CODETOUR_COPILOT_PLUGIN_DIR: path.join(workspace, "copilot plugin"),
+    CODETOUR_COPILOT_PLUGIN_DIR: pluginDirectory,
   };
-  // A copy an older CLI wrote before the skill was retired. The plugin is the
-  // only guidance now: the install travels inside the standalone artifact with
-  // no checkout and no network, and must retire the old skill, not ship one.
-  const skillDirectory = path.join(workspace, "copilot home", "skills", "codetour-knowledge");
-  fs.mkdirSync(skillDirectory, { recursive: true });
-  fs.writeFileSync(path.join(skillDirectory, "SKILL.md"), "---\nname: codetour-knowledge\n---\nan older installment\n");
+  // The install travels inside the standalone artifact with no checkout and no
+  // network: the plugin is the only guidance, and no standalone skill ships.
   const installed = spawnPackagedSync(["--install", "copilot"], { cwd: workspace, env, encoding: "utf8" });
   assert.equal(installed.status, 0, installed.stderr);
-  assert.match(installed.stdout, /Removed the retired standalone Knowledge skill/);
-  assert.equal(fs.existsSync(skillDirectory), false);
+  assert.match(installed.stdout, /Installed the CodeTour plugin/);
+  assert.ok(fs.existsSync(path.join(pluginDirectory, "plugin.json")));
+  assert.equal(fs.existsSync(path.join(workspace, "copilot home", "skills")), false);
 
   const removed = spawnPackagedSync(["--uninstall", "copilot"], { cwd: workspace, env, encoding: "utf8" });
   assert.equal(removed.status, 0, removed.stderr);
-  assert.equal(fs.existsSync(skillDirectory), false);
+  assert.equal(fs.existsSync(path.join(pluginDirectory, "plugin.json")), false);
 });
 
 test("packaged codetour creates a Tour with no MCP server running", () => {

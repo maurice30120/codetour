@@ -33,26 +33,8 @@ with no checkout and no network, through `copilot plugin install` so the host
 owns the cache. `CODETOUR_COPILOT_PLUGIN_DIR` writes the same managed files into
 a directory instead of invoking Copilot (tests and managed layouts).
 
-The install also migrates what this release retires, and reports every file it
-touches:
-
-- the MCP-routed adapter of the previous release in
-  `~/.copilot/extensions/codetour/` (`COPILOT_HOME` relocates the user
-  directory, `CODETOUR_COPILOT_EXTENSIONS_DIR` overrides it), file by file and
-  only when its bytes match the release that wrote it;
-- the `codetour` entry of `~/.copilot/mcp-config.json`
-  (`CODETOUR_COPILOT_MCP_CONFIG` overrides the path) when it matches one of the
-  two launch shapes an older CodeTour CLI wrote;
-- the retired `~/.copilot/skills/codetour-knowledge/` directory, so no second
-  CodeTour guidance coexists with the plugin;
-- the guarded run states of the current workspace
-  (`<workspace>/.tours/.log/codetour-run-*.json`) that satisfy the retired
-  on-disk contract, with their lock.
-
-Everything else is preserved and reported: an edited adapter file, a foreign
-file in the same directories, a same-named server launched another way, a
-corrupt run state. `codetour --uninstall copilot` removes the plugin first, then
-only the files this CLI owns, and prunes the directories it emptied.
+`codetour --uninstall copilot` removes the plugin first, then only the files
+this CLI owns, and prunes the directories it emptied.
 
 The plugin requires GitHub Copilot CLI **1.0.106 or later**. On that version the
 local Agent Plugins 1.0 directory is accepted (`plugin.json` with
@@ -174,7 +156,7 @@ for an unobserved figure, never a second reading for the same window.
 The hook prints and answers nothing else: it never blocks, never asks for a
 continuation and never changes the session's exit status (spec #320, DESIGN §4).
 
-## Migration from the retired adapter
+## Changes from the retired adapter
 
 The previous release installed an extension in
 `~/.copilot/extensions/codetour/` that joined the session with a `/codetour`
@@ -190,10 +172,7 @@ All of that is removed with the server it spoke to:
   `codetour://review/critical-instructions` resource no longer exist as MCP
   surfaces; the CLI commands and the shipped `references/` pack replace them.
 
-`codetour --install copilot` performs the cleanup described in **Install**.
-`codetour --doctor` reports what CodeTour cannot prove it wrote, including the
-Codex-side configuration an older release registered
-(`codex mcp remove codetour`). See
+See
 [ADR 0038](adr/0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
 for the decision.
 

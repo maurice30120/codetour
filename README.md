@@ -288,12 +288,7 @@ The plugin carries no server. It ships three skills — `codetour-generate`, whi
 creates a Tour with the installed `codetour` command, `codetour-read`, which hands
 the user the command that opens a Tour, and `codetour-write`, which creates or
 revises one from a free-text request — the critical-review pack a `critical`
-Changes Tour follows, and an informative `agentStop` hook. The install also
-retires what an older release left behind: the MCP-routed adapter in
-`<COPILOT_HOME>/extensions/codetour`, the `codetour` entry of
-`~/.copilot/mcp-config.json` when its bytes match a launch shape this CLI wrote,
-and the guarded run states of the workspace. A same-named server written by
-someone else is preserved and reported.
+Changes Tour follows, and an informative `agentStop` hook.
 
 Verify the installed surfaces (the plugin needs GitHub Copilot CLI 1.0.106 or
 later; Agent Plugins 1.0 and the `agentStop` contract were verified on 1.0.106):

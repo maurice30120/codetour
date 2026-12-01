@@ -7,7 +7,6 @@ import {
 } from "node:fs";
 import * as os from "os";
 import * as path from "path";
-import { LEGACY_COPILOT_EXTENSION_FILES } from "./legacyCopilotExtension";
 import { COPILOT_PLUGIN_FILES } from "./copilot-plugin.generated";
 
 const cli = path.resolve(__dirname, "../../cli.js");
@@ -21,11 +20,9 @@ function temporaryDirectory(prefix: string): string {
 function agentEnvironment(cwd: string, overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    // COPILOT_HOME redirects the user directory itself, so the retired-skill
-    // removal never reads or deletes the real ~/.copilot/skills directory.
+    // COPILOT_HOME redirects the user directory itself, so a test never reads
+    // the real ~/.copilot directory.
     COPILOT_HOME: path.join(cwd, "copilot-home"),
-    CODETOUR_COPILOT_MCP_CONFIG: path.join(cwd, "mcp-config.json"),
-    CODETOUR_COPILOT_EXTENSIONS_DIR: path.join(cwd, "copilot-extensions"),
     // The Agent Plugins 1.0 directory is installed directly in tests: the
     // real `copilot plugin install` is exercised by
     // test/copilot-plugin-install.test.mjs against the installed CLI.
@@ -92,92 +89,18 @@ function managedFiles(directory: string): string[] {
   }).sort();
 }
 
-function skillFile(workspace: string): string {
-  return path.join(workspace, "copilot-home", "skills", "codetour-knowledge", "SKILL.md");
-}
-
-function mcpConfig(workspace: string): { mcpServers?: Record<string, Record<string, unknown>> } {
-  return JSON.parse(readFileSync(path.join(workspace, "mcp-config.json"), "utf8"));
-}
-
-
-// The retired surfaces this release removes and the ones it can only report
-// are exercised below through the CLI: an install and an uninstall both
-// migrate, and `--doctor` reports what CodeTour cannot prove it wrote.
-
-test("an install removes a leftover standalone Knowledge skill and preserves foreign skills", () => {
-  const workspace = temporaryDirectory("codetour-skill-retired-");
-  try {
-    // A copy an older CLI wrote before the skill was retired, next to a skill
-    // the plugin knows nothing about.
-    mkdirSync(path.dirname(skillFile(workspace)), { recursive: true });
-    writeFileSync(skillFile(workspace), "---\nname: codetour-knowledge\n---\nan older installment\n");
-    const foreign = path.join(workspace, "copilot-home", "skills", "other-skill", "SKILL.md");
-    mkdirSync(path.dirname(foreign), { recursive: true });
-    writeFileSync(foreign, "---\nname: other-skill\n---\nforeign\n");
-
-    const installed = run(workspace, ["--install", "copilot"]);
-    assert.equal(installed.status, 0, installed.stderr);
-    assert.match(installed.stdout, /Removed the retired standalone Knowledge skill/);
-    assert.ok(!existsSync(skillFile(workspace)), "the retired skill is not installed again");
-    assert.ok(!existsSync(path.dirname(skillFile(workspace))), "its empty directory is removed too");
-    assert.equal(readFileSync(foreign, "utf8"), "---\nname: other-skill\n---\nforeign\n");
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("an uninstall removes a leftover standalone Knowledge skill too", () => {
-  const workspace = temporaryDirectory("codetour-skill-uninstall-");
-  try {
-    assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
-    mkdirSync(path.dirname(skillFile(workspace)), { recursive: true });
-    writeFileSync(skillFile(workspace), "---\nname: codetour-knowledge\n---\nan older installment\n");
-    const foreign = path.join(workspace, "copilot-home", "skills", "other-skill", "SKILL.md");
-    mkdirSync(path.dirname(foreign), { recursive: true });
-    writeFileSync(foreign, "---\nname: other-skill\n---\nforeign\n");
-
-    const removed = run(workspace, ["--uninstall", "copilot"]);
-    assert.equal(removed.status, 0, removed.stderr);
-    assert.match(removed.stdout, /Removed the retired standalone Knowledge skill/);
-    assert.ok(!existsSync(skillFile(workspace)), "the retired skill is removed with the integration");
-    assert.equal(readFileSync(foreign, "utf8"), "---\nname: other-skill\n---\nforeign\n");
-    assert.ok(
-      !existsSync(path.join(workspace, "copilot-extensions")),
-      "the retired adapter directory of the previous release is removed"
-    );
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("an install writes the Agent Plugins 1.0 plugin and keeps foreign servers", () => {
+test("an install writes the Agent Plugins 1.0 plugin", () => {
   const workspace = temporaryDirectory("codetour-plugin-install-");
   try {
-    // A configuration the user already owns: its servers must survive as is.
-    writeFileSync(
-      path.join(workspace, "mcp-config.json"),
-      JSON.stringify({
-        mcpServers: {
-          other: { command: "other", args: ["serve"] },
-          codetour: { type: "local", command: "codetour", args: ["mcp"], tools: ["*"] }
-        }
-      }, null, 2) + "\n"
-    );
     const install = run(workspace, ["--install", "copilot"]);
     assert.equal(install.status, 0, install.stderr);
     assert.match(install.stdout, /Installed the CodeTour plugin/);
-    assert.match(install.stdout, /Removed the retired 'codetour' MCP server/);
 
     for (const [name, content] of Object.entries(COPILOT_PLUGIN_FILES)) {
       assert.equal(readFileSync(path.join(pluginDirectory(workspace), ...name.split("/")), "utf8"), content);
     }
-    // The plugin declares no server of any kind: the retired declaration is not
-    // installed, and the launch command it named no longer exists.
+    // The plugin declares no server of any kind.
     assert.equal(existsSync(path.join(pluginDirectory(workspace), "mcp.json")), false);
-    const servers = mcpConfig(workspace).mcpServers!;
-    assert.deepEqual(servers.other, { command: "other", args: ["serve"] });
-    assert.equal(servers.codetour, undefined, "the legacy entry this CLI wrote is removed");
 
     // A correct installation is not rewritten.
     const pluginFile = path.join(pluginDirectory(workspace), "plugin.json");
@@ -189,37 +112,14 @@ test("an install writes the Agent Plugins 1.0 plugin and keeps foreign servers",
   }
 });
 
-test("an install preserves a same-named MCP server it did not configure", () => {
-  const workspace = temporaryDirectory("codetour-plugin-foreign-entry-");
-  try {
-    const file = path.join(workspace, "mcp-config.json");
-    const foreign = { type: "local", command: "someone-elses-codetour", args: ["--stdio", "mcp"], tools: ["*"] };
-    writeFileSync(file, JSON.stringify({ mcpServers: { codetour: foreign } }, null, 2) + "\n");
-    const before = readFileSync(file, "utf8");
-    const installed = run(workspace, ["--install", "copilot"]);
-    assert.equal(installed.status, 0, installed.stderr);
-    assert.equal(readFileSync(file, "utf8"), before, "a foreign same-named entry is never rewritten");
-    const agents = run(workspace, ["--agents"]);
-    assert.match(agents.stdout, /same-named 'codetour' server/);
-    assert.match(agents.stdout, /preserved/);
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("an uninstall removes the plugin and preserves a foreign same-named server", () => {
+test("an uninstall removes the plugin", () => {
   const workspace = temporaryDirectory("codetour-plugin-uninstall-");
   try {
     assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
     assert.ok(existsSync(path.join(pluginDirectory(workspace), "plugin.json")));
-    const file = path.join(workspace, "mcp-config.json");
-    const foreign = { type: "local", command: "someone-elses-codetour", args: ["--stdio", "mcp"], tools: ["*"] };
-    writeFileSync(file, JSON.stringify({ mcpServers: { codetour: foreign } }, null, 2) + "\n");
-    const before = readFileSync(file, "utf8");
     const removed = run(workspace, ["--uninstall", "copilot"]);
     assert.equal(removed.status, 0, removed.stderr);
     assert.ok(!existsSync(path.join(pluginDirectory(workspace), "plugin.json")), "the owned plugin files are removed");
-    assert.equal(readFileSync(file, "utf8"), before, "the unowned same-named entry is preserved");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
@@ -239,24 +139,6 @@ test("an uninstall preserves plugin files edited by the user", () => {
     assert.match(removed.stdout, /Left plugin\.json .* untouched/);
     assert.equal(readFileSync(edited, "utf8"), "// edited by the user\n");
     assert.equal(readFileSync(foreign, "utf8"), "user notes\n", "foreign files in the managed directory are preserved");
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("an unreadable MCP configuration is reported and left untouched while the plugin installs", () => {
-  const workspace = temporaryDirectory("codetour-plugin-mcp-unreadable-");
-  try {
-    // A directory where the file belongs makes the legacy cleanup fail with a
-    // real I/O error other than ENOENT: it must never be mistaken for "no
-    // configuration yet" and silently replaced.
-    const configFile = path.join(workspace, "mcp-config.json");
-    mkdirSync(configFile);
-    const installed = run(workspace, ["--install", "copilot"]);
-    assert.equal(installed.status, 0, installed.stderr);
-    assert.match(installed.stdout, /Left .*mcp-config\.json untouched/);
-    assert.ok(existsSync(configFile), "the unreadable path is left in place");
-    assert.ok(existsSync(path.join(pluginDirectory(workspace), "plugin.json")), "the plugin is still installed");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
@@ -300,8 +182,6 @@ test("a host that cannot host the integration is reported incompatible and insta
     const env = {
       PATH: bin + path.delimiter + (process.env.PATH ?? ""),
       COPILOT_HOME: path.join(workspace, "copilot-home"),
-      CODETOUR_COPILOT_MCP_CONFIG: path.join(workspace, "mcp-config.json"),
-      CODETOUR_COPILOT_EXTENSIONS_DIR: path.join(workspace, "copilot-extensions"),
       // No managed plugin override: the real prerequisite decides.
       CODETOUR_COPILOT_PLUGIN_DIR: "",
       PI_CODING_AGENT_DIR: path.join(workspace, "pi-agent")
@@ -315,13 +195,13 @@ test("a host that cannot host the integration is reported incompatible and insta
     const installed = runCli(["--install", "copilot"]);
     assert.equal(installed.status, 1);
     assert.match(installed.stderr, /has no 'plugin' command/);
-    assert.ok(!existsSync(path.join(workspace, "copilot-extensions")), "nothing was written");
+    assert.deepEqual(readdirSync(workspace), ["bin"], "nothing was written");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
 });
 
-test("the agent diagnostics report a missing plugin and a legacy duplicate", {
+test("the agent diagnostics report a missing plugin", {
   skip: process.platform === "win32"
 }, () => {
   const workspace = temporaryDirectory("codetour-plugin-status-");
@@ -330,9 +210,8 @@ test("the agent diagnostics report a missing plugin and a legacy duplicate", {
     assert.equal(run(workspace, ["--install", "copilot"], { PATH: pathWithHosts }).status, 0);
     rmSync(pluginDirectory(workspace), { recursive: true, force: true });
 
-    // With the retired adapter gone, a machine without the plugin holds
-    // nothing CodeTour owns: the honest state is `not-installed`, with the
-    // command that installs it.
+    // A machine without the plugin holds nothing CodeTour owns: the honest
+    // state is `not-installed`, with the command that installs it.
     const agents = run(workspace, ["--agents"], { PATH: pathWithHosts });
     assert.equal(agents.status, 0, agents.stderr);
     assert.match(agents.stdout, /copilot\tGitHub Copilot CLI/);
@@ -342,15 +221,6 @@ test("the agent diagnostics report a missing plugin and a legacy duplicate", {
     assert.match(run(workspace, ["--doctor"], { PATH: pathWithHosts }).stdout, /^copilot: not-installed\. /m);
 
     assert.equal(run(workspace, ["--install", "copilot"], { PATH: pathWithHosts }).status, 0);
-    const file = path.join(workspace, "mcp-config.json");
-    writeFileSync(file, JSON.stringify({ mcpServers: { codetour: { type: "local", command: "codetour", args: ["mcp"], tools: ["*"] } } }, null, 2) + "\n");
-    const drifted = run(workspace, ["--agents"], { PATH: pathWithHosts });
-    assert.equal(drifted.status, 0, drifted.stderr);
-    assert.match(drifted.stdout, /outdated/);
-    assert.match(drifted.stdout, /retired 'codetour' MCP server this CLI registered/);
-    const repaired = run(workspace, ["--install", "copilot"], { PATH: pathWithHosts });
-    assert.equal(repaired.status, 0, repaired.stderr);
-    assert.equal(mcpConfig(workspace).mcpServers!.codetour, undefined);
     assert.match(run(workspace, ["--doctor"], { PATH: pathWithHosts }).stdout, /^copilot: installed\. /m);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
@@ -361,14 +231,12 @@ test("a repair install rewrites nothing that is already current", async () => {
   const workspace = temporaryDirectory("codetour-idempotent with spaces-");
   try {
     assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
-    // A legacy entry this CLI owns makes the Copilot integration outdated while
-    // every installed file is current: the repair must touch the configuration
-    // and leave the files alone.
-    writeFileSync(
-      path.join(workspace, "mcp-config.json"),
-      JSON.stringify({ mcpServers: { codetour: { type: "local", command: "codetour", args: ["mcp"], tools: ["*"] } } }, null, 2) + "\n"
-    );
-    const files = () => managedFiles(pluginDirectory(workspace));
+    // One missing file makes the Copilot integration outdated while every other
+    // installed file is current: the repair must restore that file and leave
+    // the others alone.
+    const missing = path.join(pluginDirectory(workspace), "plugin.json");
+    rmSync(missing);
+    const files = () => managedFiles(pluginDirectory(workspace)).filter(file => file !== missing);
     const before = files().map(file => [file, statSync(file).mtimeMs]);
     assert.ok(before.length > 0, "the install wrote its files");
     // Filesystem timestamps are coarse on some filesystems: a rewrite in the
@@ -377,7 +245,9 @@ test("a repair install rewrites nothing that is already current", async () => {
 
     const repaired = run(workspace, ["--install", "copilot"]);
     assert.equal(repaired.status, 0, repaired.stderr);
-    assert.equal(mcpConfig(workspace).mcpServers!.codetour, undefined, "the legacy entry was repaired");
+    assert.equal(
+      readFileSync(missing, "utf8"), COPILOT_PLUGIN_FILES["plugin.json"], "the missing file was restored"
+    );
     assert.deepEqual(files().map(file => [file, statSync(file).mtimeMs]), before, "no current file is rewritten");
     assert.deepEqual(files(), before.map(([file]) => file), "no file is duplicated");
   } finally {
@@ -419,179 +289,6 @@ test("install, report and uninstall work in a path containing spaces", () => {
     const removed = run(workspace, ["--uninstall", "pi"]);
     assert.equal(removed.status, 0, removed.stderr);
     assert.ok(!existsSync(path.join(workspace, "pi-agent", "packages", "codetour-plugin")));
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-// Write the adapter files an older CodeTour CLI installed, byte for byte, in
-// the directory the previous release used.
-function installLegacyAdapter(workspace: string): string {
-  const directory = path.join(workspace, "copilot-extensions");
-  mkdirSync(directory, { recursive: true });
-  for (const [name, content] of Object.entries(LEGACY_COPILOT_EXTENSION_FILES)) {
-    writeFileSync(path.join(directory, name), content);
-  }
-  return directory;
-}
-
-test("an install migrates the MCP adapter, the registration and the run states away", () => {
-  const workspace = temporaryDirectory("codetour-migration-install-");
-  try {
-    const adapter = installLegacyAdapter(workspace);
-    // The registration an older CLI wrote, in the documented `codetour mcp`
-    // shape, beside a server this CLI never touched.
-    writeFileSync(
-      path.join(workspace, "mcp-config.json"),
-      JSON.stringify({
-        mcpServers: {
-          other: { command: "other", args: ["serve"] },
-          codetour: { type: "local", command: "codetour", args: ["mcp"], tools: ["*"] }
-        }
-      }, null, 2) + "\n"
-    );
-    // A guarded run state of the retired hook, its lock, and the creation
-    // journal and Tours of the current flow, which must survive untouched.
-    const logDirectory = path.join(workspace, ".tours", ".log");
-    mkdirSync(path.join(logDirectory, "creations"), { recursive: true });
-    mkdirSync(path.join(workspace, ".tours", "images"), { recursive: true });
-    writeFileSync(path.join(workspace, ".tours", "kept.tour"), '{"title":"Kept","steps":[]}\n');
-    writeFileSync(path.join(workspace, ".tours", "images", "kept.png"), "png\n");
-    writeFileSync(path.join(logDirectory, "creations", "1-1-aa.json"), "{}\n");
-    const runState = path.join(logDirectory, "codetour-run-abcdefgh.json");
-    writeFileSync(runState, JSON.stringify({
-      version: 1, runId: "abcdefgh", workspace, at: new Date().toISOString(),
-      updatedAt: new Date().toISOString(), sessionId: null, kind: "project", request: null,
-      tourCreated: false, tourPath: null, consolidation: null, continuationUsed: false
-    }));
-    writeFileSync(`${runState}.lock`, "");
-
-    const installed = run(workspace, ["--install", "copilot"]);
-    assert.equal(installed.status, 0, installed.stderr);
-    assert.match(installed.stdout, /Removed the retired CodeTour file .*adapter\.mjs/);
-    assert.match(installed.stdout, /Removed the retired CodeTour file .*run-log\.mjs/);
-    assert.equal(existsSync(adapter), false, "the retired adapter directory is gone");
-    assert.equal(existsSync(runState), false, "the retired run state is gone");
-    assert.equal(existsSync(`${runState}.lock`), false, "its lock goes with it");
-    const servers = mcpConfig(workspace).mcpServers!;
-    assert.deepEqual(servers.other, { command: "other", args: ["serve"] });
-    assert.equal(servers.codetour, undefined, "the registration this CLI wrote is removed");
-    // Everything the current flow owns is untouched.
-    assert.equal(readFileSync(path.join(workspace, ".tours", "kept.tour"), "utf8"), '{"title":"Kept","steps":[]}\n');
-    assert.equal(readFileSync(path.join(workspace, ".tours", "images", "kept.png"), "utf8"), "png\n");
-    assert.equal(readFileSync(path.join(logDirectory, "creations", "1-1-aa.json"), "utf8"), "{}\n");
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("a second install and an uninstall migrate nothing twice", () => {
-  const workspace = temporaryDirectory("codetour-migration-idempotent-");
-  try {
-    installLegacyAdapter(workspace);
-    assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
-    const second = run(workspace, ["--install", "copilot"]);
-    assert.equal(second.status, 0, second.stderr);
-    assert.doesNotMatch(second.stdout, /Removed the retired CodeTour file/);
-    const removed = run(workspace, ["--uninstall", "copilot"]);
-    assert.equal(removed.status, 0, removed.stderr);
-    assert.doesNotMatch(removed.stdout, /Removed the retired CodeTour file/);
-    assert.ok(!existsSync(path.join(workspace, "copilot-plugin")));
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("an uninstall of the Pi package migrates the retired surfaces too", () => {
-  const workspace = temporaryDirectory("codetour-migration-pi-");
-  try {
-    installLegacyAdapter(workspace);
-    assert.equal(run(workspace, ["--install", "pi"]).status, 0);
-    assert.equal(existsSync(path.join(workspace, "copilot-extensions")), false);
-    installLegacyAdapter(workspace);
-    const removed = run(workspace, ["--uninstall", "pi"]);
-    assert.equal(removed.status, 0, removed.stderr);
-    assert.equal(existsSync(path.join(workspace, "copilot-extensions")), false);
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("--doctor reports the leftovers it cannot remove and their manual command", {
-  skip: process.platform === "win32"
-}, () => {
-  const workspace = temporaryDirectory("codetour-doctor-retired-");
-  const bin = path.join(workspace, "bin");
-  mkdirSync(bin);
-  try {
-    // A Codex CLI that still declares the server this release stopped shipping.
-    const codex = path.join(bin, "codex");
-    writeFileSync(codex, [
-      "#!/bin/sh",
-      "if [ \"$1\" = \"mcp\" ] && [ \"$2\" = \"get\" ] && [ \"$3\" = \"codetour\" ]; then",
-      "  echo '[mcp_servers.codetour]'; exit 0",
-      "fi",
-      "exit 64"
-    ].join("\n") + "\n");
-    chmodSync(codex, 0o755);
-    assert.equal(run(workspace, ["--install", "copilot"]).status, 0);
-    // A same-named server this CLI did not write, and an edited adapter file.
-    writeFileSync(
-      path.join(workspace, "mcp-config.json"),
-      JSON.stringify({ mcpServers: { codetour: { command: "someone-elses-codetour", args: ["serve"] } } }, null, 2) + "\n"
-    );
-    const adapterDirectory = path.join(workspace, "copilot-extensions");
-    mkdirSync(adapterDirectory, { recursive: true });
-    writeFileSync(path.join(adapterDirectory, "adapter.mjs"), "// an edit of the user\n");
-
-    const doctor = run(workspace, ["--doctor"], { PATH: bin + path.delimiter + (process.env.PATH ?? "") });
-    assert.equal(doctor.status, 0, doctor.stderr);
-    // The install and uninstall migrate; --doctor only reports, so nothing moved.
-    assert.match(doctor.stdout, /declares a 'codetour' MCP server this CLI did not write/);
-    assert.match(doctor.stdout, /remove that mcpServers entry yourself/);
-    assert.match(doctor.stdout, /retired: .*adapter\.mjs is preserved\./);
-    assert.match(doctor.stdout, /retired: Codex still declares a 'codetour' MCP server/);
-    assert.match(doctor.stdout, /codex mcp remove codetour/);
-    assert.equal(readFileSync(path.join(adapterDirectory, "adapter.mjs"), "utf8"), "// an edit of the user\n");
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
-});
-
-test("a migration preserves every file it cannot prove is CodeTour's", () => {
-  const workspace = temporaryDirectory("codetour-migration-preserved-");
-  try {
-    const adapter = installLegacyAdapter(workspace);
-    // An edit of an adapter file, a foreign file, a subdirectory, a same-named
-    // server launched another way, and a corrupt run state.
-    writeFileSync(path.join(adapter, "adapter.mjs"), "// edited by the user\n");
-    writeFileSync(path.join(adapter, "notes.txt"), "user notes\n");
-    mkdirSync(path.join(adapter, "extra"));
-    writeFileSync(path.join(adapter, "extra", "patch.mjs"), "// a patch\n");
-    const foreign = { type: "local", command: "someone-elses-codetour", args: ["--stdio", "mcp"], tools: ["*"] };
-    writeFileSync(
-      path.join(workspace, "mcp-config.json"),
-      JSON.stringify({ mcpServers: { codetour: foreign } }, null, 2) + "\n"
-    );
-    const logDirectory = path.join(workspace, ".tours", ".log");
-    mkdirSync(logDirectory, { recursive: true });
-    const corrupt = path.join(logDirectory, "codetour-run-zzzzzzzz.json");
-    writeFileSync(corrupt, "{ not json\n");
-    const registration = readFileSync(path.join(workspace, "mcp-config.json"), "utf8");
-
-    const installed = run(workspace, ["--install", "copilot"]);
-    assert.equal(installed.status, 0, installed.stderr);
-    assert.match(installed.stdout, /Preserved .*adapter\.mjs/);
-    assert.match(installed.stdout, /Preserved .*notes\.txt/);
-    assert.match(installed.stdout, /Preserved .*codetour-run-zzzzzzzz\.json/);
-    assert.match(installed.stdout, /Preserved the 'codetour' server/);
-    assert.equal(readFileSync(path.join(adapter, "adapter.mjs"), "utf8"), "// edited by the user\n");
-    assert.equal(readFileSync(path.join(adapter, "notes.txt"), "utf8"), "user notes\n");
-    assert.equal(readFileSync(path.join(adapter, "extra", "patch.mjs"), "utf8"), "// a patch\n");
-    // The owned files of the same directory are still removed.
-    assert.equal(existsSync(path.join(adapter, "extension.mjs")), false);
-    assert.equal(readFileSync(path.join(workspace, "mcp-config.json"), "utf8"), registration);
-    assert.equal(readFileSync(corrupt, "utf8"), "{ not json\n");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

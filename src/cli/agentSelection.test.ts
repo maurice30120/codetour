@@ -35,7 +35,6 @@ function offlineEnvironment(workspace: string): void {
   process.env.PI_CODING_AGENT_DIR = path.join(workspace, "pi agent dir");
   process.env.CODETOUR_PI_SETTINGS = path.join(workspace, "pi agent dir", "settings.json");
   process.env.CODETOUR_COPILOT_PLUGIN_DIR = path.join(workspace, "copilot plugin");
-  process.env.CODETOUR_COPILOT_EXTENSIONS_DIR = path.join(workspace, "copilot extensions");
   process.env.COPILOT_HOME = path.join(workspace, "copilot home");
 }
 

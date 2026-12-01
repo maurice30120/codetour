@@ -2,18 +2,6 @@ import { execFile, spawnSync } from "child_process";
 import { promises as fs, readdirSync, existsSync } from "fs";
 import * as os from "os";
 import * as path from "path";
-import {
-  LEGACY_COPILOT_PLUGIN_FILES,
-  LEGACY_RUN_LOG_DIRECTORY,
-  LegacySurfaceScan,
-  RemovalOutcome,
-  isLegacyCodetourMcpEntry,
-  isLegacyPiLauncher,
-  removeLegacyCopilotExtension,
-  removeLegacyRunStates,
-  scanLegacyCopilotExtension,
-  scanLegacyRunStates
-} from "./agentMigration";
 import { COPILOT_PLUGIN_FILES } from "./copilot-plugin.generated";
 import { PI_PLUGIN_FILES } from "./pi-plugin.generated";
 
@@ -101,30 +89,6 @@ function copilotHome(): string {
   return process.env.COPILOT_HOME || path.join(os.homedir(), ".copilot");
 }
 
-function copilotExtensionDirectory(): string {
-  // COPILOT_HOME relocates the whole user directory, so it wins over the
-  // default home; the explicit override exists for tests and unusual layouts.
-  return process.env.CODETOUR_COPILOT_EXTENSIONS_DIR ||
-    path.join(copilotHome(), "extensions", "codetour");
-}
-
-// The standalone Knowledge skill is retired: the Agent Plugins 1.0 plugin is
-// the only CodeTour guidance Copilot loads (plugin skill and agentStop hook).
-// An install or uninstall removes a directory an older CLI wrote under the
-// Copilot user directory so two conflicting CodeTour skills cannot coexist;
-// every other skill there belongs to someone else.
-async function removeRetiredKnowledgeSkill(): Promise<string | undefined> {
-  const skillDirectory = path.join(copilotHome(), "skills", "codetour-knowledge");
-  try {
-    await fs.stat(skillDirectory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-  await fs.rm(skillDirectory, { recursive: true, force: true });
-  return skillDirectory;
-}
-
 // The Agent Plugins 1.0 plugin carries the CodeTour skill and the agentStop
 // hook, and no server of any kind. Production installs go through
 // `copilot plugin install` so the CLI owns the cache and metadata; tests and
@@ -166,74 +130,9 @@ async function installedCopilotPlugin(): Promise<{ version?: string; cachePath?:
   return { version: entry.version, cachePath: entry.cache_path };
 }
 
-// One MCP server entry as read from a user configuration. Foreign entries stay
-// loose: Copilot owns their shape and this CLI never interprets it.
-interface CopilotMcpServer {
-  type?: string;
-  command?: string;
-  args?: string[];
-  tools?: string[];
-  [key: string]: unknown;
-}
-
-interface CopilotMcpConfig {
-  mcpServers?: Record<string, CopilotMcpServer>;
-  [key: string]: unknown;
-}
-
-function copilotMcpConfigPath(): string {
-  // Copilot reads its user MCP servers from this file; COPILOT_HOME relocates
-  // the whole user directory, so honor it before the explicit override.
-  return process.env.CODETOUR_COPILOT_MCP_CONFIG || path.join(copilotHome(), "mcp-config.json");
-}
-
-async function readCopilotMcpConfig(file: string): Promise<CopilotMcpConfig> {
-  let raw: string;
-  try {
-    raw = await fs.readFile(file, "utf8");
-  } catch (error) {
-    // Only a missing file means "no user configuration yet": the install
-    // creates its own. Every other read error (permissions, a directory at
-    // that path, an unmounted home) is reported instead of being treated as an
-    // empty configuration the install may overwrite.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error(
-      `Could not read ${file} (${error instanceof Error ? error.message : String(error)}). ` +
-      "Fix its path or permissions and run the command again; the file was left untouched so no configured MCP server is lost."
-    );
-  }
-  try {
-    return JSON.parse(raw) as CopilotMcpConfig;
-  } catch {
-    throw new Error(
-      `${file} is not valid JSON; fix it before installing so no existing MCP server is lost.`
-    );
-  }
-}
-
-async function writeCopilotMcpConfig(file: string, config: CopilotMcpConfig): Promise<void> {
-  try {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, JSON.stringify(config, null, 2) + "\n", "utf8");
-  } catch (error) {
-    throw new Error(
-      `Could not write ${file} (${error instanceof Error ? error.message : String(error)}). ` +
-      "Fix its path or permissions and run the command again."
-    );
-  }
-}
-
-// Ownership of the retired MCP registration: the entry an older CodeTour CLI
-// wrote, identified by the frozen literal shapes in agentMigration.ts. The
-// writers that produced them are gone, so nothing here is compared against a
-// live launcher.
-const isCodetourMcpEntry = isLegacyCodetourMcpEntry;
-
 interface FileState {
   name: string;
-  // `legacy` is a file an older release wrote and this release replaces or
-  // removes: still ours, never a user edit.
-  state: "current" | "legacy" | "modified" | "missing";
+  state: "current" | "modified" | "missing";
 }
 
 // Read a managed file for the rollback snapshot. Only a missing file is
@@ -299,20 +198,6 @@ function verifyLauncher(agent: string): void {
 
 function expectedPluginFiles(): Readonly<Record<string, string>> {
   return COPILOT_PLUGIN_FILES;
-}
-
-// Files of the retired release that may still sit in the plugin cache. They are
-// CodeTour's, but the host owns the cache: `copilot plugin uninstall` removes
-// them, so they neither block an uninstall nor count as a foreign file.
-async function legacyPluginFiles(directory: string | undefined): Promise<string[]> {
-  if (!directory) return [];
-  const present: string[] = [];
-  for (const name of LEGACY_COPILOT_PLUGIN_FILES) {
-    if (await fs.readFile(path.join(directory, name), "utf8").catch(() => undefined) !== undefined) {
-      present.push(name);
-    }
-  }
-  return present;
 }
 
 // The plugin files are embedded with POSIX relative paths so one map works on
@@ -406,14 +291,10 @@ function runCommand(executable: string, args: string[], timeout = 120000): Promi
 
 // Files inside the plugin cache that this CLI did not install. The cache is
 // Copilot-managed, but a user may have added notes or patches there; both a
-// replace and an uninstall must refuse rather than delete them. The MCP
-// declaration of the retired release is CodeTour's, so it never counts here.
+// replace and an uninstall must refuse rather than delete them.
 async function pluginForeignFiles(directory: string | undefined): Promise<string[]> {
   if (!directory) return [];
-  const expected = new Set([
-    ...Object.keys(expectedPluginFiles()),
-    ...LEGACY_COPILOT_PLUGIN_FILES
-  ]);
+  const expected = new Set(Object.keys(expectedPluginFiles()));
   const foreign: string[] = [];
   const walk = async (current: string, prefix: string): Promise<void> => {
     let entries;
@@ -449,8 +330,7 @@ async function installCopilotPlugin(): Promise<boolean> {
   const existing = await installedCopilotPlugin();
   if (existing) {
     const states = await pluginFileStates(existing.cachePath);
-    const retired = await legacyPluginFiles(existing.cachePath);
-    if (existing.cachePath && states.every(file => file.state === "current") && retired.length === 0) {
+    if (existing.cachePath && states.every(file => file.state === "current")) {
       return false;
     }
   }
@@ -490,14 +370,10 @@ async function removeCopilotPlugin(force = false): Promise<void> {
   if (!force && existing.cachePath) {
     await assertPluginCacheOwned(existing.cachePath);
     const states = await pluginFileStates(existing.cachePath);
-    const foreign = states.filter(file => file.state === "modified").map(file => file.name);
-    // The retired MCP declaration is removed by `copilot plugin uninstall` with
-    // the rest of the cache, so it is never a reason to refuse.
-    const retired = new Set(LEGACY_COPILOT_PLUGIN_FILES);
-    const blocked = foreign.filter(name => !retired.has(name));
-    if (blocked.length) {
+    const modified = states.filter(file => file.state === "modified").map(file => file.name);
+    if (modified.length) {
       throw new Error(
-        `${blocked.join(", ")} in ${existing.cachePath} differ from this installation and were left untouched. ` +
+        `${modified.join(", ")} in ${existing.cachePath} differ from this installation and were left untouched. ` +
         "Only files this CLI owns are removed; remove the plugin with 'copilot plugin uninstall codetour' if you accept losing those edits."
       );
     }
@@ -508,79 +384,6 @@ async function removeCopilotPlugin(force = false): Promise<void> {
       `Copilot could not uninstall the '${COPILOT_PLUGIN_NAME}' plugin: ${(removed.stderr || removed.stdout).trim()}`
     );
   }
-}
-
-// What the user configuration says about the retired server, for the migration
-// report: absent, ours (either frozen launch shape) or a same-named server this
-// CLI cannot prove it wrote.
-type LegacyRegistrationState =
-  | { state: "absent" }
-  | { state: "owned" }
-  | { state: "foreign"; entry: unknown; unreadable?: undefined }
-  | { state: "unreadable"; unreadable: string };
-
-async function legacyRegistrationState(mcpFile: string): Promise<LegacyRegistrationState> {
-  let config: CopilotMcpConfig;
-  try {
-    config = await readCopilotMcpConfig(mcpFile);
-  } catch (error) {
-    return { state: "unreadable", unreadable: error instanceof Error ? error.message : String(error) };
-  }
-  const entry = config.mcpServers?.codetour;
-  if (entry === undefined) return { state: "absent" };
-  return isCodetourMcpEntry(entry) ? { state: "owned" } : { state: "foreign", entry };
-}
-
-// The retired registration is removed only when it matches a frozen launch
-// shape of an older CodeTour CLI. Every other server, same name or not, is user
-// configuration: it is reported with the manual removal instruction and kept.
-async function removeLegacyCodetourMcpRegistration(): Promise<string[]> {
-  const mcpFile = copilotMcpConfigPath();
-  const found = await legacyRegistrationState(mcpFile);
-  if (found.state === "unreadable") {
-    return [`Left ${mcpFile} untouched: ${found.unreadable}`];
-  }
-  if (found.state === "foreign") {
-    return [
-      `Preserved the 'codetour' server in ${mcpFile}: this CLI did not write it. ` +
-      "Remove the 'codetour' entry from its mcpServers yourself if it points at a file this release no longer ships."
-    ];
-  }
-  if (found.state === "absent") return [];
-  const config = await readCopilotMcpConfig(mcpFile);
-  delete config.mcpServers!.codetour;
-  await writeCopilotMcpConfig(mcpFile, config);
-  return [`Removed the retired 'codetour' MCP server from ${mcpFile}.`];
-}
-
-function reportMigration(outcome: RemovalOutcome): void {
-  for (const file of outcome.removed) console.log(`Removed the retired CodeTour file ${file}.`);
-  for (const file of outcome.preserved) {
-    console.log(
-      `Preserved ${file}: it does not match the release this CLI retires, so it is yours to remove.`
-    );
-  }
-}
-
-/**
- * Remove what this release retires and CodeTour can prove it owns. Both
- * `--install` and `--uninstall` of either generation agent carry it, so an
- * upgraded machine never keeps a launch command for a server that is gone: the
- * Copilot adapter directory of the previous release, the `codetour` MCP entry
- * of a user configuration matching a frozen launch shape, and the guarded run
- * states of the workspace this command runs in. Everything else is reported and
- * preserved (DESIGN §11).
- */
-async function migrateRetiredSurfaces(): Promise<void> {
-  for (const line of await removeLegacyCodetourMcpRegistration()) console.log(line);
-  const outcome: RemovalOutcome = { removed: [], preserved: [] };
-  const collect = (other: RemovalOutcome) => {
-    outcome.removed.push(...other.removed);
-    outcome.preserved.push(...other.preserved);
-  };
-  collect(await removeLegacyCopilotExtension(copilotExtensionDirectory()));
-  collect(await removeLegacyRunStates(path.join(process.cwd(), LEGACY_RUN_LOG_DIRECTORY)));
-  reportMigration(outcome);
 }
 
 // The plugin is installed through `copilot plugin install`, so only a Copilot
@@ -602,8 +405,6 @@ const copilotIntegration: AgentIntegration = {
       : { state: "absent", detail: "The 'copilot' command was not found on PATH." };
   },
   async status() {
-    // The plugin lives outside the retired adapter directory and is reported
-    // with its own ownership states.
     const override = copilotPluginOverride();
     const installed = await installedCopilotPlugin();
     const pluginRoot = override || installed?.cachePath;
@@ -613,44 +414,18 @@ const copilotIntegration: AgentIntegration = {
     const pluginPresent = Boolean(pluginRoot) && pluginStates.some(file => file.state !== "missing");
     const pluginCurrent = pluginPresent && pluginStates.every(file => file.state === "current");
     const pluginChanged = pluginStates.filter(file => file.state !== "current").map(file => file.name);
-    const retiredInPlugin = await legacyPluginFiles(pluginRoot);
     const location = pluginRoot ? ` in ${pluginRoot}` : "";
-    const mcpFile = copilotMcpConfigPath();
-    const registration = await legacyRegistrationState(mcpFile);
-    const unreadable = registration.state === "unreadable" ? registration.unreadable : undefined;
-    const foreign = registration.state === "foreign";
-    const foreignNote = foreign
-      ? ` A same-named 'codetour' server in ${mcpFile} was configured by someone else and is preserved; remove it yourself.`
-      : "";
-    const migratedNote = registration.state === "owned"
-      ? ` The retired 'codetour' MCP server this CLI registered is still in ${mcpFile}. ` +
-        "Re-run 'codetour --install copilot' to remove it."
-      : "";
-    if (pluginCurrent && retiredInPlugin.length === 0) {
-      if (registration.state === "owned") {
-        return { state: "outdated" as const, detail: `The CodeTour plugin is installed${location}.${migratedNote}` };
-      }
+    if (pluginCurrent) {
       return {
         state: "installed" as const,
         detail: `The CodeTour plugin is installed${location}. ` +
-          `It carries the generation skill and the informative agentStop hook, and no server.${foreignNote}`
-      };
-    }
-    if (pluginCurrent) {
-      return {
-        state: "outdated" as const,
-        detail: `The CodeTour plugin${location} still carries the retired MCP declaration (${retiredInPlugin.join(", ")}). ` +
-          "Re-run 'codetour --install copilot' to replace it."
+          "It carries the generation skill and the informative agentStop hook, and no server."
       };
     }
     if (!pluginPresent) {
       return {
         state: "not-installed" as const,
-        detail: unreadable
-          ? `No CodeTour plugin installed, and ${unreadable}`
-          : `No CodeTour plugin${location ? ` in ${pluginRoot}` : ""} installed. ` +
-            "Run 'codetour --install copilot' to install it." +
-            (registration.state === "owned" ? ` ${mcpFile} still declares the retired 'codetour' server.` : "")
+        detail: `No CodeTour plugin${location} installed. Run 'codetour --install copilot' to install it.`
       };
     }
     return {
@@ -660,9 +435,8 @@ const copilotIntegration: AgentIntegration = {
     };
   },
   async install() {
-    // The plugin is installed through Copilot's own manager, so the host can
-    // replace the retired declaration with the current files in one step. A
-    // managed override directory is written directly instead.
+    // The plugin is installed through Copilot's own manager. A managed
+    // override directory is written directly instead.
     const override = copilotPluginOverride();
     const previousPlugin = await readManagedFiles(override);
     const pluginStatesBefore = await pluginFileStates(override);
@@ -670,25 +444,17 @@ const copilotIntegration: AgentIntegration = {
     // Whether this run left a plugin behind that a rollback must remove.
     let pluginInstalledByThisRun = false;
     let pluginChanged = false;
-    let retiredSkillDirectory: string | undefined;
     try {
       if (override) {
         const statesBefore = await pluginFileStates(override);
         await fs.mkdir(override, { recursive: true });
         await writeManagedFiles(override);
         pluginChanged = statesBefore.some(file => file.state !== "current");
-        // The override directory is managed by this CLI: the retired
-        // declaration of an older install goes with the files it replaces.
-        for (const name of await legacyPluginFiles(override)) {
-          await fs.rm(path.join(override, name), { force: true });
-          pluginChanged = true;
-        }
       } else {
         const created = !(await installedCopilotPlugin());
         pluginChanged = await installCopilotPlugin();
         pluginInstalledByThisRun = created && pluginChanged;
       }
-      retiredSkillDirectory = await removeRetiredKnowledgeSkill();
     } catch (error) {
       const unrestored: string[] = [];
       if (override) {
@@ -705,9 +471,6 @@ const copilotIntegration: AgentIntegration = {
       }
       throw error;
     }
-    if (retiredSkillDirectory) {
-      console.log(`Removed the retired standalone Knowledge skill from ${retiredSkillDirectory}.`);
-    }
     if (pluginDiffering.length) {
       console.log(`Replaced differing plugin files (${pluginDiffering.join(", ")}).`);
     }
@@ -718,9 +481,6 @@ const copilotIntegration: AgentIntegration = {
         : `The CodeTour plugin${pluginLocation ? ` in ${pluginLocation}` : ""} is already current.`
     );
     console.log("Run 'copilot plugin list' to confirm the 'codetour' plugin, and 'copilot skill list' for its skill.");
-    // The retired adapter, registration and run states are ours; anything else
-    // in those directories is reported and left in place.
-    await migrateRetiredSurfaces();
     console.log("Start 'copilot --experimental' in a trusted Git worktree, accept the extension");
     console.log("(Load Only or Load & Augment), then run /codetour to read or generate a Tour.");
     console.log("Generation runs the CodeTour CLI from the plugin's skill: no server is registered.");
@@ -748,9 +508,6 @@ const copilotIntegration: AgentIntegration = {
           await fs.rm(path.join(override, ...file.name.split("/")), { force: true });
         }
       }
-      for (const name of await legacyPluginFiles(override)) {
-        await fs.rm(path.join(override, name), { force: true });
-      }
       if (preserved.length) {
         console.log(`Left ${preserved.join(", ")} in ${override} untouched: they differ from the plugin this CLI installed.`);
       } else {
@@ -764,13 +521,6 @@ const copilotIntegration: AgentIntegration = {
       await removeCopilotPlugin();
       console.log("Uninstalled the CodeTour plugin.");
     }
-    // The retired standalone Knowledge skill is removed with the rest of the
-    // integration; other skills in the shared directory are untouched.
-    const retiredSkillDirectory = await removeRetiredKnowledgeSkill();
-    if (retiredSkillDirectory) {
-      console.log(`Removed the retired standalone Knowledge skill from ${retiredSkillDirectory}.`);
-    }
-    await migrateRetiredSurfaces();
   }
 };
 
@@ -782,8 +532,7 @@ const copilotIntegration: AgentIntegration = {
 // settings. The install writes that package into a managed directory and adds
 // its absolute path to `packages[]`, so Pi and `status()` agree on one
 // identity. The generated `launcher.json` records the CLI that performed the
-// install, exactly like the Copilot plugin's `mcp.json` launcher: a session
-// must not be served by whatever `codetour` happens to be on PATH.
+// install: a session must not be served by whatever `codetour` happens to be on PATH.
 // ---------------------------------------------------------------------------
 
 function piAgentDirectory(): string {
@@ -813,25 +562,13 @@ function expectedPiPluginFiles(): Record<string, string> {
   };
 }
 
-/**
- * The launcher of an older release recorded the retired `mcp` subcommand. It
- * is still this CLI's file — the install rewrites it and the uninstall removes
- * it — so it is neither `current` nor a user edit.
- */
-function isLegacyPiLauncherFile(name: string, content: string): boolean {
-  return name === "launcher.json" && isLegacyPiLauncher(content);
-}
-
 async function piFileStates(directory: string): Promise<FileState[]> {
   const states: FileState[] = [];
   for (const [name, content] of Object.entries(expectedPiPluginFiles())) {
     const target = path.join(directory, ...name.split("/"));
     try {
       const existing = await fs.readFile(target, "utf8");
-      const state = existing === content
-        ? "current" as const
-        : isLegacyPiLauncherFile(name, existing) ? "legacy" as const : "modified" as const;
-      states.push({ name, state });
+      states.push({ name, state: existing === content ? "current" : "modified" });
     } catch {
       states.push({ name, state: "missing" });
     }
@@ -1045,7 +782,6 @@ const piIntegration: AgentIntegration = {
     verifyLauncher("pi");
     const previousStates = await piFileStates(directory);
     const replaced = previousStates.filter((file) => file.state === "modified").map((file) => file.name);
-    const retired = previousStates.filter((file) => file.state === "legacy").map((file) => file.name);
     const previousFiles = new Map<string, string | undefined>();
     for (const name of Object.keys(expectedPiPluginFiles())) {
       const target = path.join(directory, ...name.split("/"));
@@ -1066,13 +802,9 @@ const piIntegration: AgentIntegration = {
     if (replaced.length) {
       console.log(`Replaced differing package files (${replaced.join(", ")}) in ${directory}.`);
     }
-    if (retired.length) {
-      console.log(`Replaced the retired package files (${retired.join(", ")}) in ${directory}.`);
-    }
     console.log(`Installed the CodeTour Pi package in ${directory}.`);
     console.log(`Declared it in ${settingsFile} under packages[].`);
     console.log("Run 'pi list' to confirm the package, then '/codetour' in a session to read or generate a Tour.");
-    await migrateRetiredSurfaces();
   },
   async uninstall() {
     const directory = piPluginDirectory();
@@ -1093,14 +825,13 @@ const piIntegration: AgentIntegration = {
     // files are gone makes Pi report a failed install at every start.
     await writePiSettings(settingsFile, withoutPiPackage(settings, directory));
     for (const file of states) {
-      if (file.state === "current" || file.state === "legacy") {
+      if (file.state === "current") {
         await fs.rm(path.join(directory, ...file.name.split("/")), { force: true });
       }
     }
     await pruneEmptyDirectories(directory);
     console.log(`Removed the CodeTour Pi package from ${directory}.`);
     console.log(`Removed its declaration from ${settingsFile}.`);
-    await migrateRetiredSurfaces();
   },
 };
 
@@ -1367,67 +1098,10 @@ export async function listAgents(): Promise<void> {
   }
 }
 
-/**
- * Whether the Codex CLI still carries the `codetour` server an older release of
- * this extension registered for it. CodeTour can no longer reach or repair that
- * configuration — it has no server to register — so `--doctor` reports it and
- * prints the client's own removal command instead of editing the client store.
- */
-function codexDeclaresCodetour(): boolean {
-  const probe = spawnSync("codex", ["mcp", "get", "codetour"], {
-    encoding: "utf8", windowsHide: true, timeout: 10000
-  });
-  return probe.error === undefined && probe.status === 0;
-}
-
-function reportScan(scan: LegacySurfaceScan, ownedHint: string, preservedHint: string): void {
-  for (const file of scan.owned) console.log(`retired: ${file}. ${ownedHint}`);
-  for (const file of scan.preserved) console.log(`retired: ${file} is preserved. ${preservedHint}`);
-}
-
-/**
- * The retired surfaces `--doctor` reports and never edits: what CodeTour cannot
- * prove it wrote, or cannot reach at all (spec #320, DESIGN §11).
- */
-async function reportRetiredSurfaces(): Promise<void> {
-  const mcpFile = copilotMcpConfigPath();
-  const registration = await legacyRegistrationState(mcpFile);
-  if (registration.state === "owned") {
-    console.log(
-      `retired: ${mcpFile} declares the 'codetour' MCP server this release removed; ` +
-      "'codetour --install all' or 'codetour --uninstall all' removes the entry this CLI wrote."
-    );
-  } else if (registration.state === "foreign") {
-    console.log(
-      `retired: ${mcpFile} declares a 'codetour' MCP server this CLI did not write. It is preserved; ` +
-      "remove that mcpServers entry yourself if it points at a file this release no longer ships."
-    );
-  } else if (registration.state === "unreadable") {
-    console.log(`retired: ${registration.unreadable}`);
-  }
-  reportScan(
-    await scanLegacyCopilotExtension(copilotExtensionDirectory()),
-    "The MCP-routed Copilot adapter of the previous release: an install or uninstall removes it.",
-    "It does not match the adapter this CLI installed, so it is yours to remove."
-  );
-  reportScan(
-    await scanLegacyRunStates(path.join(process.cwd(), LEGACY_RUN_LOG_DIRECTORY)),
-    "A guarded run state of the retired agentStop hook: an install or uninstall removes it.",
-    "It does not satisfy the retired run-state contract, so it is yours to remove."
-  );
-  if (codexDeclaresCodetour()) {
-    console.log(
-      "retired: Codex still declares a 'codetour' MCP server pointing at a file this release no longer ships. " +
-      "Remove it with 'codex mcp remove codetour'."
-    );
-  }
-}
-
 export async function doctor(): Promise<void> {
   const git = spawnSync("git", ["--version"], { encoding: "utf8", windowsHide: true });
   console.log(git.status === 0 ? `OK: ${firstLine(git.stdout)}` : "Missing: git is not available on PATH.");
   for (const report of await reportAgents(agentIntegrations)) {
     console.log(`${report.id}: ${report.state}. ${report.detail}`);
   }
-  await reportRetiredSurfaces();
 }

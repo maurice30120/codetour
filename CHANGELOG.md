@@ -120,21 +120,18 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 ### Removed
 
 - The legacy Copilot extension (`.github/extensions/codetour/`, its embed script
-  and generated mirror, and `<COPILOT_HOME>/extensions/codetour`): the Agent
-  Plugins 1.0 plugin's skill supersedes it. The critical-review pack it served
+  and generated mirror): the Agent Plugins 1.0 plugin's skill supersedes it. The critical-review pack it served
   now ships in both generation skills as `references/`, generated from
   `docs/critical-review/` by `scripts/embed-review-skill.js`.
+- The migration of pre-release installations: `codetour --install`,
+  `--uninstall`, `--agents` and `--doctor` handle only what this version
+  writes, and no longer look for the MCP registration, the Copilot adapter, the
+  standalone Knowledge skill or the guarded run states of earlier pre-releases.
 
 ### Compatibility
 
-- An existing installation migrates through `codetour --install <agent>` and
-  `--uninstall <agent>`: they remove the adapter files, the plugin declaration
-  and the guarded run states CodeTour can prove it wrote, and preserve
-  everything else. `--doctor` reports the leftovers it cannot prove or reach.
 - Tours are unaffected: `.tour` files written before this change still open with
-  `codetour <title>`, the HTML renderer and the VS Code extension, and a
-  migration never removes or rewrites `.tours/*.tour`, `.tours/images/` or the
-  creation journal under `.tours/.log/creations/`.
+  `codetour <title>`, the HTML renderer and the VS Code extension.
 
 ## v0.1.2
 

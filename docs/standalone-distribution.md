@@ -81,18 +81,10 @@ still names exactly one.
 `codetour-generate` skill with its `references/` pack and the informative
 `agentStop` hook, and no server — through `copilot plugin install`, so the host
 owns its cache. The plugin files travel embedded inside the CLI bundle, so the
-install works from any directory with no dependency on this repository. The
-install also migrates what this release retires: the MCP-routed adapter of the
-previous release in `~/.copilot/extensions/codetour` (file by file, only when
-its bytes match that release), the `codetour` entry of
-`~/.copilot/mcp-config.json` when it matches a launch shape a CodeTour CLI
-wrote, the retired `codetour-knowledge` skill and the guarded run states of the
-current workspace. Everything else is preserved and reported, and
-`CODETOUR_COPILOT_MCP_CONFIG` overrides the legacy configuration path.
+install works from any directory with no dependency on this repository.
 `codetour --uninstall copilot` removes the plugin and only the files this CLI
-owns, leaving any other file or server untouched. `codetour --agents` reports
-the integration state, and `codetour --doctor` adds the leftovers it cannot
-prove or reach, with the command that removes each of them.
+owns, leaving any other file untouched. `codetour --agents` and
+`codetour --doctor` report the integration state.
 
 `codetour --install vscode` installs the CodeTour VS Code extension through
 the `code` CLI when a `.vsix` is found next to the launcher or in the current
