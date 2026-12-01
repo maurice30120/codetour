@@ -51,7 +51,7 @@ export interface TourReader {
   wouldConsume(event: ReaderKeyEvent): boolean;
   /** A geometry change: re-render and restore the clamped scroll offset. */
   resize(columns: number, rows: number): ReaderViewModel;
-  /** The unmodified-`v` voice toggle (ADR 0029). */
+  /** The unmodified-`v` voice toggle (ADR 0026). */
   toggleVoice(): ReaderViewModel;
   /** Ask the active Step's question; one answer in flight at a time. */
   ask(question: string): Promise<void>;
@@ -69,7 +69,7 @@ export interface ReaderOptions {
   /** Initial terminal height in rows. */
   rows?: number;
   /**
-   * The narration controller — the speech engine seam (ADR 0029), composed
+   * The narration controller — the speech engine seam (ADR 0026), composed
    * over the system speech by the entry point and handed to the reader. The
    * reader keeps only the policy; the controller owns the engine's enabled
    * state, its race protection and its disposal.
@@ -125,7 +125,7 @@ class TerminalReader implements TourReader {
   /**
    * The latest model change the agent did not adopt, with the model it
    * confirmed when the request failed: a later confirmation clears it, whether
-   * the reader asked for it or the agent reported its own change (ADR 0052).
+   * the reader asked for it or the agent reported its own change (ADR 0036).
    */
   private modelWarning: { message: string; confirmed: string | undefined } | undefined;
 
@@ -318,7 +318,7 @@ class TerminalReader implements TourReader {
     if (this.finished) return this.getState();
     if (step < 0 || step >= this.tour.steps.length) return this.getState();
     this.current = step;
-    // ADR 0029: the previous speech is cut at the keypress and the new
+    // ADR 0026: the previous speech is cut at the keypress and the new
     // narration is committed only for the Step this navigation actually
     // displays — the render commit settles the pending want.
     this.narration.onNavigate();
@@ -330,7 +330,7 @@ class TerminalReader implements TourReader {
     const action = this.dispatch(event);
     this.applyAction(action);
     // A navigation paints nothing at the keypress: the screen keeps the
-    // previous Step until the navigation's render commits (ADR 0025).
+    // previous Step until the navigation's render commits (ADR 0022).
     if (action.type !== "navigate") this.notify();
     return this.getState();
   }
@@ -387,7 +387,7 @@ class TerminalReader implements TourReader {
   toggleVoice(): ReaderViewModel {
     // The policy owns the voice decision; the reader supplies the Step facts
     // it keeps: the displayed Step, the navigation target and the
-    // displayed Step's description (ADR 0029).
+    // displayed Step's description (ADR 0026).
     this.narration.toggleVoice(this.narrationStep());
     return this.getState();
   }
@@ -439,7 +439,7 @@ class TerminalReader implements TourReader {
         break;
       case "stop-answer":
         // `q`/Escape during a streaming answer interrupt it; only a second
-        // press quits the reader (ADR 0031).
+        // press quits the reader (ADR 0027).
         this.conversation.stop(this.current);
         break;
       case "navigate":
@@ -506,7 +506,7 @@ class TerminalReader implements TourReader {
     }
   }
 
-  /** The Step-box scroller moves by rows, one page being one screenful (ADR 0025). */
+  /** The Step-box scroller moves by rows, one page being one screenful (ADR 0022). */
   private scrollBy(delta: number): void {
     this.stepScrollTop += delta;
     this.clampScroll();
@@ -522,7 +522,7 @@ class TerminalReader implements TourReader {
    * displays are commits. A render superseded by a newer navigation paints
    * nothing and narrates nothing; a failed render keeps the previous
    * screen state in the view model so the adapter can repaint it and print
-   * the diagnostic after the restore (ADR 0025).
+   * the diagnostic after the restore (ADR 0022).
    */
   private render(): Promise<void> {
     if (this.finished) return Promise.resolve();
@@ -530,7 +530,7 @@ class TerminalReader implements TourReader {
     if (!step) {
       // The defensive empty path: a Tour without a Step for the current
       // index shows the frozen no-steps message — the exact text of the
-      // open path, the reader's visual contract (ADR 0025) — and changes
+      // open path, the reader's visual contract (ADR 0022) — and changes
       // nothing else. It is fully synchronous — nothing is ever in flight.
       const request = ++this.version;
       this.painted.emptyMessage = "Tour has no steps. Press q to quit.";
@@ -573,10 +573,10 @@ class TerminalReader implements TourReader {
         source: this.sourceSection(context)
       };
       // The scroller is the Step box: every Step paints from the top, unless
-      // this is the resize render that owns a scroll restoration (ADR 0025).
+      // this is the resize render that owns a scroll restoration (ADR 0022).
       this.settleScroll(request, true);
       // Only now is the Step displayed — the commit point the narration
-      // policy and every displayed-Step query key off (ADR 0029). The render
+      // policy and every displayed-Step query key off (ADR 0026). The render
       // path itself never starts the voice: only a pending navigation want
       // settles here, so a re-render never restarts narration.
       this.displayedStep = this.current;
@@ -636,7 +636,7 @@ class TerminalReader implements TourReader {
   }
 
   /**
-   * The Step facts the narration policy decides on (ADR 0029): the displayed
+   * The Step facts the narration policy decides on (ADR 0026): the displayed
    * Step, the navigation target and the displayed Step's description.
    */
   private narrationStep(): NarrationStep {
@@ -806,7 +806,7 @@ class TerminalReader implements TourReader {
 
   /**
    * Requests one model change (ticket #266): the choice is a request the agent
-   * confirms, and only a confirmation is displayed (ADR 0048). A value the
+   * confirms, and only a confirmation is displayed (ADR 0033). A value the
    * agent did not adopt becomes a visible status-line warning, because a
    * silent no-op would leave the reader believing a model it never got.
    */
@@ -838,7 +838,7 @@ class TerminalReader implements TourReader {
   /**
    * A refusal notice describes one model state: as soon as the agent confirms
    * another model — including a `config_option_update` nobody here requested
-   * (ADR 0048, ADR 0052) — the notice is stale and is dropped. Every paint
+   * (ADR 0033, ADR 0036) — the notice is stale and is dropped. Every paint
    * passes through the view model, so the notice never outlives what it is
    * about.
    */

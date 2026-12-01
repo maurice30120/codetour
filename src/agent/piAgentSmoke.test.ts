@@ -13,7 +13,7 @@ import { openAskSession, type AskSession } from "./acpSession";
 import { piAcpEntry } from "./piReadonlyLauncher";
 
 /**
- * The manual Pi smoke test of ADR 0049: the only check that runs a real Pi
+ * The manual Pi smoke test of ADR 0034: the only check that runs a real Pi
  * and can therefore attest what no fake agent can — that the pinned ACP
  * client really negotiates with Pi's adapter, and that the effective tool
  * surface of the launched Pi is reading and searching, not what the launcher
@@ -328,7 +328,7 @@ test(
         90_000
       );
       // Effective only once the agent confirmed it, which is the rule the
-      // model selector follows (ADR 0048).
+      // model selector follows (ADR 0033).
       assert.equal(session.model?.value, requested);
       assert.equal(session.identity.model, requested);
 

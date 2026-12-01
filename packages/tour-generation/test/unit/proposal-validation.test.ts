@@ -70,7 +70,7 @@ test("validateTourProposal accepts a valid Project Tour proposal", async () => {
     );
     assert.ok(result.ok, JSON.stringify(result));
     assert.deepEqual(result.proposal.params.title, "Tour");
-    // The context carries one canonical spelling (ADR 0056): the native real
+    // The context carries one canonical spelling (ADR 0037): the native real
     // path, which differs from the temp directory's own spelling where the
     // platform keeps a link (and on Windows, an 8.3 short name).
     assert.equal(result.proposal.ctx.root, canonicalWorkspacePath(root));

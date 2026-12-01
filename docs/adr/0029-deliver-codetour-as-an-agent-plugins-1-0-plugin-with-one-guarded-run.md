@@ -1,7 +1,7 @@
 # Deliver CodeTour as an Agent Plugins 1.0 plugin with one guarded generation run
 
-Spec #223 makes Knowledge native and deterministic (ADR 0039) and exposes it
-through the existing CodeTour MCP server (ADR 0040). Ticket #228 delivers the
+Spec #223 makes Knowledge native and deterministic (former ADR 0039) and exposes it
+through the existing CodeTour MCP server (former ADR 0040). Ticket #228 delivers the
 Copilot surface itself: a versioned **Agent Plugins 1.0** plugin, a single MCP
 server declaration, and a bounded `agentStop` guard tied to an explicit
 generation run. The decision is to keep the plugin thin and put every

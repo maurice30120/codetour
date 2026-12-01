@@ -26,7 +26,7 @@ warning). `copilot plugin uninstall codetour` removes it.
 | `skills/codetour-generate/references/` | The path modules the skill reads before exploring (`project-tour.md`, `changes-tour-neutral.md`, `changes-tour-critical.md`), the Mermaid and anchor guidance, and the critical-review pack only the critical module carries: the CodeTour adaptation, the verbatim upstream skill and its MIT license. |
 
 The plugin declares no MCP server: generation is the CLI's work, and the hook
-only reads what the CLI wrote (ADR 0057).
+only reads what the CLI wrote (ADR 0038).
 
 ## Reading a Tour
 

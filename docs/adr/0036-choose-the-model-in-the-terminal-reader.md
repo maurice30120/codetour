@@ -1,10 +1,10 @@
-# ADR 0052 — Choose the model in the terminal reader, among the values the agent announces
+# ADR 0036 — Choose the model in the terminal reader, among the values the agent announces
 
-Date: 2026-11-20 · Status: accepted · Spec: #246 · Ticket: #266 · Amends: ADR 0048
+Date: 2026-11-20 · Status: accepted · Spec: #246 · Ticket: #266 · Amends: ADR 0033
 
 ## Context
 
-ADR 0048 gave every reading surface the ACP model option and decided, in one
+ADR 0033 gave every reading surface the ACP model option and decided, in one
 sentence, that "the terminal keeps no interactive selection: it displays the
 **Effective Agent** and the effective model, and keeps
 `CODETOUR_ACP_PROVIDER` / `CODETOUR_ACP_COMMAND` as its escape hatches." That
@@ -36,7 +36,7 @@ only the model.**
   accepts a model change and no answer streams, so one exchange never mixes two
   models.
 - A choice is a request, never a forced value. The reader sends it through the
-  responder's `selectModel` — the contract ADR 0048 already defined — and
+  responder's `selectModel` — the contract ADR 0033 already defined — and
   displays only what the agent confirms. A value the agent did not adopt becomes
   a visible `model: <label> refused` status segment beside the Agent Profile,
   cleared by the next confirmed change; a request that throws shows its message
@@ -48,9 +48,9 @@ only the model.**
 - The picker is **one overlay above the status line**, not a new region of the
   reading layout: it grows upward from the status row and covers whatever it
   overlaps, paints with the existing palette tokens only, and the cell budget of
-  ADR 0028 is unchanged.
+  ADR 0025 is unchanged.
 - Nothing else changes. The Agent Profile is still chosen by the ranked
-  failover (ADR 0048); the read-only policy, the Step grounding, the per-Step
+  failover (ADR 0033); the read-only policy, the Step grounding, the per-Step
   conversations and the palette are untouched; and
   `CODETOUR_ACP_PROVIDER` / `CODETOUR_ACP_COMMAND` keep their escape-hatch role.
 
@@ -69,7 +69,7 @@ is in flight.
 This updates the earlier restriction on Agent Profile selection and session
 startup. The terminal still lists only models the active session announces.
 
-## What this amends in ADR 0048
+## What this amends in ADR 0033
 
 Two of its Selection bullets, both quoted here. First the clause in the Context
 above ("the terminal keeps no interactive selection"). Then the sentence that
@@ -88,7 +88,7 @@ nothing here replaces the environment escape hatches. Everything else in ADR
   surface that starts none until a question is asked.
 - **Reading the values from `agentCatalogue.modelOptions()`** was rejected: that
   projection comes from the probe, is empty in the terminal, and would
-  reintroduce the static list ADR 0048 already discarded.
+  reintroduce the static list ADR 0033 already discarded.
 - **Keeping only `CODETOUR_ACP_*` and documenting them** was rejected: it makes
   the reader leave the Tour to change a model the agent already announced.
 - **Persisting the chosen model per Agent Profile across sessions**, as the
@@ -117,7 +117,7 @@ nothing here replaces the environment escape hatches. Everything else in ADR
 - **The terminal keeps no model memory across sessions.** A dead transport
   relaunches the Agent Profile with the agent's own default model, and a new
   reading starts from that default again: nothing of the previous choice
-  survives, unlike the panel, which remembers it per Agent Profile (ADR 0048).
+  survives, unlike the panel, which remembers it per Agent Profile (ADR 0033).
   Replaying the choice on the next session of the same Profile is a declared
   follow-up and **is not implemented here**. The reader is never lied to about
   it — it displays the model the agent confirms, so the reverted choice appears

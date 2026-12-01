@@ -4,7 +4,7 @@ import { canonicalWorkspacePath } from "codetour-workspace-identity";
 import { Issue, WorkspaceContext } from "./types";
 
 // Workspace context: one canonical spelling for the supplied root and its real
-// path (ADR 0056). Confinement checks compare real paths so a symlink cannot
+// path (ADR 0037). Confinement checks compare real paths so a symlink cannot
 // escape the configured root, the run log records the root the hooks compare,
 // and both must be the *same* spelling: a short 8.3 name on one side and the
 // native long form on the other made every in-workspace target read as an

@@ -172,7 +172,7 @@ variable the adapter honours. The launcher is written under the system
 temporary directory and changes nothing in your Pi configuration; where it
 cannot be provided — on Windows, for example — Pi is listed as a connection
 error instead of running unrestricted. See
-[ADR 0049](docs/adr/0049-restrict-pi-tools-through-a-replacement-launcher.md)
+[ADR 0034](docs/adr/0034-restrict-pi-tools-through-a-replacement-launcher.md)
 and the [Pi smoke test](docs/pi-agent-smoke.md).
 
 If an agent fails before producing answer text, CodeTour tries the next Agent

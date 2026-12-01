@@ -1,13 +1,13 @@
 # Create Tours with a skill and a local CLI, and ship no MCP server
 
 CodeTour used to generate Tours through a stdio MCP server: the VS Code
-extension registered one definition provider per workspace folder (ADR 0006),
+extension registered one definition provider per workspace folder (former ADR 0006),
 the standalone artifact embedded the same entry behind a reserved `mcp` token
-(ADR 0030), the Copilot plugin declared it in `mcp.json` (ADR 0041), and an
+(former ADR 0030), the Copilot plugin declared it in `mcp.json` (ADR 0029), and an
 optional user-level registration in `~/.copilot/mcp-config.json` could duplicate
-it (ADR 0034). The Tour method itself lived only in prompts served over that
+it (former ADR 0034). The Tour method itself lived only in prompts served over that
 transport, and the run state it wrote drove a blocking `agentStop` guard
-(ADR 0042 to 0045).
+(ADR 0030, ADR 0031 and former ADRs 0044 and 0045).
 
 We decide that **generation is a command invocation, not a session transport**:
 an agent follows a shipped skill, which explores the workspace and hands one
@@ -87,15 +87,15 @@ delete a user's edit); a new `codetour migrate` command (a third name for what
 critical-review pack from a packaged resource file (the skill directories must
 carry it, and the embedded copies keep an offline install self-contained).
 
-**Superseded.** This decision supersedes ADR 0030 (the standalone `codetour mcp`
-entry, its webpack alias and its packaging invariant), ADR 0034 (the
-`~/.copilot/mcp-config.json` registration), ADR 0041 (the plugin's single
+**Superseded.** This decision supersedes former ADR 0030 (the standalone `codetour mcp`
+entry, its webpack alias and its packaging invariant), former ADR 0034 (the
+`~/.copilot/mcp-config.json` registration), ADR 0029 (the plugin's single
 `mcp.json` server, its served prompt as the only Tour method, and the one
-guarded run it licensed), and the run-state and metrics decisions ADR 0042 to
-ADR 0045: the guarded run, the continuation, the pre-launch MCP facts and the
-Knowledge metrics no longer exist. ADR 0005 and ADR 0006 (run and distribute a
-stdio server) are superseded in effect. ADR 0023 is retargeted: images are still
+guarded run it licensed), and the run-state and metrics decisions ADR 0030,
+ADR 0031 and former ADRs 0044 and 0045: the guarded run, the continuation, the pre-launch MCP facts and the
+Knowledge metrics no longer exist. Former ADR 0005 and former ADR 0006 (run and distribute a
+stdio server) are superseded in effect. Former ADR 0023 is retargeted: images are still
 verified, at the creation boundary of `packages/tour-generation/` rather than at
-an MCP boundary. ADR 0049 (the read-only launcher's `--no-mcp` suppression) and
-ADR 0056 (one canonical workspace spelling, now used by the creation journal and
+an MCP boundary. ADR 0034 (the read-only launcher's `--no-mcp` suppression) and
+ADR 0037 (one canonical workspace spelling, now used by the creation journal and
 the hooks that read it) stay in force. Historical ADRs keep their text.

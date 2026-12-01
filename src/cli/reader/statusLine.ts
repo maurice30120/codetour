@@ -72,7 +72,7 @@ export function statusLine(input: StatusLineInput): ReaderStatusLine {
     }
     if (input.canOpenInVsCode) keys.push("o VS Code");
     // While an answer streams, quitting would lose it: the same key first
-    // interrupts the answer in flight (ADR 0031).
+    // interrupts the answer in flight (ADR 0027).
     keys.push(responding ? "q stop" : "q quit");
     hints = " " + keys.join(" · ");
   }

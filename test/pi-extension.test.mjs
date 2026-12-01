@@ -75,7 +75,7 @@ function temporaryWorkspace() {
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-pi-extension-"));
   const workspace = path.join(root, "work space");
   mkdirSync(workspace, { recursive: true });
-  // The canonical spelling the CLI records and the hook compares (ADR 0056).
+  // The canonical spelling the CLI records and the hook compares (ADR 0037).
   return { root, workspace: realpathSync.native(workspace) };
 }
 

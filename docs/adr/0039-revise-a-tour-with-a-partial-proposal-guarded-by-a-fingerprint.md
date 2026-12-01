@@ -6,7 +6,7 @@ commands — losing the fields no skill knows (`$schema`, `isPrimary`, `nextTour
 `when`, a field a later version adds) — or wrote the `.tour` file itself, which
 takes the validation, the Git comparison and the workspace confinement out of the
 rules that own them. A user asking for one more step had no way to get one
-(ADR 0057 leaves the creation commands as the only writers).
+(ADR 0038 leaves the creation commands as the only writers).
 
 We decide that **a revision is a partial proposal, and every write it makes is
 guarded by the fingerprint of the file the user approved**: `codetour
@@ -70,5 +70,5 @@ fingerprint detects); a `--force` that skips the fingerprint (the one thing the
 flag exists to prevent); revising in place without a preview (spec #359 makes the
 user's approval of a preview the condition of every write).
 
-**Superseded.** Nothing: ADR 0057 keeps the creation commands and the journal,
+**Superseded.** Nothing: ADR 0038 keeps the creation commands and the journal,
 and this decision adds a writer beside them rather than replacing one.

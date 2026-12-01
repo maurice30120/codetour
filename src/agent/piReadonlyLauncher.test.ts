@@ -21,7 +21,7 @@ import {
 } from "./piReadonlyLauncher";
 
 /**
- * The Pi launcher (ADR 0049) is tested without Pi: the script it writes, the
+ * The Pi launcher (ADR 0034) is tested without Pi: the script it writes, the
  * arguments a fake `pi` receives, and the ACP entry the catalogue launches.
  * The tool surface a real Pi actually ends up with is the manual smoke test's
  * job, because only a running agent can prove it.

@@ -14,7 +14,7 @@ npm run package:standalone -- --output /path/to/new/codetour-distribution
 npm run test:standalone
 ```
 
-On Windows provide a Windows output path such as `C:\Users\you\codetour-distribution`. The output directory must not already exist. The build needs `curl` and `tar`. It downloads the official Node runtime for the host target and verifies its pinned SHA-256 before extraction. For offline builds, set `CODETOUR_NODE_ARCHIVE` to the matching official archive; the same checksum validation is applied. When updating the Node pin in ADR 0011, update the version and all three checksums in `scripts/package-standalone.js`.
+On Windows provide a Windows output path such as `C:\Users\you\codetour-distribution`. The output directory must not already exist. The build needs `curl` and `tar`. It downloads the official Node runtime for the host target and verifies its pinned SHA-256 before extraction. For offline builds, set `CODETOUR_NODE_ARCHIVE` to the matching official archive; the same checksum validation is applied. When updating the Node pin in ADR 0009, update the version and all three checksums in `scripts/package-standalone.js`.
 
 Package the output directory as a zip with all files and permissions preserved for distribution. On macOS the executable bit on both `codetour` and `node` must remain set. The bundled `NODE-LICENSE`, `RESVG-LICENSE`, CLI notices and TermDOM package licenses are part of the distribution.
 
@@ -53,7 +53,7 @@ nothing and `2` for a usage or IO failure. The
 validation.
 
 The retired `mcp` token is now an ordinary word: a Tour titled `mcp` opens like
-any other title. No MCP server ships with this artifact (ADR 0057), and
+any other title. No MCP server ships with this artifact (ADR 0038), and
 `npm run test:standalone` asserts that the artifact carries neither a server
 bundle nor a server declaration.
 

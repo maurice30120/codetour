@@ -4,7 +4,7 @@ import { findLocalImageReferences, imageMimeType } from "codetour-description-re
 import { normalizeSlashes } from "./git";
 import { Issue, WorkspaceContext } from "./types";
 
-// Local images follow the geographic split of ADR 0023: images created for a
+// Local images follow the geographic split of former ADR 0023: images created for a
 // Tour (Tour Images) live under .tours/images/<tour-name>/, while images that
 // belong to the codebase (Project Images) stay wherever they are and may only
 // be referenced, never created, by generation. The creation rules only verify;
@@ -95,7 +95,7 @@ function imageReferenceIssue(
   // Content is verified by magic bytes, never by extension: a lying extension
   // must not let hostile or accidental content reach the reading surfaces.
   // SVG is rejected with them, because unlike Mermaid it is not sanitized
-  // upstream (see ADR 0023).
+  // upstream (see former ADR 0023).
   if (!isPngOrJpeg(realPath)) {
     return "is not a PNG or JPEG image; content is verified by magic bytes and SVG is rejected";
   }

@@ -92,7 +92,7 @@ async function verify(artifact, target) {
       );
     }
 
-    // The extension registers no MCP server any more (ADR 0057): a server
+    // The extension registers no MCP server any more (ADR 0038): a server
     // bundle in the package would be a transport this release does not ship.
     if (fs.existsSync(path.join(extensionRoot, "dist", "mcp-server.js"))) {
       fail("The VSIX contains the removed dist/mcp-server.js server bundle.");

@@ -165,7 +165,7 @@ test("the no-agent explanation spells the catalogue in its rank order", () => {
   );
 });
 
-/** The model option the fake agent announces, as the reader's picker lists it (ADR 0048). */
+/** The model option the fake agent announces, as the reader's picker lists it (ADR 0033). */
 const announcedModelOptions = {
   optionId: "model",
   value: "smart",

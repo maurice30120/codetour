@@ -16,14 +16,14 @@ export interface TourStepConversationOptions {
 }
 
 /**
- * The reader's Tour Step Conversation (ADR 0026): per-Step exchanges kept in
+ * The reader's Tour Step Conversation (ADR 0023): per-Step exchanges kept in
  * memory until the Tour ends. The lifecycle itself — the store, the blocking
  * of a question while its conversation's previous answer is in progress, the
  * follow-up history of completed exchanges, the interruption of an answer in
  * flight with its late completion ignored, the failure messages and the
  * release of the responder's agent resources — lives in the shared
  * `StepConversations` store above the responder seam, exactly as in the
- * extension's conversation view (ADR 0031). This module keeps only what grounds a
+ * extension's conversation view (ADR 0027). This module keeps only what grounds a
  * question in the Step the reader displays.
  */
 export class TourStepConversation {
@@ -51,7 +51,7 @@ export class TourStepConversation {
   /**
    * The model selector the answering agent announces right now, with the model
    * it confirms: undefined until a session announces one, so the model picker
-   * never lists values no agent offered (ADR 0048, ticket #266). It travels
+   * never lists values no agent offered (ADR 0033, ticket #266). It travels
    * through the store, the conversation's owner, exactly like the identity.
    */
   get announcedModel(): AcpModelSelector | undefined {
@@ -109,7 +109,7 @@ export class TourStepConversation {
     const stepData = tour.steps[step];
     if (!stepData) return Promise.resolve();
     // The grounding context is built once, at question time, from the Step
-    // the reader sees — captured faithfully to the display (ADR 0021).
+    // the reader sees — captured faithfully to the display (ADR 0019).
     return this.store.ask(
       String(step),
       question,
@@ -126,7 +126,7 @@ export class TourStepConversation {
    * Interrupt the Step's answer in flight: the stopped exchange keeps
    * whatever already streamed, marked interrupted, and its late completion
    * is ignored. A new question is accepted immediately. Stopping with no
-   * answer in flight changes nothing (ADR 0031).
+   * answer in flight changes nothing (ADR 0027).
    */
   stop(step: number): void {
     this.store.stop(String(step));

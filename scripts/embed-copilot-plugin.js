@@ -52,7 +52,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(sourceDir, "plugin.json"),
 if (manifest.$schema !== "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json") {
   throw new Error("plugin.json must declare the Agent Plugins 1.0 $schema.");
 }
-// The plugin declares no MCP server (ADR 0057): a transport declaration would
+// The plugin declares no MCP server (ADR 0038): a transport declaration would
 // launch a command this release no longer ships.
 if (fs.existsSync(path.join(sourceDir, "mcp.json"))) {
   throw new Error("The Copilot plugin must not declare an MCP server: remove mcp.json.");

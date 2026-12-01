@@ -88,7 +88,7 @@ class ScriptedResponder implements ConversationResponder {
   readonly requests: StepChatRequest[] = [];
   readonly answers: string[] = [];
   disposed = false;
-  /** The model values the agent announces, and the one it confirms (ADR 0048). */
+  /** The model values the agent announces, and the one it confirms (ADR 0033). */
   selector: AcpModelSelector | undefined = {
     optionId: "model",
     value: "gpt-5",
@@ -226,7 +226,7 @@ test("the composed CLI reader plays a Tour of this repository end to end on the 
     reader.navigateTo(0);
     await settled(reader, 0);
     assert.equal(reader.getState().narration.enabled, false);
-    assert.equal(speech.spoken.length, 0, "the voice is off by default (ADR 0029)");
+    assert.equal(speech.spoken.length, 0, "the voice is off by default (ADR 0026)");
     reader.toggleVoice();
     assert.equal(reader.getState().narration.enabled, true);
     assert.equal(speech.spoken.length, 1, "the displayed Step's description is narrated");

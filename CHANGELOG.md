@@ -21,7 +21,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   a write requires that fingerprint and refuses with `STALE_TOUR` — writing
   nothing — when the file changed in between. The creation journal records the
   `action` of every write (`created` or `revised`), and the response summary
-  reports the Tours a response created or modified. See ADR 0058 and spec #359.
+  reports the Tours a response created or modified. See ADR 0039 and spec #359.
 - Both generation skills are one public `codetour-generate` skill that routes a
   Project Tour and a neutral or critical Changes Tour to its own reference
   module, read before exploring, and the critical module alone carries the
@@ -43,9 +43,9 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
 - A Copilot Agent Plugins 1.0 plugin ships the `codetour-generate` skill and a
   deterministic `agentStop` hook. `codetour --install copilot` installs the
   plugin and the extension offline; `--uninstall copilot` removes what this CLI
-  owns. See ADR 0041.
+  owns. See ADR 0029.
 - Every generation reports the integration it uses before the first agent
-  request (ADR 0043): the resolved workspace, the installed integration files,
+  request (ADR 0031): the resolved workspace, the installed integration files,
   the installed plugin or package and the CLI that will serve the session. One
   problem per hazard — missing plugin, missing launcher, a launcher serving
   another build (the stale/foreign-checkout case), duplicate extension
@@ -78,7 +78,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   Tour "…" at .tours/changes.tour`). The `agentStop` hook reads the creation
   journal and prints one `CodeTour usage:` line on stderr with the Tour name,
   its path, the generation and consolidation token phases (input, output,
-  cached) and the run total (ADR 0042 amendment). Tokens are final only at the
+  cached) and the run total (ADR 0030 amendment). Tokens are final only at the
   stop that observes them; an unreadable session events file is reported as
   `usage not observed`, never invented.
 
@@ -99,7 +99,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   `q` or Escape during an answer in flight stops that answer instead of
   closing the reader — the follow-up history rules no longer differ between
   surfaces, and the terminal's chat benefits from the ordered ACP provider
-  failover previously extension-only. See ADR 0031.
+  failover previously extension-only. See ADR 0027.
 
 ### Fixed
 
@@ -147,7 +147,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   Only an installed agent is used (Vibe, Copilot CLI, Codex or Claude Code),
   the conversation stays in memory per Step, and the ACP client is read-only
   exactly as in the extension. The HTML reader remains a static document with
-  no agent. See ADR 0026.
+  no agent. See ADR 0023.
 
 - Optional `fileName` argument on both creation commands: a bare file name
   under which the tour is written inside `.tours/`, with the `.tour` suffix
@@ -165,7 +165,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   collapse into colored blocks; the HTML reader renders each diagram (and
   inlines local tour images) through the shared renderer, embedding the
   sanitized SVG so the generated document stays self-contained and sharp at
-  any zoom level. See ADR 0024.
+  any zoom level. See ADR 0021.
 
 - Both standalone readers use the OpenCode TUI dark palette: a near-black
   canvas, neutral raised panels and a single warm accent, replacing the blue
@@ -174,7 +174,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   tinted backgrounds for additions and deletions (`#20303b` / `#37222c`) with
   brighter text, so a diff stays legible even when the terminal downsamples
   colour or renders foreground colours dimly. The HTML reader is styled from
-  the same palette constants. See ADR 0027.
+  the same palette constants. See ADR 0024.
 
 - The terminal reader adopts the OpenCode TUI layout: a wordmark bar with the
   Tour title and Step count, a Steps rail with the active Step marked (it
@@ -183,7 +183,7 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   a titled source panel and a bottom status line whose mode chip reads `READ`,
   `ASK` or `WAIT` and whose hints only list the keys that currently work. The
   rail disappears below 100 columns so the Step and its conversation keep
-  readable widths. See ADR 0028.
+  readable widths. See ADR 0025.
 
 - The terminal reader paints on the alternate screen and restores the previous
   screen on exit. Inline painting assumed an untouched viewport, so any output
@@ -191,13 +191,13 @@ v0.1.0 document the original microsoft/codetour releases the fork builds on.
   shifted every frame and left stale Step content mixed with the new one. The
   failure diagnostic is now printed after the restore instead of being erased
   with the reader, and the source/diff panel wraps long lines under their
-  indentation instead of clipping them at the terminal width. See ADR 0025.
+  indentation instead of clipping them at the terminal width. See ADR 0022.
 
 - The terminal reader scrolls the Step itself: `j`/`k`/`PgUp`/`PgDn` moved the
   document scroller, which the fullscreen surface never repaints, so a Step
   longer than one screenful could not be read past the fold. The Step now
   scrolls inside its own box, page jumps equal exactly one screenful, and each
-  Step starts at the top again. See ADR 0025.
+  Step starts at the top again. See ADR 0022.
 
 - Uncommitted-change detection now ignores every `.tour` file under `.tours/`,
   not just the two reserved paths, so a previously generated tour never

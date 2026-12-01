@@ -441,7 +441,7 @@ test("a failed Step render keeps the previous screen state and reports the diagn
   const state = reader.getState();
   // The previous screen state is restored in the view model: the adapter
   // repaints it after the alternate-screen restore, then prints the
-  // diagnostic (ADR 0025).
+  // diagnostic (ADR 0022).
   assert.equal(state.displayedStep, 0);
   assert.equal(state.stepTitle, "First");
   assert.equal(state.descriptionHtml, "<p>first</p>");
@@ -550,7 +550,7 @@ test("scroll keys move the Step-box offset and clamp against the reported extent
   reader.pressKey({ key: "k" });
   assert.equal(reader.getState().scroll.stepScrollTop, 1);
 
-  // A page is one screenful of the Step box (ADR 0025).
+  // A page is one screenful of the Step box (ADR 0022).
   reader.pressKey({ key: "PageDown" });
   assert.equal(reader.getState().scroll.stepScrollTop, 4);
   reader.pressKey({ key: "PageUp" });
@@ -716,7 +716,7 @@ test("a single unmodified v toggles the voice; modified combos pass through", as
   state = reader.getState();
   assert.equal(state.narration.enabled, false);
   // Two cuts: the handed utterance cancels first, then turning the voice
-  // off cuts the speech (ADR 0029) — the engine cancels before every speak.
+  // off cuts the speech (ADR 0026) — the engine cancels before every speak.
   assert.equal(speech.cancellations, 2);
   assert.deepEqual(state.status.rightSegments, ["VOICE OFF"]);
 });
@@ -785,7 +785,7 @@ test("wouldConsume reports exactly the keys pressKey handles", async () => {
   assert.equal(bare.reader.wouldConsume({ key: "a" }), false);
 
   // While an answer streams, q is the stop and a suggestion digit is
-  // ignored (ADR 0031) — the query answers exactly what pressKey would do.
+  // ignored (ADR 0027) — the query answers exactly what pressKey would do.
   let release: (() => void) | undefined;
   responder.nextAnswer = () => new Promise<string>(resolve => {
     release = () => resolve("done");
@@ -858,7 +858,7 @@ test("Enter submits the trimmed question, exits ask mode and dispatches it", asy
   const state = reader.getState();
   // Ask mode is exited and the answer is already in flight (WAIT mode):
   // the store paints the pending exchange before the agent is contacted
-  // (ADR 0031).
+  // (ADR 0027).
   assert.equal(state.composer.mode, "responding");
   assert.equal(state.composer.draft, "");
   await flush();
@@ -910,7 +910,7 @@ test("a question without an agent fails the exchange with the guidance", async (
   await reader.ask("why?");
   const state = reader.getState();
   assert.equal(state.conversation.exchanges.length, 1);
-  // The shared store owns the failure wording (ADR 0031): the reader stays
+  // The shared store owns the failure wording (ADR 0027): the reader stays
   // usable without an agent, and a new question may still restart one.
   assert.deepEqual(state.conversation.exchanges[0], {
     question: "why?",
@@ -946,7 +946,7 @@ test("an answer streams into the exchange, reports tools and completes", async (
   assert.equal(state.conversation.exchanges.length, 1);
   assert.equal(state.conversation.exchanges[0].pending, false);
   assert.equal(state.conversation.exchanges[0].answer, "Hello");
-  // The store keeps the responder's activity raw (ADR 0031): the adapter
+  // The store keeps the responder's activity raw (ADR 0027): the adapter
   // paints it as the exchange's live tool line.
   assert.equal(state.conversation.exchanges[0].activity, "thinking");
   assert.deepEqual(state.conversation.exchanges[0].toolUses, []);
@@ -973,7 +973,7 @@ test("a streaming answer paints WAIT mode and hides the ask hint", async () => {
   assert.equal(state.status.mode, "WAIT");
   assert.equal(state.composer.mode, "responding");
   assert.equal(state.composer.prompt, "answering…");
-  // While an answer streams, q stops it instead of quitting (ADR 0031).
+  // While an answer streams, q stops it instead of quitting (ADR 0027).
   assert.equal(state.composer.hint, "answer streaming · q stop");
   assert.match(state.status.hints, /q stop/);
   assert.doesNotMatch(state.status.hints, /a ask/);
@@ -1027,7 +1027,7 @@ test("q and Escape interrupt a streaming answer; a second press quits the reader
   await flush();
   // While an answer streams, the reading must survive: Escape interrupts
   // the answer in flight instead of closing the reader, and the responder
-  // cancels its agent exchange (ADR 0031).
+  // cancels its agent exchange (ADR 0027).
   reader.pressKey({ key: "Escape" });
   const stopped = reader.getState();
   assert.equal(stopped.finished, false);
@@ -1045,7 +1045,7 @@ test("q and Escape interrupt a streaming answer; a second press quits the reader
   assert.equal(settled.conversation.exchanges[0].interrupted, true);
   assert.equal(settled.conversation.exchanges[0].answer, "");
   // A new question is accepted immediately, and the interrupted exchange
-  // never enters the follow-up history (ADR 0031).
+  // never enters the follow-up history (ADR 0027).
   responder.nextAnswer = async () => "after stop";
   await reader.ask("again?");
   assert.equal(responder.requests[1].history.length, 0);
@@ -1069,7 +1069,7 @@ test("a failed answer fails the exchange and unlocks asking again", async () => 
   await opening;
   await reader.ask("why?");
   const state = reader.getState();
-  // The store settles the failure wording (ADR 0031); the reading continues.
+  // The store settles the failure wording (ADR 0027); the reading continues.
   assert.equal(state.conversation.exchanges[0].failed, true);
   assert.equal(state.conversation.exchanges[0].answer,
     "The answer to this question failed (agent went away). Tour reading stays usable.");
@@ -1090,7 +1090,7 @@ test("the empty Tour keeps the exact no-steps message when a resize re-renders i
   assert.equal(reader.getState().emptyMessage, "Tour has no steps. Press q to quit.");
   reader.resize(100, 30);
   // The render's defensive empty path paints the same frozen message —
-  // the reader's visual contract changes nothing for the reader (ADR 0025).
+  // the reader's visual contract changes nothing for the reader (ADR 0022).
   const state = reader.getState();
   assert.equal(state.emptyMessage, "Tour has no steps. Press q to quit.");
   assert.deepEqual(state.stepCount, { index: 0, count: 0 });
@@ -1317,7 +1317,7 @@ test("tool uses are stored keyed by call and the latest activity wins", async ()
   await opening;
   await reader.ask("why?");
   const exchange = reader.getState().conversation.exchanges[0];
-  // The store keeps the exchanges raw (ADR 0031): tool uses keyed by call,
+  // The store keeps the exchanges raw (ADR 0027): tool uses keyed by call,
   // forbidden ones included, and the latest activity line wins — an allowed
   // tool call is a plain line of model activity, a forbidden one leaves the
   // activity untouched. The adapter paints the lines.
@@ -1342,7 +1342,7 @@ test("a completed exchange becomes the history of the Step's next question", asy
   await reader.ask("second?");
   // Every exchange that completed feeds the follow-up question, empty
   // answers included; a failed, interrupted or still-pending exchange
-  // never does (ADR 0031) — and the history is per Step.
+  // never does (ADR 0027) — and the history is per Step.
   assert.deepEqual(responder.requests[0].history, []);
   assert.deepEqual(responder.requests[1].history, [
     { question: "first?", answer: "first answer" }
@@ -1390,7 +1390,7 @@ test("without an agent the panel keeps its guidance and the Step's suggestions",
   descriptions.commit(0, "<p>only</p>");
   await opening;
   const state = reader.getState();
-  // The reader without an agent stays a reading surface (ADR 0026): the
+  // The reader without an agent stays a reading surface (ADR 0023): the
   // panel explains itself and the suggestions stay visible.
   assert.equal(state.conversation.hasResponder, false);
   assert.equal(state.conversation.meta, "no agent");
@@ -1400,7 +1400,7 @@ test("without an agent the panel keeps its guidance and the Step's suggestions",
   assert.equal(state.composer.hint, "no agent on PATH");
   // The suggestion digits still submit without an agent: the exchange
   // then fails with the store's guidance, the reader's defense in depth
-  // (ADR 0026, ADR 0031).
+  // (ADR 0023, ADR 0027).
   reader.pressKey({ key: "1" });
   const after = reader.getState().conversation.exchanges;
   assert.equal(after.length, 1);
@@ -1433,7 +1433,7 @@ test("a diff Step question is grounded in both commit snapshots", async () => {
   await opening;
   await reader.ask("what changed?");
   // The question carries both sides of the displayed diff, each identified
-  // with its own path and commit — never another file (ADR 0021).
+  // with its own path and commit — never another file (ADR 0019).
   assert.deepEqual(responder.requests[0].context, {
     available: true,
     path: "src/a.ts",
@@ -1577,7 +1577,7 @@ test("every conversation exchange update notifies the adapter", async () => {
   answers.length = 0;
   await reader.ask("what?");
   // One paint at the begin (the pending exchange and WAIT mode), one per
-  // streaming delta, one at the settle — the panel answers live (ADR 0026).
+  // streaming delta, one at the settle — the panel answers live (ADR 0023).
   assert.equal(paints, 4);
   assert.deepEqual(answers, ["", "Hel", "Hello", "Hello"]);
 });

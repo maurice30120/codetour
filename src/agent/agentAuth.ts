@@ -1,7 +1,7 @@
 import type * as acp from "@agentclientprotocol/sdk";
 
 /**
- * Authentication over ACP (ADR 0048). CodeTour never authenticates on its
+ * Authentication over ACP (ADR 0033). CodeTour never authenticates on its
  * own: this module owns the two facts the ACP clients and the reading panel
  * share — the terminal authentication capability the client announces, and
  * which method of an agent the reader's own `Sign in` action can use.
@@ -15,7 +15,7 @@ import type * as acp from "@agentclientprotocol/sdk";
  * interactive terminal has a way to say so. Reading files inside the session
  * workspace is the only other file capability the read-only client declares,
  * and the session configuration options are announced so an agent exposes the
- * model it offers (ADR 0048).
+ * model it offers (ADR 0033).
  */
 export function clientCapabilities(): acp.ClientCapabilities {
   return {

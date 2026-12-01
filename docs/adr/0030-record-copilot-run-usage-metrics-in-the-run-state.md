@@ -58,7 +58,7 @@ separated, which is what the trial logbook lacked to test the Knowledge
 economy hypothesis on equal briefs. The record says what was observed, never
 what an economy was proved. A session-time stop still marks `updatedAt`, and
 the hook stays inert on storage damage. Hosts without hooks produce no
-metrics; that absence is a real state, in line with ADR 0041's "no false
+metrics; that absence is a real state, in line with ADR 0029's "no false
 guarantee".
 
 Amended 2026-11-19: the metrics also reach the user. The MCP records the

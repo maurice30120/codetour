@@ -4,11 +4,11 @@ import * as path from "node:path";
 import type { AcpAgentEntry } from "./acpAgentProcess";
 
 /**
- * Pi's read-only launcher (ADR 0049).
+ * Pi's read-only launcher (ADR 0034).
  *
  * `pi-acp` spawns `pi` with a fixed argument list, offers no passthrough and
  * reads no variable for tools, so a Pi conversation would carry `bash`, `edit`
- * and `write` past the read-only client of ADR 0013. The injection point it
+ * and `write` past the read-only client of ADR 0011. The injection point it
  * does offer — `PI_ACP_PI_COMMAND`, the executable it spawns instead of `pi` —
  * is where CodeTour puts a launcher of its own: the same `pi`, with only the
  * reading and searching tools enabled.

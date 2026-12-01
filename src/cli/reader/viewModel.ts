@@ -27,7 +27,7 @@ export interface ReaderRailItem {
 export interface ConversationState {
   /** The ask prompt owns the keyboard. */
   asking: boolean;
-  /** True while the displayed Step's answer is streaming (ADR 0031). */
+  /** True while the displayed Step's answer is streaming (ADR 0027). */
   responding: boolean;
   /** True when an agent is installed to answer questions. */
   hasResponder: boolean;
@@ -36,7 +36,7 @@ export interface ConversationState {
 /**
  * The Step's anchor, carried structured: the target the adapter paints and
  * the diff flag whose " · diff" suffix the adapter derives when painting
- * (ADR 0025). The view model never carries painted anchor text.
+ * (ADR 0022). The view model never carries painted anchor text.
  */
 export interface ReaderAnchor {
   /** The untruncated target: the Step's file, URI, directory or view, its line included. */
@@ -57,7 +57,7 @@ export interface ReaderStepCount {
   count: number;
 }
 
-/** The slice of the rail that keeps the active Step visible (ADR 0028). */
+/** The slice of the rail that keeps the active Step visible (ADR 0025). */
 export interface ReaderRailWindow {
   items: ReaderRailItem[];
   /** Rows hidden above the window; the adapter paints one `⋮` marker for them. */
@@ -101,7 +101,7 @@ export interface ReaderPickerItem {
 }
 
 /**
- * The model picker overlay (ticket #266, ADR 0052): the models the answering
+ * The model picker overlay (ticket #266, ADR 0036): the models the answering
  * agent announces, opened with a free unmodified key and owning the keyboard
  * until it closes. Its state lives here, in the reading module; the adapter
  * only paints it.
@@ -124,7 +124,7 @@ export interface ReaderPicker {
   hint: string;
 }
 
-/** The right-hand Tour Step Conversation panel (ADR 0026). */
+/** The right-hand Tour Step Conversation panel (ADR 0023). */
 export interface ReaderConversation {
   title: string;
   /**
@@ -145,10 +145,10 @@ export interface ReaderConversation {
   /** Suggested questions of the active Step, in order; keys 1-9 ask them. */
   suggestions: string[];
   /** The raw, unpainted exchanges of the displayed Step, from the shared
-   * store (ADR 0031); the adapter paints tool uses, activity and states. */
+   * store (ADR 0027); the adapter paints tool uses, activity and states. */
   exchanges: readonly StepConversationExchange[];
   /** True while the displayed Step's answer is streaming: new asks on it are
-   * blocked and `q`/Escape interrupt it (ADR 0031). */
+   * blocked and `q`/Escape interrupt it (ADR 0027). */
   responding: boolean;
 }
 
@@ -161,7 +161,7 @@ export interface ReaderStatusLine {
   rightSegments: string[];
 }
 
-/** The Step Narration state (ADR 0029). */
+/** The Step Narration state (ADR 0026). */
 export interface ReaderNarrationState {
   enabled: boolean;
   /** A narration was handed to the engine and has not been interrupted or warned since. */
@@ -174,7 +174,7 @@ export interface ReaderNarrationState {
   pendingNarration: boolean;
 }
 
-/** The scroll state of the reader's scrollers (ADR 0025). */
+/** The scroll state of the reader's scrollers (ADR 0022). */
 export interface ReaderScrollState {
   /** Step-box scroll position, in the units the adapter measures and reports. */
   stepScrollTop: number;
@@ -204,7 +204,7 @@ export interface ReaderExtents {
 
 /**
  * A render error that ended the session; the adapter prints it after
- * restoring the screen (ADR 0025). The boundary is DOM-free, so the error
+ * restoring the screen (ADR 0022). The boundary is DOM-free, so the error
  * object itself cannot cross it: the view model carries the typed error's
  * identity as its class `name` next to the verbatim `message`, a conscious
  * contract (spec #93) — an adapter branches or logs on the kind without

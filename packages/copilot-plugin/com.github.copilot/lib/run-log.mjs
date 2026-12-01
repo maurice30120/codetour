@@ -35,7 +35,7 @@ export const TOKEN_KEYS = [
   "reasoningTokens"
 ];
 
-// The workspace spelling every comparison uses (ADR 0056). Node has *two*
+// The workspace spelling every comparison uses (ADR 0037). Node has *two*
 // realpath implementations with different answers on Windows: `realpathSync`
 // keeps an 8.3 short name while `fs.promises.realpath` answers the long on-disk
 // form. A writer using one and a reader comparing with the other never agree,

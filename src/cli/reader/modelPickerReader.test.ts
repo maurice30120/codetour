@@ -11,7 +11,7 @@ import { createReader, type TourReader } from "./reader";
 import { statusLine } from "./statusLine";
 
 /**
- * The model picker of the terminal reader (ticket #266, ADR 0052): the reader
+ * The model picker of the terminal reader (ticket #266, ADR 0036): the reader
  * chooses one of the models the answering agent announces, the choice is a
  * request the agent confirms, and the confirmed Effective Model is what the
  * view model displays. The responder is faked at the module boundary — no
@@ -39,7 +39,7 @@ class MuteSpeechEngine implements NarrationEngine {
 /**
  * A responder that announces a model selector and applies a request, like
  * the ACP responder over an open session: `adopt` false keeps the agent's own
- * value, which is what a refusal looks like on the wire (ADR 0048).
+ * value, which is what a refusal looks like on the wire (ADR 0033).
  */
 class ScriptedModelResponder implements ConversationResponder {
   selector: AcpModelSelector | undefined = {
@@ -171,7 +171,7 @@ test("a model the agent changes by itself is reflected in the profile and in the
   const responder = new ScriptedModelResponder();
   const reader = harness(responder);
   await reader.open();
-  // The agent reports another model (config_option_update, ADR 0048): the
+  // The agent reports another model (config_option_update, ADR 0033): the
   // reader displays what the agent confirms, never its own last request.
   responder.selector = { optionId: "model", value: "balanced", values: responder.selector!.values };
   responder.agent = { agent: "Copilot", model: "balanced", effective: true };
@@ -197,7 +197,7 @@ test("a change the agent makes by itself clears the refusal notice it outdates",
   assert.ok(reader.getState().status.rightSegments.includes("model: Balanced refused"),
     "the refusal is visible: " + JSON.stringify(reader.getState().status.rightSegments));
   // The agent then confirms a model nobody asked for (config_option_update,
-  // ADR 0048): the notice described the previous model state, so it goes.
+  // ADR 0033): the notice described the previous model state, so it goes.
   responder.selector = { optionId: "model", value: "fast", values: responder.selector!.values };
   responder.agent = { agent: "Copilot", model: "fast", effective: true };
   const state = reader.getState();

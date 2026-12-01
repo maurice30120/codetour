@@ -48,7 +48,7 @@ test("the conversation panel keeps a readable width at every terminal size", () 
 
 test("the status line's right budget follows the hint variant and never drops below 30", () => {
   // The spelled-out hints consume 72 columns, the compact ones 48; the
-  // right side yields its cells first (ADR 0028).
+  // right side yields its cells first (ADR 0025).
   assert.equal(terminalLayout(120).statusRightWidth, 120 - 72);
   assert.equal(terminalLayout(119).statusRightWidth, 119 - 48);
   assert.equal(terminalLayout(80).statusRightWidth, 80 - 48);

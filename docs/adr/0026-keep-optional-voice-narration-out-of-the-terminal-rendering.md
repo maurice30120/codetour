@@ -49,5 +49,5 @@ implemented and unit-tested against a fake `powershell` — the fixed argv, the
 utterance on stdin, the kill on cancel — but it has not been exercised on a
 real Windows terminal yet; that validation remains open and is not simulated.
 
-Superseded in part by ADR 0032: dictionary identifiers are spoken spelled, not
+Superseded in part by ADR 0028: dictionary identifiers are spoken spelled, not
 as ordinary words.

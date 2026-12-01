@@ -6,7 +6,7 @@ import type { ReadonlyStepContext } from "./stepContext";
 export interface StandaloneHtmlOptions {
   /**
    * Renders one step description before Markdown conversion, so Mermaid
-   * diagrams and local images become self-contained data URIs (ADR 0007).
+   * diagrams and local images become self-contained data URIs (ADR 0005).
    */
   renderStepDescription?: (description: string) => Promise<string>;
 }
@@ -33,7 +33,7 @@ export async function createStandaloneTourHtml(
   const serialized = JSON.stringify(steps).replace(/</g, "\\u003c");
   const style = [
     "*,*::before,*::after{box-sizing:border-box}",
-    // The same OpenCode palette as the terminal reader (ADR 0027).
+    // The same OpenCode palette as the terminal reader (ADR 0024).
     `body{margin:0;background:${palette.background};color:${palette.text};font:16px/1.6 system-ui,sans-serif}`,
     `header{position:sticky;top:0;padding:16px 24px;border-bottom:1px solid ${palette.element};background:${palette.background}}`,
     "main{max-width:840px;margin:32px auto;padding:0 24px}",

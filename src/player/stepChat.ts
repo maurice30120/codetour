@@ -97,7 +97,7 @@ const conversations = new StepConversations();
 
 /**
  * The reading panel's Agent Selection and the responder over it. Both live
- * as long as the panel: nothing probed survives the webview (ADR 0048).
+ * as long as the panel: nothing probed survives the webview (ADR 0033).
  */
 let agents:
   | {

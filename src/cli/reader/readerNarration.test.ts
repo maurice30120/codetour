@@ -146,7 +146,7 @@ test("turning the voice on reads the displayed Step's prepared description aloud
   const state = reader.getState();
   assert.equal(state.narration.enabled, true);
   // The voice speaks the prepared description, never the raw Markdown and
-  // never a source, diff or anchor (ADR 0029).
+  // never a source, diff or anchor (ADR 0026).
   assert.deepEqual(speech.spoken, ["Hello\nVoir diagramme"]);
   assert.equal(state.narration.speaking, true);
   assert.equal(state.narration.lastNarratedStep, 0);
@@ -168,7 +168,7 @@ test("navigation cuts the speech at the keypress and defers the new narration to
 
   const state = reader.pressKey({ key: "ArrowRight" });
   // The previous speech is cut at the keypress, before any render lands, and
-  // nothing new is spoken while the Step is still rendering (ADR 0029).
+  // nothing new is spoken while the Step is still rendering (ADR 0026).
   assert.equal(speech.cancellations, cancellationsBeforeNavigation + 1);
   assert.deepEqual(speech.spoken, ["First spoken"]);
   assert.equal(state.narration.speaking, false);
@@ -231,7 +231,7 @@ test("a re-render never restarts narration: a resize of a redisplayed Step stays
   descriptions.commit(0, "<p>only, wider</p>");
   await flush();
   // The resize re-rendered the same Step: the render path never starts the
-  // voice (ADR 0029).
+  // voice (ADR 0026).
   assert.deepEqual(speech.spoken, ["Only spoken"]);
   assert.equal(reader.getState().narration.lastNarratedStep, 0);
 });
@@ -375,7 +375,7 @@ test("toggling the voice off and on again re-reads the displayed Step", async ()
   assert.deepEqual(speech.spoken, ["Only spoken"]);
   reader.pressKey({ key: "v" });
   // Turning it on again re-reads the displayed Step, even though it was
-  // already narrated (ADR 0029).
+  // already narrated (ADR 0026).
   assert.deepEqual(speech.spoken, ["Only spoken", "Only spoken"]);
 });
 

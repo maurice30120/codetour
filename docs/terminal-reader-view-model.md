@@ -18,13 +18,13 @@ The module lives in `src/cli/reader/`:
 - `viewModel.ts` — the view-model types this document describes.
 - `readerInput.ts` — the pure key translation the adapter reuses.
 - `statusLine.ts` — the status line as pure data.
-- `narrationPolicy.ts` — the Step Narration policy (ADR 0029).
-- `conversation.ts` — the Tour Step Conversation orchestration (ADR 0026).
+- `narrationPolicy.ts` — the Step Narration policy (ADR 0026).
+- `conversation.ts` — the Tour Step Conversation orchestration (ADR 0023).
 - `collaborators.ts` — the injected collaborators.
 
-The visual contract is frozen by ADR 0025 (alternate screen, Step-box
-scrolling), ADR 0026 (right-hand conversation panel), ADR 0027 (palette) and
-ADR 0028 (layout); the narration policy by ADR 0029. The view model exposes
+The visual contract is frozen by ADR 0022 (alternate screen, Step-box
+scrolling), ADR 0023 (right-hand conversation panel), ADR 0024 (palette) and
+ADR 0025 (layout); the narration policy by ADR 0026. The view model exposes
 their behavior, not their pixels.
 
 ## The reading interface
@@ -67,12 +67,12 @@ from the composition root (`runTerminalTour` in `src/cli/terminal.ts`):
   platform's system speech and hands the controller to the reader. The
   enabled state, the cut and replace of utterances and the generation race
   protection live in the controller; the reader keeps only the policy
-  (ADR 0029).
+  (ADR 0026).
 - **Conversation responder** (`ConversationResponder`): the agent answering
   Tour Step Conversation questions, adapted from the Step Chat support
   seams. It also exposes the model selector the answering agent announces
   (`model()`) and the request that changes it (`selectModel()`), which the
-  model picker consumes (ADR 0052). Absent by design: the reader stays fully
+  model picker consumes (ADR 0036). Absent by design: the reader stays fully
   usable without an agent.
 - **Description renderer** (`DescriptionRenderer`): renders one Step's
   description to sanitized terminal HTML at a given text width. Async — the
@@ -111,7 +111,7 @@ or superseded render changes nothing here)
 Step, each item with its index, untruncated title and active flag, plus
 `before`/`after` markers for the rows hidden outside the window (one `⋮` row
 each in the adapter). `railVisible` is false below the 100-column threshold;
-the rail is a position indicator, never a navigator (ADR 0028).
+the rail is a position indicator, never a navigator (ADR 0025).
 
 **Source section** (`source`, undefined for `"none"`/`"directory"` contexts)
 — `kind` (`"code"` | `"diff"` | `"unavailable"`), the head `label` with its
@@ -128,7 +128,7 @@ Profile name, its effective `model` when the agent announces one, and
 `effective`, false until a session handshake confirmed the profile — the
 active Step's `suggestions` in order (keys 1-9 ask them), the Step's
 `exchanges` (`StepConversationExchange`, raw and unpainted from the shared
-store of ADR 0031: question, streamed `answer`, the latest `activity`
+store of ADR 0027: question, streamed `answer`, the latest `activity`
 line, the `toolUses` keyed by call, and the
 `pending`/`interrupted`/`failed` flags), and `responding` while the Step's
 answer streams — `q`/Escape interrupt it and only a second press quits. The
@@ -148,7 +148,7 @@ with its `▌` caret, tailed so the caret stays visible. The caret and its
 truncation are painting: the view model never carries them.
 
 **Model picker** (`picker`, `undefined` while it is closed) — the overlay the
-unmodified `m` opens (ADR 0052, ticket #266): a `title`, the announced `items`
+unmodified `m` opens (ADR 0036, ticket #266): a `title`, the announced `items`
 in the agent's order, each with its `label` and an `effective` flag for the
 Effective Model the agent confirms, the highlighted `selected` row (`-1` when
 there is nothing to choose; it is clamped against the announced list, and
@@ -158,7 +158,7 @@ handshake confirmed the agent, the fact that it has not announced its models
 yet before that. The list is read live from the responder, so a notice
 disappears the moment a session announces values. The overlay, its rows and
 its highlight are painting: one overlay above the status line, palette tokens
-only, no new cell budget in `layout` (ADR 0028 stays untouched).
+only, no new cell budget in `layout` (ADR 0025 stays untouched).
 
 **Status line** (`status`) — see the next section.
 
@@ -169,7 +169,7 @@ Step is the displayed one. The voice is off by default; a single unmodified
 `v` toggles it; the previous speech is cut at the navigation keypress;
 narration commits only for the Step a render actually displays — a re-render
 or a failed render never speaks; an engine failure surfaces as the
-nonblocking `warning` and clears on the next handed utterance (ADR 0029).
+nonblocking `warning` and clears on the next handed utterance (ADR 0026).
 
 **Scroll** (`scroll`) — see "Scroll and resize semantics".
 
@@ -184,7 +184,7 @@ occurred: its verbatim `message` and its `name`, the typed error's class
 name (e.g. `TerminalStepRenderError`) — the boundary is DOM-free, so the
 identity crosses as a string. The adapter restores the screen, repaints
 the previous view model, then prints the message after the restore
-(ADR 0025).
+(ADR 0022).
 
 ## Status line segments and precedence
 
@@ -204,7 +204,7 @@ survives truncation:
    confirmed it or `(preselected)` before — e.g. `copilot · gpt-5 (effective)`
    or `vibe (preselected)`.
 4. The model warning (`"model: … refused"`), while one is current: the last
-   model change the agent did not adopt (ADR 0052). It sits beside the Agent
+   model change the agent did not adopt (ADR 0036). It sits beside the Agent
    Profile it is about, before the exchange count.
 5. The exchange count (`"n exchanges"`), when nonzero.
 
@@ -238,9 +238,9 @@ deletes. In reading mode:
 - digits `1`-`9` ask the matching suggested question of the active Step,
   ignored while an answer streams;
 - `q` (or `Escape`) interrupts the Step's answer in flight while one
-  streams (ADR 0031), and quits the reader otherwise.
+  streams (ADR 0027), and quits the reader otherwise.
 
-While the model picker is open it owns every unmodified key (ADR 0052): `↓`/`j`
+While the model picker is open it owns every unmodified key (ADR 0036): `↓`/`j`
 and `↑`/`k` move the highlight, `Enter` accepts, `Escape`, `q` or `m` cancel, and
 any other key changes nothing — no reading key fires underneath the overlay.
 Modified combinations stay unhandled, so Ctrl+C still reaches the terminal.

@@ -1,4 +1,4 @@
-# ADR 0047 — Open the Tour in VS Code through the extension's URI contract
+# ADR 0032 — Open the Tour in VS Code through the extension's URI contract
 
 Date: 2026-02-14 · Status: accepted · Tickets: #244 (spec #239)
 

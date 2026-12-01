@@ -14,7 +14,7 @@ import type { StepChatAgentIdentity } from "./stepChatContract";
  * executes rather than trusting the Ask mode name alone.
  *
  * The one authentication capability it does announce — the reader's own
- * terminal sign in, ADR 0048 — grants the agent nothing: it lets the reader
+ * terminal sign in, ADR 0033 — grants the agent nothing: it lets the reader
  * connect an agent that asks for it, and CodeTour runs that command itself.
  */
 

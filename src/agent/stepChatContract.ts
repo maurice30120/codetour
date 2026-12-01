@@ -144,7 +144,7 @@ export interface StepChatResponder {
   /**
    * The model selector the agent announces right now, with the value it
    * confirms: undefined until a session announces one. The model selector is
-   * the only source of the values a reader may pick (ADR 0048).
+   * the only source of the values a reader may pick (ADR 0033).
    */
   model?(): AcpModelSelector | undefined;
   /** Opens the session to discover models without prompting the agent. */

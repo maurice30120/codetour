@@ -2,7 +2,7 @@ import { prepareNarrationText } from "./prepareText";
 import type { NarrationEngine } from "./SystemSpeech";
 
 /**
- * The display hooks of the reading module's narration policy (ADR 0029): the
+ * The display hooks of the reading module's narration policy (ADR 0026): the
  * policy owns what the reader shows of the engine — the speech warning and
  * the speaking state — and attaches them to the controller, the engine seam,
  * once the entry point has composed the reader over it.

@@ -21,12 +21,12 @@ import type { ReaderViewModel } from "./reader/viewModel";
  * The TermDOM rendering adapter of the terminal Tour reader (spec #93).
  * Everything that reads a Tour — navigation, narration, conversation,
  * scroll — lives in the reading module (`src/cli/reader`); this file keeps
- * only what paints: the CSS and palette (ADR 0027), the chrome DOM, the
- * alternate-screen request and restore (ADR 0025), the keyboard capture
+ * only what paints: the CSS and palette (ADR 0024), the chrome DOM, the
+ * alternate-screen request and restore (ADR 0022), the keyboard capture
  * mapped to reader key inputs behind the reader's consume query, the
  * debounced resize listener with measured extents reported back, the
  * Step-box and conversation-panel scrollers, and the line wrapping and fit/tail truncation of the pure
- * layout module (ADR 0028). The adapter owns no reading behavior.
+ * layout module (ADR 0025). The adapter owns no reading behavior.
  */
 
 /**
@@ -59,11 +59,11 @@ export interface TerminalReaderCompositionOptions {
  * `ConversationResponder` port (spec #93).
  *
  * Adapted here, at the composition root, so the reading module never sees the
- * Step Chat contract (ADR 0031). The model picker of ticket #266 exists only
+ * Step Chat contract (ADR 0027). The model picker of ticket #266 exists only
  * when the answering agent really can change model: `selectModel` is wired
  * from the responder's own member, so an agent-managed responder leaves the
  * reader's unmodified `m` key and its hint out instead of offering a request
- * nobody serves (ADR 0052).
+ * nobody serves (ADR 0036).
  */
 export function composeConversationResponder(
   chat: TerminalChatSession
@@ -92,7 +92,7 @@ export function composeConversationResponder(
       ? (value: string) => responder.selectModel?.(value)
       : undefined,
     answer: (request, events) => responder.answer(request, events),
-    // A stop interrupts the in-flight answer (ADR 0031): the failover
+    // A stop interrupts the in-flight answer (ADR 0027): the failover
     // responder cancels its active candidate.
     cancel: () => responder.cancel?.(),
     dispose: () => chat.dispose()
@@ -103,7 +103,7 @@ export function composeConversationResponder(
  * The composition root's collaborator wiring (spec #93): the ACP session
  * layer stays behind the Step Chat support seams and is adapted to the
  * reader's responder port. The reading module uses the shared
- * StepConversations store (ADR 0031).
+ * StepConversations store (ADR 0027).
  */
 export function composeTerminalReader(options: TerminalReaderCompositionOptions): TourReader {
   const { tour, root } = options;
@@ -188,7 +188,7 @@ export async function runTerminalTour(tour: CodeTour, root: string): Promise<voi
   const fatal = reader.getState().fatal;
   if (fatal) {
     // The initial render failed: restore the alternate screen before the
-    // diagnostic reaches the terminal (ADR 0025), then let the entry point
+    // diagnostic reaches the terminal (ADR 0022), then let the entry point
     // print it.
     await surface.teardown();
     throw new Error(fatal.message);
@@ -239,7 +239,7 @@ class TermDomSurface {
     css.textContent = [
       `body { color: ${palette.text}; background-color: ${palette.background}; }`,
       // The Tour chrome is a top rule and a bottom status line; the Step rail
-      // and the conversation panel sit between them (ADR 0027, ADR 0026).
+      // and the conversation panel sit between them (ADR 0024, ADR 0023).
       `.topbar { position: absolute; top: 0; left: 0; width: 100%; height: 1ch; display: flex; }`,
       `.brand { color: ${palette.primary}; font-weight: bold; }`,
       `.sep { color: ${palette.borderStrong}; margin: 0 1ch; }`,
@@ -255,10 +255,10 @@ class TermDomSurface {
       `.rail-n { color: ${palette.muted}; }`,
       `.rail-item.active .rail-n { color: ${palette.primary}; }`,
       // The fullscreen root is pinned to the viewport, so the document scroller
-      // never repaints: the Step scrolls inside its own box instead (ADR 0025).
+      // never repaints: the Step scrolls inside its own box instead (ADR 0022).
       `.content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 1ch 2ch 2ch; }`,
       // The Tour Step Conversation lives in its own right-hand panel, like an editor sidebar:
-      // it keeps its scroll position while the reader walks the Step (ADR 0026).
+      // it keeps its scroll position while the reader walks the Step (ADR 0023).
       `.conversation { flex: none; box-sizing: border-box; border-left: 1px solid ${palette.border}; background-color: ${palette.panel}; display: flex; flex-direction: column; min-height: 0; }`,
       `.conversation-head { display: flex; justify-content: space-between; padding: 0 1ch; margin-top: 1ch; }`,
       `.conversation-title { color: ${palette.primary}; font-weight: bold; }`,
@@ -306,7 +306,7 @@ class TermDomSurface {
       `button { color: ${palette.text}; background-color: ${palette.element}; padding: 0 1ch; }`,
       // A source row is a raised panel: the head names the file, the body keeps
       // code and diff on a darker surface. Diff rows carry their own tint so the
-      // two directions survive a terminal that downsamples colour (ADR 0027).
+      // two directions survive a terminal that downsamples colour (ADR 0024).
       `.source { margin-top: 1ch; border: 1px solid ${palette.border}; background-color: ${palette.panel}; }`,
       `.source-head { display: flex; justify-content: space-between; padding: 0 1ch; background-color: ${palette.element}; color: ${palette.primary}; font-weight: bold; }`,
       `.source-tag { color: ${palette.muted}; font-weight: normal; }`,
@@ -442,7 +442,7 @@ class TermDomSurface {
     const view = this.reader.getState();
     if (view.finished) {
       // The session is over: restore the alternate screen (and print the
-      // diagnostic after the restore, when a render failed — ADR 0025).
+      // diagnostic after the restore, when a render failed — ADR 0022).
       void this.teardown();
       return;
     }
@@ -487,13 +487,13 @@ class TermDomSurface {
     const fatal = this.reader.getState().fatal;
     if (fatal) {
       // The alternate screen still owns the terminal until the restore: an
-      // error written before it is erased with it (ADR 0025).
+      // error written before it is erased with it (ADR 0022).
       console.error(fatal.message);
       process.exitCode = 1;
     }
   }
 
-  /** The Step rail: the window the reader computed, never a navigator (ADR 0028). */
+  /** The Step rail: the window the reader computed, never a navigator (ADR 0025). */
   private paintRail(view: ReaderViewModel): void {
     const { document } = this;
     this.rail.replaceChildren();
@@ -589,7 +589,7 @@ class TermDomSurface {
     }
   }
 
-  /** The conversation panel: head, suggestions, exchanges, composer (ADR 0026). */
+  /** The conversation panel: head, suggestions, exchanges, composer (ADR 0023). */
   private paintConversation(view: ReaderViewModel): void {
     const { document } = this;
     const conversation = view.conversation;
@@ -644,7 +644,7 @@ class TermDomSurface {
         ? agentIdentityLabel(conversation.agent)
         : "agent");
       block.append(asker, question, agent);
-      // The stored exchanges are raw (ADR 0031): tool uses and the latest
+      // The stored exchanges are raw (ADR 0027): tool uses and the latest
       // activity line are painted here, exactly as the extension's conversation view
       // paints its own copy of the store's view.
       for (const tool of exchange.toolUses) {
@@ -730,7 +730,7 @@ class TermDomSurface {
     this.hints.textContent = view.status.hints;
     // The status line is one row shared with the key hints: the right side
     // yields first, and its first segments are the ones that must survive.
-    // The budget itself lives in the layout module, testable there (ADR 0028).
+    // The budget itself lives in the layout module, testable there (ADR 0025).
     this.statusRight.textContent = fit(view.status.rightSegments.join(" · "),
       layout.statusRightWidth);
   }

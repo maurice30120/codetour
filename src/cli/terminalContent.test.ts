@@ -66,7 +66,7 @@ test("Mermaid is shown as its validated source, never as an unreadable raster", 
   // A terminal cell paints one image pixel per column: a rasterized diagram
   // becomes illegible blocks. Without a terminal diagram renderer the reader
   // shows the authoritative Mermaid source in a dedicated code block
-  // (ADR 0024). Mermaid creates a DOM runtime and native rasterizer, so
+  // (ADR 0021). Mermaid creates a DOM runtime and native rasterizer, so
   // exercise the real renderer in a bounded child process.
   const source = [
     "**Diagram — Processing**",

@@ -15,7 +15,7 @@ import type { ReadonlyStepContext } from "../stepContext";
  */
 
 /**
- * The agent answering Tour Step Conversation questions (ADR 0026, ADR 0031):
+ * The agent answering Tour Step Conversation questions (ADR 0023, ADR 0027):
  * the ACP failover session layer in production — `openTerminalChat`'s
  * responder over every installed candidate — adapted from the
  * Step chat support module by the composition root. The reader only sees
@@ -48,7 +48,7 @@ export interface ConversationResponder {
   answer(request: StepChatRequest, events?: StepChatAnswerEvents): Promise<string> | string;
   /**
    * Interrupts the in-flight answer, if any; the store's stop calls it and
-   * the cancelled answer's late completion is ignored (ADR 0031).
+   * the cancelled answer's late completion is ignored (ADR 0027).
    */
   cancel?(): void;
   /** Release the responder's agent resources; the session is over. */

@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
  * Terminal-native Mermaid rendering goes through `termaid`, an external
  * command that draws a diagram with Unicode box-drawing characters. The reader
  * keeps working without it: a missing or failing command falls back to the
- * validated Mermaid source (ADR 0026).
+ * validated Mermaid source (ADR 0023).
  */
 export interface DiagramTextOptions {
   /** Terminal columns the drawing may occupy, including its own padding. */

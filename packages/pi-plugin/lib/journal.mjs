@@ -39,7 +39,7 @@ export const CREATION_RECORD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  */
 export const CREATION_ACTIONS = ["created", "revised"];
 
-// The workspace spelling every comparison uses (ADR 0056). Node has *two*
+// The workspace spelling every comparison uses (ADR 0037). Node has *two*
 // realpath implementations with different answers on Windows: `realpathSync`
 // keeps an 8.3 short name while `fs.promises.realpath` answers the long on-disk
 // form. The creating CLI and the hook must agree, so both go through the native

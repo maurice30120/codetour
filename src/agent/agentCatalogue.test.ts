@@ -72,7 +72,7 @@ function view(views: readonly AgentProfileView[], name: string): AgentProfileVie
 }
 
 test("the catalogue is a versioned constant in explicit rank order", () => {
-  // Pi joins between Vibe and Codex, where ADR 0048 puts it: the list is the
+  // Pi joins between Vibe and Codex, where ADR 0033 puts it: the list is the
   // versioned rank order, whatever this platform can launch.
   assert.deepEqual(AGENT_CATALOGUE.map(profile => profile.name), [
     "Copilot",
@@ -85,7 +85,7 @@ test("the catalogue is a versioned constant in explicit rank order", () => {
 
   const launchable = catalogueProfiles("/workspace");
   const withoutLauncher = process.platform === "win32";
-  // Pi needs the POSIX launcher ADR 0049 ships, so it is listed everywhere
+  // Pi needs the POSIX launcher ADR 0034 ships, so it is listed everywhere
   // but launchable only where that launcher can be provided.
   assert.deepEqual(
     launchable.map(profile => profile.name),

@@ -37,7 +37,7 @@ export interface AcpStepChatResponderHooks {
 }
 
 /**
- * The reader's model choice for one Agent Profile (ADR 0048): model
+ * The reader's model choice for one Agent Profile (ADR 0033): model
  * identifiers belong to one agent, so the choice is remembered per profile
  * and replayed on every session it opens.
  */

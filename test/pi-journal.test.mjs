@@ -30,7 +30,7 @@ function workspace(directory = "work space") {
   const ws = path.join(root, directory);
   mkdirSync(ws, { recursive: true });
   // The canonical spelling the CLI records and the hook compares against
-  // (ADR 0056).
+  // (ADR 0037).
   return { root, workspace: realpathSync.native(ws) };
 }
 

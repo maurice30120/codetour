@@ -2,7 +2,7 @@ import stringWidth = require("string-width");
 
 /**
  * The cell budget of the terminal reader. The Step keeps its own scroller, the
- * Step conversation its right-hand panel (ADR 0026), and the Step rail only
+ * Step conversation its right-hand panel (ADR 0023), and the Step rail only
  * appears when the terminal is wide enough to leave the Step readable.
  *
  * Widths are whole terminal cells, borders included: the rail and the conversation panel are laid out with `box-sizing: border-box`.

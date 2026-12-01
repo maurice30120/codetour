@@ -1492,7 +1492,7 @@ test("a model the agent refuses is never displayed: the agent's own value stays"
   }
 });
 
-/** A model selector as a probed agent announces it (ADR 0048). */
+/** A model selector as a probed agent announces it (ADR 0033). */
 function announcedModels(currentValue: string, values: string[]) {
   return [{
     id: "model",

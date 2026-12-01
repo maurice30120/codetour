@@ -129,7 +129,7 @@ test("a second question is retried on the profile that answered, never on the ne
     await new Promise(resolve => setTimeout(resolve, 100));
 
     // The next question finds a dead transport: it is attached to that
-    // exchange and never handed to another Agent Profile (ADR 0048).
+    // exchange and never handed to another Agent Profile (ADR 0033).
     await assert.rejects(
       Promise.resolve(responder.answer(question(first.workspace, "Et maintenant ?"))),
       (error: unknown) => {

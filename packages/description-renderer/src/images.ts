@@ -26,7 +26,7 @@ export type ImageBytesResolver = (
 
 /**
  * The image format a Markdown reading surface receives. Native comments
- * require PNG (ADR 0007); a real HTML surface can embed the sanitized SVG
+ * require PNG (ADR 0005); a real HTML surface can embed the sanitized SVG
  * instead, which stays sharp at every zoom level and on Retina displays.
  */
 export type DiagramImageFormat = "png" | "svg";

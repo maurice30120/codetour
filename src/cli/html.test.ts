@@ -73,7 +73,7 @@ test("standalone HTML renders read-only code and Git diff without raw injection"
   assert.match(html, /diff-add/);
   assert.match(html, /Read-only source/);
   // Each diff row is a block so its tint covers the whole line, and the
-  // arrows of a diff stay readable against the tint (ADR 0027).
+  // arrows of a diff stay readable against the tint (ADR 0024).
   assert.ok(html.includes("diff-line diff-add"));
   assert.ok(html.includes("diff-line diff-remove"));
   assert.ok(html.includes(palette.diffAddedBackground));

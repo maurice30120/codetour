@@ -111,7 +111,7 @@ test("the VS Code renderer opens a named Tour from a nested directory without a 
     });
     assert.equal(result.status, 0, result.stderr);
     const [workspace, flag, uri] = readFileSync(invocations, "utf8").trim().split("\n");
-    // The CLI answers the canonical spelling (ADR 0056): the native real path,
+    // The CLI answers the canonical spelling (ADR 0037): the native real path,
     // which is the form `fs.promises.realpath` returns on an 8.3 short path.
     assert.equal(workspace, realpathSync.native(root));
     assert.equal(flag, "--open-url");
@@ -235,7 +235,7 @@ test("standalone HTML renders Mermaid as a sanitized SVG", { timeout: 30000 }, (
     });
     assert.equal(result.status, 0, result.stderr || String(result.error));
     // The browser is a real HTML surface: the diagram travels as a sanitized
-    // SVG data URI (ADR 0024), sharp at every zoom level, not a PNG.
+    // SVG data URI (ADR 0021), sharp at every zoom level, not a PNG.
     assert.match(readFileSync(output, "utf8"), /data:image\/svg\+xml;base64,/);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });

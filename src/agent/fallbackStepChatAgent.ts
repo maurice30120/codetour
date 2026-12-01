@@ -54,7 +54,7 @@ export interface FallbackStepChatOptions extends AcpStepChatResponderHooks {
  * The candidate list is the whole automatic policy: `profilesFor` returns the
  * profiles a question may try, in order — the current Agent Selection first,
  * and other profiles only while the initial automatic selection may still
- * fall through (ADR 0048). A visible answer belongs to one agent, so a
+ * fall through (ADR 0033). A visible answer belongs to one agent, so a
  * question that already streamed text never splices another one in. Once an
  * answer settled with a profile, that profile is the only one later questions
  * are asked to: its dead transport is retried, never replaced by the next

@@ -125,7 +125,7 @@ export async function activate(context: vscode.ExtensionContext) {
   }
   registerPlayerModule(context);
   // Tour Step Conversations answer through the Agent Catalogue the reading
-  // panel probes when it opens (ADR 0048): activation composes the probe, and
+  // panel probes when it opens (ADR 0033): activation composes the probe, and
   // the panel owns the selection and its availability for its own lifetime.
   setStepChatAgentSelection(
     () => new AgentSelection({ probe: (profile, cwd) => probeAgentProfile(profile, cwd) })

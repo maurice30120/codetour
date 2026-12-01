@@ -384,7 +384,7 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
   const contexts = tour.steps.map(step => resolveReadonlyStepContext(root, tour, step));
   const html = await createStandaloneTourHtml(tour, contexts, {
     // The browser is a real HTML surface: the sanitized SVG stays sharp at
-    // every zoom level, unlike the terminal's half-block preview (ADR 0024).
+    // every zoom level, unlike the terminal's half-block preview (ADR 0021).
     renderStepDescription: async description => {
       const { images } = await readTourImages(root, description);
       return renderDescription(description, "dark", {

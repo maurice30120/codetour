@@ -9,7 +9,7 @@ import {
 import { clientCapabilities } from "./agentAuth";
 
 /**
- * The Agent Probe: the bounded availability probe of ADR 0048.
+ * The Agent Probe: the bounded availability probe of ADR 0033.
  *
  * One probe spawns the profile's entry, asks `initialize` then `session/new`,
  * and disposes the session and the transport as soon as it answers: only the

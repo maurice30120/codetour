@@ -37,7 +37,7 @@ generated document stays self-contained — one file, no server, no `file:`
 origin — and the diagrams stay sharp at every zoom level and on Retina
 displays. The dark theme draws transparently, so the SVG composites onto the
 reader's dark page without an extra background. Native comments keep the PNG
-from ADR 0007 because they cannot display an SVG data URI; the format is an
+from ADR 0005 because they cannot display an SVG data URI; the format is an
 explicit option of the shared render seam, never a replacement.
 
 This trades a diagram in the terminal for a diagram one keystroke away in a

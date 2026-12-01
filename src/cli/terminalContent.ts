@@ -36,7 +36,7 @@ export class TerminalStepRenderError extends Error {
  * A terminal cell paints one image pixel per column and two per row, so a
  * rasterized Mermaid diagram is downscaled to unreadable blocks. Prefer a
  * terminal-native drawing produced by `termaid`; without one, show the
- * authoritative Mermaid source so the Step stays intelligible (ADR 0024).
+ * authoritative Mermaid source so the Step stays intelligible (ADR 0021).
  */
 function codeBlock(info: string, text: string): string {
   const longestRun = Math.max(0,

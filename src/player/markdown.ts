@@ -40,7 +40,7 @@ export function renderMarkdownToHtml(content: string): string {
 
 /**
  * The Content-Security-Policy shared by every extension-owned HTML surface
- * (ADR 0009): no remote origin, only nonce'd scripts, inline styles and
+ * (ADR 0007): no remote origin, only nonce'd scripts, inline styles and
  * data/https images.
  */
 export function createContentSecurityPolicy(nonce: string): string {
@@ -87,7 +87,7 @@ export interface TourStepChatExchange {
 }
 
 /**
- * One Agent Profile as the conversation area lists it (ADR 0048): the one
+ * One Agent Profile as the conversation area lists it (ADR 0033): the one
  * shape the painted conversation view and the webview's own repaint share.
  * The three flags stay optional because a surface may know only some of them;
  * the conversation view always fills them.

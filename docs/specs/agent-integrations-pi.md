@@ -1,8 +1,8 @@
 # Spécification — Intégration d'agent Pi
 
-**Statut :** prête pour implémentation · **Sources :** ADR 0041 (plugin Agent
-Plugins 1.0 Copilot), ADR 0042 (métriques d'usage du run), ADR 0044
-(vérification Knowledge à la découverte), ADR 0045 (listes Knowledge dans le
+**Statut :** prête pour implémentation · **Sources :** ADR 0029 (plugin Agent
+Plugins 1.0 Copilot), ADR 0030 (métriques d'usage du run), ancien ADR 0044
+(vérification Knowledge à la découverte), ancien ADR 0045 (listes Knowledge dans le
 run-state), spec `agent-integrations-copilot-codex.md` · **Base :** PR #82 et
 le portage Copilot sont des références, pas des implémentations à fusionner.
 
@@ -182,11 +182,11 @@ le processus Pi. Le hook n'est pas un sous-processus : pas de `node` requis sur
 - Un run sans identité (`runId` absent, skill ou appel MCP direct) n'a pas de
   run-state : la garde est inerte et aucune garantie n'est revendiquée.
 
-## Bloc `knowledge` du run-state (ADR 0045)
+## Bloc `knowledge` du run-state (ancien ADR 0045)
 
 Le serveur MCP est le seul écrivain. `knowledge_list` et `knowledge_read`
 acceptent un `runId` optionnel (jamais une chaîne vide) ; quand il est fourni et
-valide, la vérification déjà effectuée par la découverte (ADR 0044) est
+valide, la vérification déjà effectuée par la découverte (ancien ADR 0044) est
 enregistrée :
 
 ```json
@@ -206,7 +206,7 @@ enregistrée :
 Règles :
 
 - **Union pour les valides**, **dernier résultat pour les invalides** (toujours
-  renvoyés en entier, ADR 0044) ; `complete:true` seulement si un listing non
+  renvoyés en entier, ancien ADR 0044) ; `complete:true` seulement si un listing non
   tronqué a couvert tout le catalogue.
 - `used` = noms des entrées dont `knowledge_read` a renvoyé un corps
   `status: "valid"`, dédoublonnés. Un appel refusé n'est pas un usage.
@@ -214,7 +214,7 @@ Règles :
   découverte a déjà vérifié. Un run qui ne liste jamais n'a pas de bloc.
 - Le bloc est optionnel et additif : `isRunState` accepte son absence, un
   lecteur qui l'ignore ne change pas de comportement, et le serveur MCP ne
-  l'utilise jamais dans une décision (même règle qu'ADR 0042). Le champ
+  l'utilise jamais dans une décision (même règle qu'ADR 0030). Le champ
   `updatedAt`/`at` n'entre pas dans la déduplication d'affichage.
 
 ## Affichage de clôture
@@ -225,7 +225,7 @@ Une ligne stable en fin de run, sur les deux hôtes, avec le même texte :
 CodeTour run <runId> "<title>" (.tours/<tour>.tour) — Knowledge 9 valid / 1 invalid, 2 used (billing-retry, auth-refresh)
 ```
 
-Le chrome utilisateur reste en anglais (ADR 0015) ; la ligne est identique sur
+Le chrome utilisateur reste en anglais (ADR 0013) ; la ligne est identique sur
 les deux hôtes.
 
 - Pi : `ctx.ui.notify` au moment où la garde examiné le run (fin de run).
@@ -315,7 +315,7 @@ l'extension VS Code, et ils rappellent la commande à lancer quand le CLI
 
 ## Hors périmètre
 
-- Aucun portage des métriques de tokens Pi dans le run-state (ADR 0042 reste
+- Aucun portage des métriques de tokens Pi dans le run-state (ADR 0030 reste
   Copilot) : la ligne de clôture Pi n'affiche que Knowledge.
 - Aucun nouveau scan du catalogue, aucune détection de dérive. La photo est
   celle du dernier listing réellement exécuté.

@@ -1,6 +1,6 @@
 /**
  * The dark palette of the OpenCode TUI, shared by the terminal and HTML
- * readers so a Tour looks the same on both surfaces (ADR 0027).
+ * readers so a Tour looks the same on both surfaces (ADR 0024).
  *
  * A near-black canvas and neutral raised surfaces keep the terminal's own
  * scrollback from showing through as a blue veil, and they leave the red and

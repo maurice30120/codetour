@@ -6,7 +6,7 @@ where they were in the Tour: the Step count was a number in a bar, the other
 Steps and their titles were invisible, and the conversation read as one more
 transcript block with no identity for the questioner or the agent. The OpenCode
 TUI solves the same problems for a long agent conversation, and its dark palette
-was already shared with the HTML reader (ADR 0027).
+was already shared with the HTML reader (ADR 0024).
 
 The terminal reader now uses that layout:
 
@@ -28,7 +28,7 @@ The terminal reader now uses that layout:
   count. `a ask` disappears when no agent is installed or an answer is in
   flight; the long key hints only appear once the line has room for them.
 
-`ADR 0026` chose a right-hand panel at "about 45% of the columns". The panel
+`ADR 0023` chose a right-hand panel at "about 45% of the columns". The panel
 keeps that role but settles at 36–48 columns (37% of the width): the rail takes
 26 columns on a wide screen, and a 50-column panel next to it would leave the
 Step too narrow for both prose and code. Every width — rail threshold, panel,

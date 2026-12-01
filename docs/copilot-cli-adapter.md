@@ -20,7 +20,7 @@ It ships three skills and one informative hook, and no server:
   blocks.
 
 The MCP server this plugin used to declare, the `/codetour` extension it used to
-be installed with, and the `mcp.json` that launched them are gone (ADR 0057).
+be installed with, and the `mcp.json` that launched them are gone (ADR 0038).
 Generation and revision are one CLI invocation each, so the plugin needs no
 transport. Reading is a hand-over, not a server call: an agent session cannot
 open an interactive reader itself, so `codetour-read` prints the command for the
@@ -194,7 +194,7 @@ All of that is removed with the server it spoke to:
 `codetour --doctor` reports what CodeTour cannot prove it wrote, including the
 Codex-side configuration an older release registered
 (`codex mcp remove codetour`). See
-[ADR 0057](adr/0057-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
+[ADR 0038](adr/0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
 for the decision.
 
 ## Verification

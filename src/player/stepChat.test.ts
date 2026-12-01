@@ -387,7 +387,7 @@ test("a panel whose probed catalogue has no usable agent explains it and disable
     const probed = lastChatUpdate();
     // Every catalogued profile is listed, in rank order, with the state the
     // probe established: the panel shows the catalogue, not a PATH scan. Pi
-    // needs the POSIX launcher of ADR 0049, so where the platform cannot
+    // needs the POSIX launcher of ADR 0034, so where the platform cannot
     // provide one it is a connection error no probe ever refutes.
     const piState = process.platform === "win32" ? "connection-error" : "not-installed";
     assert.deepEqual(
@@ -877,7 +877,7 @@ function registerUnlaunchableAgents(workspaceRoot: string, configOptions: unknow
   return agents;
 }
 
-/** The terminal authentication method the fake agent declares (ADR 0048). */
+/** The terminal authentication method the fake agent declares (ADR 0033). */
 const TERMINAL_AUTH_METHODS = [
   {
     id: "terminal-login",

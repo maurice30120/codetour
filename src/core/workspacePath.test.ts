@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalWorkspacePath, sameWorkspace, stripTrailingSeparator } from './workspacePath';
 
-// The rule's answer is the native real path (ADR 0056), which is also the
+// The rule's answer is the native real path (ADR 0037), which is also the
 // fixture's spelling: on Windows the JavaScript resolution keeps an 8.3 name
 // the rule expands.
 const root = (prefix: string): string => realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -48,7 +48,7 @@ test('an unavailable real path falls back to the resolved argument without throw
 test('the canonical spelling is the file system answer, not the argument', () => {
   // The rule exists because Node has two realpath implementations and they
   // disagree on an 8.3 short name: the canonical form must come from the
-  // native one, which every surface then uses (ADR 0056). Only a Windows
+  // native one, which every surface then uses (ADR 0037). Only a Windows
   // machine can exhibit a short name, so the platform-neutral property is
   // checked here: the answer is a real path, never the argument verbatim.
   const directory = root('knowledge-workspace-native-');

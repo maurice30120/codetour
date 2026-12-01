@@ -98,7 +98,7 @@ export function translateKey(state: ReaderKeyState, event: ReaderKeyEvent): Read
   }
   // While an answer streams, the reading must survive: `q` and Escape
   // interrupt the Step's answer in flight instead of quitting the reader,
-  // and a second press quits once nothing is in flight (ADR 0031).
+  // and a second press quits once nothing is in flight (ADR 0027).
   if (event.key === "q" || event.key === "Escape") {
     return responding ? { type: "stop-answer" } : { type: "quit" };
   }

@@ -2,7 +2,7 @@ import type { NarrationController } from "../narration/NarrationController";
 import type { ReaderNarrationState } from "./viewModel";
 
 /**
- * The Step facts the Step Narration policy decides on (ADR 0029): the Step a
+ * The Step facts the Step Narration policy decides on (ADR 0026): the Step a
  * committed render actually displays, the navigation target at the keypress,
  * and the displayed Step's description. They travel as one unit so the
  * reader's call sites and the policy's entry points share one shape.
@@ -17,7 +17,7 @@ export interface NarrationStep {
 }
 
 /**
- * The home of the Step Narration policy (ADR 0029): the reading decisions
+ * The home of the Step Narration policy (ADR 0026): the reading decisions
  * around the voice — the last narrated Step, the pending narration want of a
  * navigation, and the speech warning display — become one cohesive unit the
  * reading state machine reports to. The engine seam is the NarrationController
@@ -39,7 +39,7 @@ export class NarrationPolicy {
   ) {
     // The display half of the policy: the controller hands an utterance to
     // the engine or fails one, and what the reader shows of it is decided
-    // here (ADR 0029).
+    // here (ADR 0026).
     controller.attach({
       onSpeaking: () => {
         this.speakingValue = true;
@@ -68,7 +68,7 @@ export class NarrationPolicy {
    * A navigation keypress: the previous speech is cut now, and the Step
    * this navigation actually displays asks for narration — a superseded or
    * failed render narrates nothing, the want survives until a committed
-   * render displays that Step (ADR 0029).
+   * render displays that Step (ADR 0026).
    */
   onNavigate(): void {
     this.pendingNarrationValue = true;

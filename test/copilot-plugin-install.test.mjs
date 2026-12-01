@@ -21,7 +21,7 @@ import { creationsDirectory } from "../packages/copilot-plugin/com.github.copilo
 //
 // The local path deliberately contains spaces and the temporary home is a
 // separate directory: this is the cross-platform path contract the plugin's
-// hook command must survive. The plugin declares no MCP server (ADR 0057).
+// hook command must survive. The plugin declares no MCP server (ADR 0038).
 
 const pluginSource = path.resolve("packages/copilot-plugin");
 const copilot = spawnSync("copilot", ["--version"], { encoding: "utf8" });

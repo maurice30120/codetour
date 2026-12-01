@@ -8,7 +8,7 @@ import { vibeAcpEntry } from "./vibeAcpEntry";
 
 /**
  * The Agent Catalogue: the one owner of the Agent Profiles CodeTour knows,
- * their probed availability and the current selection (ADR 0048).
+ * their probed availability and the current selection (ADR 0033).
  *
  * Nothing else decides those rules, and nothing here touches the VS Code API
  * or starts a process: the Agent Probe is injected, the catalogue is a
@@ -53,7 +53,7 @@ export const AGENT_CATALOGUE: readonly AgentProfile[] = [
     })
   },
   { name: "Vibe", rank: 1, entry: cwd => vibeAcpEntry(cwd) },
-  // Pi only ever runs behind CodeTour's read-only launcher (ADR 0049): where
+  // Pi only ever runs behind CodeTour's read-only launcher (ADR 0034): where
   // that launcher cannot be provided, the entry is undefined, so the profile
   // reports a connection error instead of starting an unrestricted Pi.
   { name: "Pi", rank: 2, entry: cwd => piAcpEntry(cwd) },
@@ -154,7 +154,7 @@ export interface AgentSelectionOptions {
 
 /**
  * The availability, probe cache and current selection of one reading panel
- * (ADR 0048).
+ * (ADR 0033).
  *
  * At panel opening the profiles are probed sequentially in rank order and the
  * probe stops at the first `available` one; the profiles after it are only

@@ -1,4 +1,4 @@
-# ADR 0051: Hand off the terminal from a Copilot session to the CodeTour reader
+# ADR 0035: Hand off the terminal from a Copilot session to the CodeTour reader
 
 * Status: experimental (spike, ticket #243, spec #239); amended by ticket #264:
   the same-terminal takeover is not available on Copilot CLI 1.0.114, where the

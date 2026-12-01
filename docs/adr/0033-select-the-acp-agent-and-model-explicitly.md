@@ -1,10 +1,10 @@
-# ADR 0048 — Select the ACP agent and model explicitly, from a probed local catalogue
+# ADR 0033 — Select the ACP agent and model explicitly, from a probed local catalogue
 
-Date: 2026-11-20 · Status: accepted · Spec: #246 · Supersedes: ADR 0014 · Amended by: ADR 0052 (the terminal reader chooses the model — it amends two Selection bullets: "the terminal keeps no interactive selection", and "the reader's choice is a request replayed at the next session, never a value forced into the current session", now applied live to the open session)
+Date: 2026-11-20 · Status: accepted · Spec: #246 · Supersedes: ADR 0012 · Amended by: ADR 0036 (the terminal reader chooses the model — it amends two Selection bullets: "the terminal keeps no interactive selection", and "the reader's choice is a request replayed at the next session, never a value forced into the current session", now applied live to the open session)
 
 ## Context
 
-Until now a Tour Step Conversation chose its agent implicitly: ADR 0014 tried
+Until now a Tour Step Conversation chose its agent implicitly: ADR 0012 tried
 the installed ACP agents in a fixed order and kept the first one that answered,
 and the reader had no way to say which agent should answer, or with which
 model. That order was also wrong for the reader's expectation — `Vibe` came
@@ -13,7 +13,7 @@ agent name at all, and the terminal showed the first candidate found on
 `PATH`, not the one actually tried.
 
 The Agent Client Protocol the extension already speaks (`@agentclientprotocol/sdk`
-1.8.0, ADR 0013) can express both selections: `session/new` returns
+1.8.0, ADR 0011) can express both selections: `session/new` returns
 `configOptions`, an agent that offers a model announces it as a `select` option
 with `category: "model"`, `session/set_config_option` changes it, and
 `config_option_update` reports later changes. Nothing in the repository read
@@ -60,7 +60,7 @@ agent is broken.
 ### Selection
 
 - Nothing survives the panel: neither the chosen agent, nor the chosen model,
-  nor any probe result (ADR 0019 keeps conversations in panel memory).
+  nor any probe result (ADR 0017 keeps conversations in panel memory).
 - The chosen **model** is remembered per Agent Profile, for the lifetime of the
   panel, and replayed on every `session/new` of that profile, because model
   identifiers belong to one agent. It is dropped with a visible
@@ -97,14 +97,14 @@ re-probed.
 No network call in this increment: the official ACP registry is deferred to a
 follow-up, and the local catalogue alone satisfies "discovery keeps working
 offline". The ACP v1 client is used as is — no protocol bump, no bi-version
-adapter. New chrome is English (ADR 0015), including the residual French
+adapter. New chrome is English (ADR 0013), including the residual French
 activity string in `src/agent/fallbackStepChatAgent.ts`'s failover
 message. Tour grounding, read-only policy, cancellation and per-step memory are
 untouched.
 
 ## Considered options
 
-- **Lazy failover only (ADR 0014 as is)** was rejected: "Copilot preselected"
+- **Lazy failover only (ADR 0012 as is)** was rejected: "Copilot preselected"
   cannot be honoured without knowing that Copilot is really connectable, and a
   reader cannot choose an agent nobody ever probed.
 - **Probing all profiles in parallel at panel opening** was rejected: five
@@ -113,7 +113,7 @@ untouched.
   the latency saved is not worth an agent process parked for a panel that may
   stay idle.
 - **Remembering the selection across panels** (or in `globalState`) was
-  rejected for this increment: ADR 0019 keeps everything panel-scoped, and a
+  rejected for this increment: ADR 0017 keeps everything panel-scoped, and a
   stale remembered agent would need its own invalidation rules.
 - **A static model catalogue** was rejected by the spec and by reality: model
   availability depends on the reader's own provider configuration.
@@ -126,7 +126,7 @@ untouched.
 
 - A new `vscode`-free module owns catalogue, availability, selection and probed
   `configOptions`, above the `StepChatResponder` seam: the conversation store
-  (ADR 0031) and the conversation contract stay unchanged, and the responder
+  (ADR 0027) and the conversation contract stay unchanged, and the responder
   only receives an accessor for the current selection.
 - The session layer learns four ACP facts it ignored: the `configOptions` client
   capability, `session/new`'s `configOptions`, `session/set_config_option`, and

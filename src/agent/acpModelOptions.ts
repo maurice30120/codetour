@@ -2,7 +2,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 
 /**
  * The model selector an ACP session announces among its configuration
- * options (ADR 0048): which option carries it, the values it offers and the
+ * options (ADR 0033): which option carries it, the values it offers and the
  * value the agent confirms as effective.
  *
  * This is the one place that reads the ACP shape of a model option, shared by

@@ -32,7 +32,7 @@ agentStop guard still report the truth about what actually happened, and
 nothing here announces a Tour or a consolidation.
 
 **The record travels with the run.** The same facts land in the run state's
-`metrics.integration` next to the run usage metrics (ADR 0042), so the
+`metrics.integration` next to the run usage metrics (ADR 0030), so the
 per-`runId` trial record shows launcher, workspace, adapter origin, plugin
 version and launcher build, and the problems observed at launch time for
 every generation used in a comparison. A session that bypasses the wrapper
@@ -45,6 +45,6 @@ logbook after the fact. The scanner's tolerance is intentional: an
 unreadable config, missing extension directory or unparseable launcher only
 downgrades the report's confidence (present:false, launcherBuild:null); it
 never blocks generation and never writes outside the run state. The session
-events format remains Copilot-internal for usage (ADR 0042); the surface
+events format remains Copilot-internal for usage (ADR 0030); the surface
 scan only relies on the installer-owned paths, which are CodeTour's own
 contract.

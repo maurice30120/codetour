@@ -12,8 +12,8 @@ blocks CI.
   was the version this test was written against) and `pi` is the agent it
   launches.
 - A Pi that is already signed in (`pi auth login`). The test never
-  authenticates: signing in stays the reader's own act (ADR 0048).
-- A POSIX shell. On Windows CodeTour provides no launcher (ADR 0049), so the
+  authenticates: signing in stays the reader's own act (ADR 0033).
+- A POSIX shell. On Windows CodeTour provides no launcher (ADR 0034), so the
   test skips instead of running Pi unrestricted.
 
 ## The command
@@ -37,7 +37,7 @@ required` — the states a maintainer cannot fix from a test run.
 | --- | --- |
 | `Pi answers the probe and negotiates the pinned protocol version` | The manual handshake with `@agentclientprotocol/sdk` 1.8.0 asks protocol version `1` and Pi's adapter answers `1`, naming itself `pi-acp` with its version; `session/new` opens a session, announces a `model` configuration option, and announces thinking levels as its modes. The product's own Agent Probe then reports Pi `available` on the same entry. |
 | `the launched Pi has only reading and searching tools` | The launcher `pi-acp` spawns is run with one extra `-e` argument, as a conversation would, and a small Pi extension reports `pi.getActiveTools()` on `session_start`. The effective surface must be exactly `read, grep, find, ls`: no `bash`, no `powershell`, no `edit`, no `write`. This is the tool surface **measured**, not the allowlist intended. |
-| `Pi replays the requested model, confirms it, and answers a real question` | A first session reads the model Pi announces; a second session requests another value of the same provider and must confirm it, which is the rule the model selector follows (ADR 0048); the session then switches back to the announced model and answers one real question about a real file, with no forbidden tool kind executed. |
+| `Pi replays the requested model, confirms it, and answers a real question` | A first session reads the model Pi announces; a second session requests another value of the same provider and must confirm it, which is the rule the model selector follows (ADR 0033); the session then switches back to the announced model and answers one real question about a real file, with no forbidden tool kind executed. |
 | `Pi's sign-in path is its declared terminal command` | `signInPlan` on the methods Pi's `initialize` announced yields a terminal plan with the declared command `pi-acp --terminal-login`. The command is read, never run: the test does not authenticate. |
 
 Each test prints its evidence as a diagnostic line — the negotiated protocol
@@ -57,6 +57,6 @@ file instead of hanging it.
 ## When it can be deleted
 
 `pi-acp` gains a way to restrict Pi's tools itself (an argument, or a variable
-it honours). At that point ADR 0049's launcher goes away, and the
+it honours). At that point ADR 0034's launcher goes away, and the
 tool-surface test follows it: the allowlist would then be the adapter's
 argument rather than CodeTour's script.
