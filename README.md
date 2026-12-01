@@ -33,8 +33,7 @@ can start with the context you already captured.
 
 Built on [Microsoft CodeTour](https://github.com/microsoft/codetour), this fork
 adds AI-generated tours, reproducible Git comparisons, Mermaid diagrams, and
-conversations about individual steps. Existing `.tour` files remain supported;
-see the [migration guide](MIGRATION.md) when switching from the original extension.
+conversations about individual steps. Existing `.tour` files remain supported.
 
 ![CodeTour IA showing an anchored explanation and a Mermaid diagram in VS Code](images/screenshots/expanded-description-dark.png)
 
@@ -74,8 +73,6 @@ the download below, and this terminal installation:
 ```bash
 code --install-extension ./codetour-<platform>-<version>.vsix
 ```
-
-Upgrading from Microsoft CodeTour? Follow [MIGRATION.md](MIGRATION.md).
 
 ## Generate your first tour
 
@@ -127,11 +124,6 @@ fields, the validation and the Git reference policy; the
 [skill](packages/copilot-plugin/skills/codetour-generate/SKILL.md) and its
 [path modules](packages/copilot-plugin/skills/codetour-generate/references/)
 show the whole generation route.
-
-No MCP server is shipped any more: an MCP client that used the `codetour` server
-loses it, and its replacement is this skill plus the CLI. See
-[MIGRATION.md](MIGRATION.md) for the break and the migration of an existing
-installation.
 
 ## Read, ask, and edit
 
@@ -462,7 +454,6 @@ For real VS Code playback checks and screenshots, follow the
 - [CI and platform builds](docs/ci.md)
 - [Description renderer](packages/description-renderer/README.md)
 - [Changelog](CHANGELOG.md)
-- [Migration guide](MIGRATION.md)
 
 ## Credits and license
 

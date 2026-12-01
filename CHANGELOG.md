@@ -232,8 +232,7 @@ microsoft/codetour (unmaintained since August 2025).
 ### Compatibility
 
 - The .tour file format and every command:codetour.* link remain fully
-  compatible with tours recorded with the original extension. See
-  MIGRATION.md.
+  compatible with tours recorded with the original extension.
 
 ---
 

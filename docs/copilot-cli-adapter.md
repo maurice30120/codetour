@@ -193,8 +193,8 @@ All of that is removed with the server it spoke to:
 `codetour --install copilot` performs the cleanup described in **Install**.
 `codetour --doctor` reports what CodeTour cannot prove it wrote, including the
 Codex-side configuration an older release registered
-(`codex mcp remove codetour`). See [MIGRATION.md](../MIGRATION.md) for the
-user-facing break and [ADR 0057](adr/0057-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
+(`codex mcp remove codetour`). See
+[ADR 0057](adr/0057-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)
 for the decision.
 
 ## Verification

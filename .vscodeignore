@@ -25,7 +25,6 @@ webpack.config.js
 rapport-difficultes-mcp-codetour.md
 .node-version
 .nvmrc
-MIGRATION.md
 skills-lock.json
 **/*.svg
 !images/anchor.svg

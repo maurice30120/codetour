@@ -54,9 +54,8 @@ caller and the rules cannot drift from a second server-side copy.
 **The break is deliberate and documented.** An MCP client that used the
 `codetour` server loses it: the two creation tools, the generation prompts and
 the `codetour://review/critical-instructions` resource are gone, and the
-`codetour` npm package is retired. `MIGRATION.md` states the break, the
-replacement (`codetour --install <agent>`, then the skill; or the two creation
-commands directly) and the migration of an existing installation. The
+`codetour` npm package is retired. The replacement is `codetour --install
+<agent>` and then the skill, or the two creation commands directly. The
 `agentStop` hook becomes purely informative: it reports the Tours the response
 created, read from the creation journal, and one token reading, and never
 blocks, never asks for a continuation and never changes the exit status
