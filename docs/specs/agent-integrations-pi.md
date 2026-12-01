@@ -271,7 +271,7 @@ machine servie par un autre build) ; un agent nommé explicitement l'ignore.
 sans exiger la présence du CLI de l'agent (les fichiers et déclarations sont
 supprimables sans lui).
 
-`scripts/install-local.sh` (checkout) et `scripts/install-latest.sh` /
+`install-local.sh` (checkout) et `scripts/install-latest.sh` /
 `install-latest.ps1` (release) appellent cette commande : le premier échoue si
 un agent échoue, les seconds avertissent et poursuivent car leur objet reste
 l'extension VS Code, et ils rappellent la commande à lancer quand le CLI

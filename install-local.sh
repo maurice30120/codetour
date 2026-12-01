@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Install the local agent integrations and refresh CodeTour in VS Code Insiders.
+# Install the local agent integrations and refresh CodeTour in VS Code.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 ct="$root"
 usage() {
   cat <<'HELP'
-Usage: ./install-local.sh [--pi | --copilot | --insiders] [--help]
+Usage: ./install-local.sh [--pi | --copilot | --vscode] [--help]
 
 Build CodeTour from this checkout and install its local integration into Pi and
 GitHub Copilot CLI (both by default).
---pi or --copilot selects the agent integration to install. If VS Code Insiders
-is detected, its CodeTour extension is refreshed from the local build as well.
---insiders installs only the CodeTour extension in VS Code Insiders.
+--pi or --copilot selects the agent integration to install. If VS Code is
+detected (Insiders first, then stable), its CodeTour extension is refreshed from
+the local build as well.
+--vscode (or --insiders) installs only the CodeTour extension in that VS Code.
 An existing CodeTour installation may be replaced; other plugins and settings
 are preserved.
 The CodeTour command line is installed as a real package in the global npm
@@ -21,16 +22,16 @@ Re-run after source changes. The commands modify user-level host configuration
 and may need network access for npm dependencies.
 HELP
 }
-pi=1; copilot=1; insiders_only=0
+pi=1; copilot=1; vscode_only=0
 selector=0
 for arg in "$@"; do
   case "$arg" in
-    --pi|--copilot|--insiders)
+    --pi|--copilot|--vscode|--insiders)
       selector=$((selector + 1))
       [ "$selector" -le 1 ] || { usage >&2; exit 2; }
       if [ "$arg" = --pi ]; then copilot=0
       elif [ "$arg" = --copilot ]; then pi=0
-      else pi=0; copilot=0; insiders_only=1; fi ;;
+      else pi=0; copilot=0; vscode_only=1; fi ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -39,13 +40,20 @@ fail() { printf 'install-local: %s\n' "$*" >&2; exit 1; }
 for cmd in node npm; do command -v "$cmd" >/dev/null || fail "$cmd is required on PATH"; done
 [ -f "$ct/package.json" ] || fail 'expected the CodeTour checkout at the repository root'
 
-insiders="$(type -P code-insiders || true)"
-if [ -z "$insiders" ] && [ "$(uname -s)" = Darwin ]; then
-  for app_dir in /Applications "$HOME/Applications"; do
-    candidate="$app_dir/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code-insiders"
-    if [ -x "$candidate" ]; then insiders="$candidate"; break; fi
-  done
-fi
+# VS Code Insiders wins when both editions are installed; stable is the fallback.
+vscode=""; editor_name=""
+for edition in "code-insiders:Visual Studio Code - Insiders:VS Code Insiders" "code:Visual Studio Code:VS Code"; do
+  IFS=: read -r cmd app label <<<"$edition"
+  candidate="$(type -P "$cmd" || true)"
+  if [ -z "$candidate" ] && [ "$(uname -s)" = Darwin ]; then
+    for app_dir in /Applications "$HOME/Applications"; do
+      if [ -x "$app_dir/$app.app/Contents/Resources/app/bin/$cmd" ]; then
+        candidate="$app_dir/$app.app/Contents/Resources/app/bin/$cmd"; break
+      fi
+    done
+  fi
+  if [ -n "$candidate" ]; then vscode="$candidate"; editor_name="$label"; break; fi
+done
 
 prepare_codetour_dependencies() {
   local dir
@@ -65,17 +73,17 @@ package_codetour() {
   [ -f "$vsix" ] || fail "packaging did not produce $vsix"
 }
 
-install_codetour_insiders() {
-  printf '\nInstalling CodeTour in VS Code Insiders...\n'
-  "$insiders" --install-extension "$vsix" --force
-  printf 'Reload any open VS Code Insiders window to load this build.\n'
+install_codetour_vscode() {
+  printf '\nInstalling CodeTour in %s...\n' "$editor_name"
+  "$vscode" --install-extension "$vsix" --force
+  printf 'Reload any open %s window to load this build.\n' "$editor_name"
 }
 
-if (( insiders_only )); then
-  [ -n "$insiders" ] || fail 'VS Code Insiders not found; put code-insiders on PATH'
+if (( vscode_only )); then
+  [ -n "$vscode" ] || fail 'VS Code not found; put code-insiders or code on PATH'
   prepare_codetour_dependencies
   package_codetour
-  install_codetour_insiders
+  install_codetour_vscode
   exit 0
 fi
 
@@ -87,7 +95,7 @@ prepare_codetour_dependencies
 # Embedded integrations must be regenerated before building the CLI.
 npm --prefix "$ct" run embed:copilot-plugin
 npm --prefix "$ct" run embed:pi-plugin
-if [ -n "$insiders" ]; then
+if [ -n "$vscode" ]; then
   package_codetour
 else
   npm --prefix "$ct" run build
@@ -146,7 +154,7 @@ if (( copilot )); then
   printf '\nInstalling CodeTour in Copilot CLI...\n'
   "$bin" --install copilot
 fi
-if [ -n "$insiders" ]; then install_codetour_insiders; fi
+if [ -n "$vscode" ]; then install_codetour_vscode; fi
 printf '\nInstallation complete. Start new sessions in a trusted project.\n'
 (( pi == 0 )) || printf 'Pi: /codetour-read and /codetour-write.\n'
 (( copilot == 0 )) || printf 'Copilot: /codetour-read and /codetour-write.\n'
