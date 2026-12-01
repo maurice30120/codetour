@@ -297,16 +297,12 @@ test("install, report and uninstall work in a path containing spaces", () => {
   }
 });
 
-test("the plugins still ship the critical review pack beside their skill", () => {
+test("the plugins still ship the critical review method beside their skill", () => {
   for (const directory of [
     path.resolve(__dirname, "../../../packages/copilot-plugin"),
     path.resolve(__dirname, "../../../packages/pi-plugin")
   ]) {
-    for (const name of [
-      "skills/codetour-generate/references/codetour-adaptation.md",
-      "skills/codetour-generate/references/upstream-code-review.md",
-      "skills/codetour-generate/references/upstream-LICENSE.txt"
-    ]) {
+    for (const name of ["skills/codetour-generate/references/critical-review.md"]) {
       assert.ok(existsSync(path.join(directory, ...name.split("/"))), `${name} in ${directory}`);
     }
   }

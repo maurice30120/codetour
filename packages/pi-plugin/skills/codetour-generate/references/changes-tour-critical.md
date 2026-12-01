@@ -2,34 +2,31 @@
 
 Path: `type=changes` with `reviewMode=critical`.
 
-Read this module **and the review pack it names before exploring**, and keep
-both read while you write. A mode that reached you only at the CLI call would
+Read this module **and the method it names before exploring**, and keep both
+read while you write. A mode that reached you only at the CLI call would
 be too late: the CLI validates a finished proposal, it never reviews one.
 
 The comparison, the refs and the envelope of this Tour are the shared ones of
 `../SKILL.md`; this module adds the review on top, on exactly the comparison the
 Tour describes.
 
-## The review pack
+## The method
 
-- `codetour-adaptation.md` — the method: the two axes, the step integration and
+- `critical-review.md` — the method: the two axes, the step integration and
   the honesty rules of a critical Tour. It is the authoritative instruction set,
   and it is read in full.
-- `upstream-code-review.md` — the upstream skill the adaptation is based on,
-  kept verbatim.
-- `upstream-LICENSE.txt` — that skill's MIT license, kept verbatim beside it.
 
-Attribution: the critical mode adapts Matt Pocock's `code-review` skill, MIT
-licensed. The upstream text and its license travel with this module; neither is
-dropped, summarised in place of reading, or replaced.
+Attribution: the method is inspired by Matt Pocock's `code-review` skill, MIT
+licensed. CodeTour carries its own text of it; no upstream copy and no license
+text travels with this module (ADR 0041), so there is nothing else to read.
 
 ## The two axes
 
-The method the pack defines, and the only labels a finding carries:
+The method, and the only labels a finding carries:
 
 - **Standards:** — documented repository rules first (`AGENTS.md`,
   `CONTRIBUTING.md`, `CONTEXT.md`, `docs/`), a documented rule overriding the
-  upstream smell baseline. Each finding is a demonstrated violation, with the
+  smell baseline. Each finding is a demonstrated violation, with the
   rule and the offending code quoted, or a risk / code smell, explicitly
   presented as heuristic. What a tool already guarantees is never recycled as a
   finding.

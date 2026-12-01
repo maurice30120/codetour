@@ -23,7 +23,7 @@ warning). `copilot plugin uninstall codetour` removes it.
 | `com.github.copilot/hooks/hooks.json` | Copilot `agentStop` hook declaration. |
 | `com.github.copilot/hooks/agent-stop.mjs` | End-of-response summary: the Tours this response created or modified, and one token reading. It never blocks. |
 | `com.github.copilot/lib/run-log.mjs` | The creation-journal and session-transcript readers the hook uses. |
-| `skills/codetour-generate/references/` | The path modules the skill reads before exploring (`project-tour.md`, `changes-tour-neutral.md`, `changes-tour-critical.md`), the Mermaid and anchor guidance, and the critical-review pack only the critical module carries: the CodeTour adaptation, the verbatim upstream skill and its MIT license. |
+| `skills/codetour-generate/references/` | The path modules the skill reads before exploring (`project-tour.md`, `changes-tour-neutral.md`, `changes-tour-critical.md`), the Mermaid and anchor guidance, and the critical-review method only the critical module carries (`critical-review.md`). |
 
 The plugin declares no MCP server: generation is the CLI's work, and the hook
 only reads what the CLI wrote (ADR 0038).

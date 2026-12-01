@@ -125,11 +125,10 @@ test("the installed skill routes each generation path to its module", () => {
       /state the module\s+path you selected, then read that module \*\*before exploring\*\*/
     );
 
-    // Only the critical path loads the review pack.
-    assert.doesNotMatch(reference("project-tour.md"), /codetour-adaptation/);
-    assert.doesNotMatch(reference("changes-tour-neutral.md"), /codetour-adaptation/);
-    assert.match(reference("changes-tour-critical.md"), /codetour-adaptation\.md/);
-    assert.match(reference("changes-tour-critical.md"), /`upstream-LICENSE\.txt`/);
+    // Only the critical path loads the review method.
+    assert.doesNotMatch(reference("project-tour.md"), /critical-review/);
+    assert.doesNotMatch(reference("changes-tour-neutral.md"), /critical-review/);
+    assert.match(reference("changes-tour-critical.md"), /`critical-review\.md`/);
 
     // A Changes Tour of either mode carries both mandatory refs.
     for (const module of ["changes-tour-neutral.md", "changes-tour-critical.md"]) {
