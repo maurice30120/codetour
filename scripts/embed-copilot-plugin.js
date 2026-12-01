@@ -14,9 +14,18 @@ const root = path.resolve(__dirname, "..");
 const sourceDir = path.join(root, "packages", "copilot-plugin");
 const target = path.join(root, "src", "cli", "copilot-plugin.generated.ts");
 
+// Names that live in packages/copilot-plugin/ but ship nothing in the installed
+// plugin: critical-review/ is the readable pack embed-review-skill.js copies
+// into the shipped skills/codetour-generate/references/, and COPILOT-CLI.md is
+// the host surface documented beside the plugin, not a plugin component. The
+// installed plugin ships no documentation besides its README. The component
+// list of src/cli/copilotPlugin.test.ts is the contract this set keeps.
+const NOT_SHIPPED = new Set(["critical-review", "COPILOT-CLI.md"]);
+
 function walk(directory, prefix = "") {
   const entries = [];
   for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
+    if (NOT_SHIPPED.has(entry.name)) continue;
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) entries.push(...walk(path.join(directory, entry.name), relative));
     else if (entry.isFile()) entries.push(relative);
