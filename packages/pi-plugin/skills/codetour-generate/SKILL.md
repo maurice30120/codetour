@@ -68,10 +68,15 @@ names, and base every statement on the code you read.
 - **Language**: write the title, the description and every step in the
   user's language — not the language of the code, of the commit messages or of
   this document.
-- **Workspace**: choose it at generation time. Default to the workspace root of
-  the session; when the user names another project, pass that directory. Every
-  creation takes an explicit `--workspace <dir>`, and nothing is written
-  outside it.
+- **Workspace**: choose it at generation time, and prefer the workspace root of
+  the session — the directory the session started in, not a subdirectory of it
+  and not another checkout. Every creation takes an explicit
+  `--workspace <dir>`, and nothing is written outside it. When the Tour has to
+  be created elsewhere (a linked worktree, a subdirectory, another repository),
+  say so before running the command: name the Tour's path, and state that this
+  session's end-of-response report and `/codetour-read` do not see that Tour,
+  because both read the journal at the session root. Never report such a Tour as
+  if the session had seen it.
 
 ## 2. Build the proposal
 

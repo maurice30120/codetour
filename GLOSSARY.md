@@ -48,8 +48,12 @@ _Avoid_: Tour writer, generator model
 The single project directory a Tour Generator may inspect and in which generated Tours are persisted; every creation names it explicitly with `--workspace <dir>`, and nothing is written outside it.
 _Avoid_: Current folder, ambient workspace
 
+**Session Workspace**:
+The directory a Host started its session in, which is the only root from which that Host's Response Summary and Tour listing find a Tour; a Tour Workspace that differs from it — a linked worktree, a subdirectory, another repository — produces a Tour the session does not report.
+_Avoid_: Current directory, cwd, project root
+
 **Generation Run**:
-One generation, scoped to exactly one Tour Workspace and one agent session, which is the unit the Creation Journal and the Response Summary refer to.
+One generation, scoped to exactly one Tour Workspace and one agent session, which is the unit the Creation Journal and the Response Summary refer to; its Creation Journal is attributed to a session only when the Tour Workspace is that session's Session Workspace.
 _Avoid_: Session, task, generation attempt
 
 **Creation Journal**:
