@@ -57,6 +57,13 @@ as an absolute path (`git rev-parse --show-toplevel`, or the directory the user
 named). One creation addresses one workspace: every anchor and the Tour file
 itself stay inside it.
 
+Prefer the directory the session started in — not a subdirectory of it and not
+another checkout. When the Tour has to be created elsewhere (a linked worktree,
+a subdirectory, another repository), say so before running the command: name
+the Tour's path, and state that this session's end-of-response summary and Tour
+listing do not see that Tour, because both resolve at the session root. Never
+report such a Tour as if the session had seen it.
+
 ## 3. Build the proposal
 
 ### Mermaid diagrams
