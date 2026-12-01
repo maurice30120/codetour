@@ -137,9 +137,7 @@ test("the real Copilot CLI installs, inspects and uninstalls the Agent Plugins 1
       "skills/codetour-generate/references/project-tour.md",
       "skills/codetour-generate/references/changes-tour-neutral.md",
       "skills/codetour-generate/references/changes-tour-critical.md",
-      "skills/codetour-generate/references/codetour-adaptation.md",
-      "skills/codetour-generate/references/upstream-code-review.md",
-      "skills/codetour-generate/references/upstream-LICENSE.txt"
+      "skills/codetour-generate/references/critical-review.md"
     ]) {
       assert.ok(existsSync(path.join(cached.cache_path, ...relative.split("/"))), `${relative} was installed`);
     }

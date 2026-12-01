@@ -6,7 +6,7 @@ It ships three skills and one informative hook, and no server:
 
 - the `codetour-generate` skill, behind `/codetour-generate`, which explores the
   workspace and creates the Tour with the local `codetour` CLI
-  (`create-project-tour` / `create-changes-tour`), with the critical-review pack
+  (`create-project-tour` / `create-changes-tour`), with the critical-review method
   it must read for a critical Changes Tour in
   `skills/codetour-generate/references/`;
 - the `codetour-write` skill, behind `/codetour-write <request>`, which decides
@@ -86,10 +86,11 @@ started beside the CLI: no `prompts/get`, no run state, no fallback prompt. If
 
 The critical-review method is part of the plugin: the
 `references/changes-tour-critical.md` module the skill routes a `critical`
-Changes Tour to requires reading `codetour-adaptation.md`,
-`upstream-code-review.md` and `upstream-LICENSE.txt`, which ship byte for byte
+Changes Tour to requires reading `critical-review.md`, which ships byte for byte
 beside it; on a Project Tour or a neutral Changes Tour the skill tells the agent
-not to open that pack. See [the critical review skill](../tour-generation/CRITICAL-REVIEW.md).
+not to open that method. CodeTour owns that text — inspired by Matt Pocock's
+MIT-licensed `code-review` skill, with no upstream copy and no licence file
+shipped (ADR 0041). See [the critical review skill](../tour-generation/CRITICAL-REVIEW.md).
 
 ## Read a Tour
 
@@ -170,7 +171,7 @@ All of that is removed with the server it spoke to:
 - there is no run state and no continuation; the hook is informative;
 - `create_project_tour`, `create_changes_tour`, the generation prompts and the
   `codetour://review/critical-instructions` resource no longer exist as MCP
-  surfaces; the CLI commands and the shipped `references/` pack replace them.
+  surfaces; the CLI commands and the shipped `references/` files replace them.
 
 See
 [ADR 0038](../../docs/adr/0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md)

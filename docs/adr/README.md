@@ -48,6 +48,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0038 | 0057 | [Create Tours with a skill and a local CLI, and ship no MCP server](0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md) |
 | 0039 | 0058 | [Revise a Tour with a partial proposal guarded by a fingerprint](0039-revise-a-tour-with-a-partial-proposal-guarded-by-a-fingerprint.md) |
 | 0040 | — | [Install the standalone CLI per user from release archives](0040-install-the-standalone-cli-per-user-from-release-archives.md) |
+| 0041 | — | [Own the critical review method instead of vendoring it](0041-own-the-critical-review-method.md) |
 
 ## Retired former numbers
 

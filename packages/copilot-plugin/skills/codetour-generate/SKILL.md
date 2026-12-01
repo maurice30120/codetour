@@ -43,8 +43,8 @@ them.
 | **Changes Tour**, `neutral` | [references/changes-tour-neutral.md](references/changes-tour-neutral.md) |
 | **Changes Tour**, `critical` | [references/changes-tour-critical.md](references/changes-tour-critical.md) |
 
-Only the critical module carries the review pack of a critical Changes Tour. On
-a Project Tour or a neutral Changes Tour, do not open that pack: nothing it says
+Only the critical module carries the review method of a critical Changes Tour. On
+a Project Tour or a neutral Changes Tour, do not open that method: nothing it says
 applies to them.
 
 Whatever the path, read the entry points and the main modules, not just the file
