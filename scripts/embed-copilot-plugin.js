@@ -46,9 +46,7 @@ for (const required of [
   "skills/codetour-generate/references/project-tour.md",
   "skills/codetour-generate/references/changes-tour-neutral.md",
   "skills/codetour-generate/references/changes-tour-critical.md",
-  "skills/codetour-generate/references/codetour-adaptation.md",
-  "skills/codetour-generate/references/upstream-code-review.md",
-  "skills/codetour-generate/references/upstream-LICENSE.txt",
+  "skills/codetour-generate/references/critical-review.md",
   "skills/codetour-read/SKILL.md",
   "skills/codetour-write/SKILL.md"
 ]) {

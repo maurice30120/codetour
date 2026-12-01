@@ -270,7 +270,7 @@ test("the artifact ships no MCP server and no declaration of one", () => {
     const content = fs.readFileSync(path.join(shared.artifact, file), "utf8");
     assert.doesNotMatch(content, /Usage: codetour-mcp/, `${file} carries an MCP server entry`);
   }
-  // The critical-review pack travels inside the bundle, so a created critical
+  // The critical-review method travels inside the bundle, so a created critical
   // Changes Tour has its method offline.
   const bundle = fs.readFileSync(path.join(shared.artifact, "dist", "cli.js"), "utf8");
   assert.match(bundle, /\*\*Standards:\*\*/);

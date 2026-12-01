@@ -138,7 +138,7 @@ const sharedSection = skill => {
   return match[1];
 };
 
-test("both generation skills state the routing, the pack isolation and the refs in one wording", () => {
+test("both generation skills state the routing, the method isolation and the refs in one wording", () => {
   // The Changes Tour refs and the PR/MR context used to live in the neutral
   // module alone, so the critical path never saw them: they belong to the skill
   // every path loads, and the two hosts share the wording.
@@ -158,11 +158,11 @@ test("both generation skills state the routing, the pack isolation and the refs 
       /state the module\s+path you selected, then read that module \*\*before exploring\*\*/,
       `${host} states the selected module before exploring`
     );
-    // The pack isolation is a rule the agent can follow, not a prediction.
+    // The method isolation is a rule the agent can follow, not a prediction.
     assert.match(
       skill,
-      /On\s+a Project Tour or a neutral Changes Tour, do not open that pack/,
-      `${host} forbids the pack on the other paths`
+      /On\s+a Project Tour or a neutral Changes Tour, do not open that method/,
+      `${host} forbids the method on the other paths`
     );
     assert.match(skill, /Whatever the path, read the entry points and the main modules/);
   }

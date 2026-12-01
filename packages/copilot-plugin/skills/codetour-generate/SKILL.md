@@ -43,8 +43,8 @@ them.
 | **Changes Tour**, `neutral` | [references/changes-tour-neutral.md](references/changes-tour-neutral.md) |
 | **Changes Tour**, `critical` | [references/changes-tour-critical.md](references/changes-tour-critical.md) |
 
-Only the critical module carries the review pack of a critical Changes Tour. On
-a Project Tour or a neutral Changes Tour, do not open that pack: nothing it says
+Only the critical module carries the review method of a critical Changes Tour. On
+a Project Tour or a neutral Changes Tour, do not open that method: nothing it says
 applies to them.
 
 Whatever the path, read the entry points and the main modules, not just the file
@@ -56,6 +56,13 @@ Every command runs at the workspace root, and `--workspace` receives that root
 as an absolute path (`git rev-parse --show-toplevel`, or the directory the user
 named). One creation addresses one workspace: every anchor and the Tour file
 itself stay inside it.
+
+Prefer the directory the session started in — not a subdirectory of it and not
+another checkout. When the Tour has to be created elsewhere (a linked worktree,
+a subdirectory, another repository), say so before running the command: name
+the Tour's path, and state that this session's end-of-response summary and Tour
+listing do not see that Tour, because both resolve at the session root. Never
+report such a Tour as if the session had seen it.
 
 ## 3. Build the proposal
 
@@ -80,8 +87,16 @@ One JSON object, with the fields the CLI validates:
 - `questions` (at most four short strings) attach the questions the reader
   should answer at that step.
 
+Keep the Tour at fifteen steps or fewer: count before submitting and merge
+overlapping steps, because the CLI reports `STEP_LIMIT_EXCEEDED` in the success
+document of a Tour it has already written.
+
 Explore the workspace before proposing anything and verify each anchor against
-the applicable file version as described in the anchor reference.
+the applicable file version as described in the anchor reference. The CLI
+resolves every anchor as it writes the Tour and returns each failure in `issues`,
+one `path` per anchor: never re-implement that check in a script of your own —
+the reported anchors are the whole correction, and a rejected proposal writes
+nothing.
 
 With `includeUncommittedChanges` left at `false`, the Tour compares committed
 state only: ground every claim in the committed diff and the files at `headRef`,

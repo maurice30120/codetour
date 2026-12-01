@@ -23,7 +23,7 @@ instead of whatever `codetour` happens to be on `PATH`.
 | `lib/reader.mjs` | The terminal reader: the shipped CLI's interactive reader, spawned in this terminal and waited for. |
 | `skills/codetour-generate/SKILL.md` | The generation entry point: the agent explores the workspace and creates the Tour with the CLI. |
 | `skills/codetour-write/SKILL.md` | Creation **or revision** from a request: a revision previews with `codetour revise-tour --dry-run` and writes only after the user approves that preview. |
-| `skills/codetour-generate/references/` | The path modules the skill reads before exploring (`project-tour.md`, `changes-tour-neutral.md`, `changes-tour-critical.md`), the Mermaid and anchor guidance, and the critical-review pack only the critical module carries: the CodeTour adaptation, the verbatim upstream skill and its MIT license. |
+| `skills/codetour-generate/references/` | The path modules the skill reads before exploring (`project-tour.md`, `changes-tour-neutral.md`, `changes-tour-critical.md`), the Mermaid and anchor guidance, and the critical-review method only the critical module carries (`critical-review.md`). |
 
 ## No server, no checkout
 
