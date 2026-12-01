@@ -15,8 +15,8 @@
 #      otherwise `codetour --install all`. VS Code receives the extension only
 #      when its `code` command is on PATH.
 # Running it again replaces the installed release. `codetour --uninstall`
-# removes everything, this CLI included. See README.md >> Install or update
-# with one command. On Windows, use install-latest.ps1 from PowerShell.
+# removes everything, this CLI included. See README.md >> Install, in the one-
+# command block. On Windows, use install-latest.ps1 from PowerShell.
 #
 # Settings, relative to the default (latest stable release, Host picker):
 #   CODETOUR_TAG=<tag>            install this exact release
