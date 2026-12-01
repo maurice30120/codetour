@@ -1,7 +1,29 @@
-/wt-*/
-# TokenEconomizer is a sibling checkout, not part of this repository.
-/TokenEconomizer/
-/.tokeneconomizer-venv/
-/.DS_Store
+# Build output and installed dependencies
+dist
+node_modules
+.vscode-test/
+*.vsix
+
+.DS_Store
 __pycache__/
 *.pyc
+
+# Local agent and harness state
+.agents/
+skills-lock.json
+docs/agents/
+.vibe
+.vibe/skills
+.pi/
+.scratch/
+rapport-difficultes-mcp-codetour.md
+.playwright-mcp/
+
+# Local provider credentials
+.env.local
+
+# Local research diagnostics may contain workspace content
+.tours/.log/
+
+# Local config (may hold a provider API key)
+.tours/config.json

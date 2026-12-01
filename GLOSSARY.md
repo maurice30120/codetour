@@ -1,0 +1,145 @@
+# CodeTour
+
+CodeTour is a VS Code extension that records and plays back guided tours of a codebase, plus a generation skill and a local CLI through which an AI agent authors those tours.
+
+## Language
+
+### Tours
+
+**Tour**:
+An ordered sequence of contextual explanations attached to relevant locations in a codebase.
+_Avoid_: Walkthrough file, generated documentation
+
+**Tour Step**:
+One contextual stop in a Tour, anchored to a code location or content surface and carrying a description.
+_Avoid_: Comment, slide
+
+**Tour Anchor**:
+A stable location in the codebase that associates a Tour Step with the code or directory it explains.
+_Avoid_: Pointer, target
+
+**Project Tour**:
+A guided explanation of a codebase's purpose, structure and important execution paths, for a developer discovering the project.
+_Avoid_: Global tour, architecture tour
+
+**Changes Tour**:
+A guided explanation of the intent, implementation and impact of the committed changes on a branch since it diverged from its base; uncommitted changes are excluded unless explicitly included.
+_Avoid_: Change mode, diff tour, branch tour
+
+**Tour Revision**:
+A change to an existing Tour, such as adding, removing or rewriting a Tour Step.
+_Avoid_: Edit, patch
+
+**Tour Step Draft**:
+An unsaved change to a Tour Step's explanation.
+_Avoid_: Pending edit, local copy
+
+**Mermaid Diagram**:
+A visual explanation whose Mermaid source is embedded in a Tour's explanatory Markdown and rendered by CodeTour for the reader.
+_Avoid_: Schema, generated image
+
+### Generation
+
+**Tour Generator**:
+An AI agent that analyses a workspace and proposes a Project Tour, a Changes Tour or a Tour Revision through the CodeTour generation and write skills and the local `codetour` commands.
+_Avoid_: Tour writer, generator model
+
+**Tour Workspace**:
+The single project directory a Tour Generator may inspect and in which generated Tours are persisted; every creation names it explicitly with `--workspace <dir>`, and nothing is written outside it.
+_Avoid_: Current folder, ambient workspace
+
+**Generation Run**:
+One generation, scoped to exactly one Tour Workspace and one agent session, which is the unit the Creation Journal and the Response Summary refer to.
+_Avoid_: Session, task, generation attempt
+
+**Creation Journal**:
+The record the CLI appends after a successful write, one file per write under `<workspace>/.tours/.log/creations/`, naming the workspace, the Tour, the kind of write, whether it was created or revised, and the run that made it.
+_Avoid_: Run state, hook cache, agent memory, transcript
+
+**Response Summary**:
+What the `agentStop` hook prints on stderr at the end of a response that created or modified Tours: those Tours, each said as created or modified, then at most one token reading for the response as a whole; it never blocks, never asks for a continuation and never changes the agent's exit status.
+_Avoid_: Run telemetry, cost accounting, guard decision
+
+**Pre-Launch Report**:
+The display a host emits before a generation, naming the resolved Tour Workspace, the installed integration files, the installed plugin or package and the CLI that will serve the session, with one problem per hazard reported at error level and never stopping the run.
+_Avoid_: Integration banner, doctor output, gate
+
+**AgentStop Hook**:
+The Copilot `agentStop` hook of the Agent Plugin: it reads the Creation Journal and the session transcript, prints the Response Summary and always answers `{}` with exit 0.
+_Avoid_: Guard, auto-consolidation, retry loop, second agent
+
+### Images
+
+**Tour Image**:
+An image generated to illustrate one specific Tour, stored under `.tours/images/<tour-name>/` and referenced by that Tour's Markdown.
+_Avoid_: Generated image, tour asset
+
+**Project Image**:
+An image that belongs to the codebase, stored outside `.tours/`; Tour generation may reference it but never create it.
+_Avoid_: Workspace image, user image
+
+### Reading
+
+**Playback Surface**:
+A user-visible place where a Tour or Tour Step description is presented while reading a Tour.
+_Avoid_: Component, container
+
+**Expanded Description View**:
+The side panel displaying the active Tour Step's explanation while the code retains its Anchor marker.
+_Avoid_: Prototype, variant A
+
+**Tour Step Conversation**:
+A discussion with an agent about one Tour Step, grounded in its displayed code and explanation; each Tour Step has its own.
+_Avoid_: Tour chat, workspace chat
+
+**Forbidden tool**:
+A tool call a Tour Step Conversation's agent is never allowed to run — one that writes, deletes, moves or executes; the reader is told when one runs anyway.
+_Avoid_: Disallowed tool, unsafe tool
+
+**Step Narration**:
+The optional local text-to-speech rendering of the active Tour Step's description while reading, off by default and never advancing the Tour.
+_Avoid_: Voiceover, audio tour, TTS playback
+
+**Narration Spell Dictionary**:
+The fixed code constant mapping identifier tokens to the letter-by-letter spoken spelling the voice reads in their place.
+_Avoid_: Acronym map, A–Z mapping, word list
+
+### Agents
+
+**Agent Plugin**:
+The Agent Plugins 1.0 package under `packages/copilot-plugin/`: a manifest, the Copilot components and the generation, reading and revision skills the standalone CLI embeds and installs for a host.
+_Avoid_: Extension bundle, marketplace plugin, plugin directory
+
+**Agent Profile**:
+One ACP agent CodeTour knows how to start for a Tour Step Conversation, with a fixed rank in the local catalogue that decides which agent answers by default.
+_Avoid_: Provider, ACP provider, backend, model host
+
+**Agent Availability**:
+Whether an Agent Profile can answer right now: unknown, not installed, installed but unverified, authentication required, available, or connection error; only an available agent answers by default.
+_Avoid_: Health, readiness, agent status
+
+**Effective Agent**:
+The Agent Profile that a Tour Step Conversation's session is actually bound to, as the agent's own handshake confirmed it; before any session exists, the reader only has a preselected profile.
+_Avoid_: Current provider, active agent, selected agent
+
+**Effective Model**:
+The model an agent confirmed for the running session, which is what the reader sees; the reader's choice is a request until the agent confirms it.
+_Avoid_: Selected model, current model, default model
+
+**Agent-Managed Model**:
+The state of an agent that advertises no model selection at all: the reader chooses no model and the agent alone decides.
+_Avoid_: Auto model, hidden model
+
+**Agent Probe**:
+The one bounded handshake that turns an Agent Profile's unknown or unverified availability into a state the reader can act on, without asking a question.
+_Avoid_: Health check, ping, preflight
+
+### Distribution
+
+**Host**:
+A tool that receives a CodeTour integration: VS Code receives the extension, GitHub Copilot CLI and Pi receive the Agent Plugin.
+_Avoid_: Agent (for the install target), target, platform
+
+**Installer**:
+The one-command script that installs or updates every CodeTour component on a machine — the VS Code extension, the standalone CLI and the integration of each chosen Host.
+_Avoid_: Setup script, bootstrap, install-local

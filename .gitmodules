@@ -1,3 +1,0 @@
-[submodule "postgres-benchmark"]
-	path = codetour/poc/benchmark/postgres
-	url = https://github.com/postgres/postgres.git

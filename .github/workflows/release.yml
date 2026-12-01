@@ -17,16 +17,25 @@ permissions:
 
 jobs:
   Release:
-    defaults:
-      run:
-        working-directory: codetour
     # Standard hosted runners are free only while the repository is public.
     if: github.event.repository.private == false
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        # One runner per release target: the VSIX and the standalone CLI both
+        # carry that target's native rasterizer, and the CLI its Node runtime.
+        include:
+          - os: macos-latest
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: windows-latest
+            target: win32-x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout release tag
@@ -36,7 +45,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: codetour/.nvmrc
+          node-version-file: .nvmrc
       - name: Install pinned npm
         run: npm install --global npm@12.0.1
         working-directory: ${{ runner.temp }}
@@ -47,9 +56,28 @@ jobs:
       - run: npm ci --prefix packages/tour-generation
       - name: Package platform VSIX
         run: npm run package
-      - name: Attach platform VSIX to GitHub release
+        env:
+          CODETOUR_TARGET: ${{ matrix.target }}
+      - name: Name the standalone CLI archive
         shell: bash
-        run: gh release upload --clobber -- "$RELEASE_TAG" codetour-*.vsix
+        run: echo "CLI_NAME=codetour-cli-${{ matrix.target }}-$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+      # The default shell on purpose: on Windows the packager extracts the Node
+      # zip with the system tar, which a bash step would shadow with GNU tar.
+      - name: Package standalone CLI
+        run: node scripts/package-standalone.js --output "standalone/${{ env.CLI_NAME }}"
+      # One top-level directory per archive, codetour-cli-<target>-<version>/,
+      # which the Installer extracts and moves into place.
+      - name: Archive standalone CLI
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            (cd standalone && 7z a -tzip -bd "../$CLI_NAME.zip" "$CLI_NAME" > /dev/null)
+          else
+            tar -czf "$CLI_NAME.tar.gz" -C standalone "$CLI_NAME"
+          fi
+      - name: Attach platform VSIX and standalone CLI to GitHub release
+        shell: bash
+        run: gh release upload --clobber -- "$RELEASE_TAG" codetour-*.vsix "$CLI_NAME".*
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -67,3 +95,88 @@ jobs:
           fi
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
+
+  Checksums:
+    needs: Release
+    if: github.event.repository.private == false
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      # SHA256SUMS lists every CodeTour asset of the release; the Installer
+      # refuses a download it does not list or that does not match.
+      - name: Write SHA256SUMS for the release assets
+        shell: bash
+        run: |
+          mkdir assets && cd assets
+          gh release download "$RELEASE_TAG" --pattern 'codetour-*'
+          sha256sum codetour-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload --clobber -- "$RELEASE_TAG" SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+  Installer:
+    needs: Checksums
+    if: github.event.repository.private == false
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # The Installer of the release tag installs that very release. No Host is
+    # installed on the runners (no `code`, `copilot` or `pi`), so `all` skips
+    # each one with its reason and still installs the CLI.
+    env:
+      CODETOUR_REPO: ${{ github.repository }}
+      CODETOUR_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      CODETOUR_HOSTS: all
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Run the Installer (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sh scripts/install-latest.sh < /dev/null
+      - name: Run the Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/install-latest.ps1
+      - name: Use the installed CLI (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          # -q: a selected line exits 0 even though some profiles do not exist.
+          grep -qF '# Added by the CodeTour Installer' ~/.bashrc ~/.zshrc ~/.profile ~/.bash_profile 2>/dev/null
+          export PATH="$HOME/.codetour/bin:$PATH"
+          test "$(command -v codetour)" = "$HOME/.codetour/bin/codetour"
+          codetour --version
+          codetour --agents
+          ls "$HOME"/.codetour/cli/codetour-*.vsix
+          codetour --uninstall
+          test ! -e "$HOME/.codetour"
+          ! grep -qF '# Added by the CodeTour Installer' ~/.bashrc ~/.zshrc ~/.profile ~/.bash_profile 2>/dev/null
+      # A new step is a new shell: Path comes from the user environment the
+      # Installer wrote, not from the Installer's own process.
+      - name: Use the installed CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          $codetour = (Get-Command codetour).Source
+          if ($codetour -ne (Join-Path $env:LOCALAPPDATA 'codetour\bin\codetour.cmd')) { throw "codetour resolves to $codetour" }
+          codetour --version
+          if ($LASTEXITCODE -ne 0) { throw 'codetour --version failed' }
+          codetour --agents
+          if ($LASTEXITCODE -ne 0) { throw 'codetour --agents failed' }
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'codetour\cli\codetour-*.vsix')
+          codetour --uninstall
+          if ($LASTEXITCODE -ne 0) { throw 'codetour --uninstall failed' }
+          Start-Sleep -Seconds 10
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'codetour')) { throw 'the CLI directory was not removed' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like '*codetour\bin*') { throw 'the user Path still lists the CLI' }
