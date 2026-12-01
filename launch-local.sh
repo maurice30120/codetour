@@ -3,6 +3,7 @@
 # TokenEconomizer Python only when --with-te asks for it.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+workspace="$(dirname "$root")"
 usage() {
   cat <<'HELP'
 Usage : ./launch-local.sh {pi|copilot} [--with-te] [--memory=CHOIX] [arguments de l'outil...]
@@ -49,8 +50,8 @@ done
 [ -n "$host" ] || { usage >&2; exit 2; }
 
 if (( with_te )); then
-  python="$root/.tokeneconomizer-venv/bin/python"
-  [ -x "$python" ] && [ -f "$root/.tokeneconomizer-venv/.local-install-owned" ] || { printf 'Run ./install-local.sh --with-te first.\n' >&2; exit 1; }
+  python="$workspace/.tokeneconomizer-venv/bin/python"
+  [ -x "$python" ] && [ -f "$workspace/.tokeneconomizer-venv/.local-install-owned" ] || { printf 'Run ./install-local.sh --with-te first.\n' >&2; exit 1; }
   export TE_PYTHON="$python"
 elif [ -n "$memory" ]; then
   printf -- '--memory ne configure que TokenEconomizer : ajoutez --with-te.\n' >&2

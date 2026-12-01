@@ -2,7 +2,9 @@
 # Install the local agent integrations and refresh CodeTour in VS Code Insiders.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
-ct="$root/codetour"
+# TokenEconomizer and its Python environment are siblings of this repository.
+workspace="$(dirname "$root")"
+ct="$root"
 # TokenEconomizer is a separate, optional checkout: nothing below needs it unless
 # --with-te asks for it. Empty `te` means "install CodeTour alone".
 te=""
@@ -10,13 +12,13 @@ usage() {
   cat <<'HELP'
 Usage: ./install-local.sh [--pi | --copilot | --insiders] [--with-te[=PATH]] [--help]
 
-Build CodeTour from ./codetour and install its local integration into Pi and
+Build CodeTour from this checkout and install its local integration into Pi and
 GitHub Copilot CLI (both by default). CodeTour alone is enough: TokenEconomizer
 is not required or referenced unless you ask for it.
 --pi or --copilot selects the agent integration to install. If VS Code Insiders
 is detected, its CodeTour extension is refreshed from the local build as well.
 --insiders installs only the CodeTour extension in VS Code Insiders.
---with-te also installs TokenEconomizer (default ./TokenEconomizer, or PATH) in
+--with-te also installs TokenEconomizer (default ../TokenEconomizer, or PATH) in
 its own Python environment and registers its plugin with the selected hosts.
 Existing installations of these named plugins may be replaced; other plugins
 and settings are preserved.
@@ -39,7 +41,7 @@ for arg in "$@"; do
       if [ "$arg" = --pi ]; then copilot=0
       elif [ "$arg" = --copilot ]; then pi=0
       else pi=0; copilot=0; insiders_only=1; fi ;;
-    --with-te) te="$root/TokenEconomizer" ;;
+    --with-te) te="$workspace/TokenEconomizer" ;;
     --with-te=*) te="${arg#--with-te=}" ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -51,7 +53,7 @@ if [ -n "$te" ] && (( insiders_only )); then
 fi
 fail() { printf 'install-local: %s\n' "$*" >&2; exit 1; }
 for cmd in node npm; do command -v "$cmd" >/dev/null || fail "$cmd is required on PATH"; done
-[ -f "$ct/package.json" ] || fail 'expected the codetour checkout beside this script'
+[ -f "$ct/package.json" ] || fail 'expected the CodeTour checkout at the repository root'
 
 insiders="$(type -P code-insiders || true)"
 if [ -z "$insiders" ] && [ "$(uname -s)" = Darwin ]; then
@@ -115,7 +117,7 @@ fi
 
 # The host processes must inherit TE_PYTHON; launch-local.sh supplies it without
 # changing the user's shell or host settings. Never reuse an unrelated venv.
-venv="$root/.tokeneconomizer-venv"
+venv="$workspace/.tokeneconomizer-venv"
 if [ -e "$venv" ] && [ ! -f "$venv/.local-install-owned" ]; then
   fail "refusing to modify existing unowned environment: $venv"
 fi

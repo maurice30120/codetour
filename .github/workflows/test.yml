@@ -9,9 +9,6 @@ permissions:
 
 jobs:
   test:
-    defaults:
-      run:
-        working-directory: codetour
     # Pull requests test the merge result; pushes test only the default branch.
     # This avoids duplicate feature-branch runs while retaining post-merge CI.
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
@@ -31,7 +28,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: codetour/.nvmrc
+          node-version-file: .nvmrc
       - name: Install pinned npm
         run: npm install --global npm@12.0.1
         working-directory: ${{ runner.temp }}
@@ -66,9 +63,6 @@ jobs:
   # time; five parallel macOS jobs queue past the 15-minute acquisition limit
   # and are cancelled. One job runs every suite on that single runner instead.
   test-macos:
-    defaults:
-      run:
-        working-directory: codetour
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     timeout-minutes: 45
     runs-on: macos-latest
@@ -76,7 +70,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: codetour/.nvmrc
+          node-version-file: .nvmrc
       - name: Install pinned npm
         run: npm install --global npm@12.0.1
         working-directory: ${{ runner.temp }}
