@@ -79,7 +79,8 @@ function element(id: string, tagName = "div"): FakeElement {
 
 function runClient() {
   const ids = ["tour-title", "provenance", "quit", "tour-list", "rail", "article",
-    "step-title", "anchor", "description", "code", "note", "conversation"];
+    "step-title", "anchor", "description", "code", "note", "conversation",
+    "conversation-history", "conversation-question", "conversation-send", "conversation-stop", "conversation-clear", "agent-select", "model-select", "agent-connect", "agent-retry", "connection-notice", "captured-provenance"];
   const elements = new Map(ids.map(id => [id, element(id)]));
   const documentListeners: Record<string, (event?: any) => void> = {};
   const posts: { path: string; body: any }[] = [];
@@ -193,4 +194,27 @@ test("the client renders a Tour without Steps without inventing content", () => 
   });
   assert.equal(client.elements.get("step-title")!.textContent, "Tour has no steps.");
   assert.equal(client.elements.get("description")!.innerHTML, "");
+});
+
+
+test("the web reader exposes conversation controls", () => {
+  const page = createWebReaderPage({ nonce: "n" });
+  for (const id of ["conversation-history", "conversation-question", "conversation-send", "conversation-stop", "conversation-clear", "agent-select", "model-select", "agent-connect", "agent-retry", "connection-notice", "captured-provenance"]) {
+    assert.match(page, new RegExp(`id="${id}"`));
+  }
+});
+
+test("the conversation controls send commands and show streaming answers", async () => {
+  const client = runClient();
+  client.stream.emit({ ...state(0), conversation: {
+    exchanges: [{ question: "Why?", answer: "Streaming", pending: true }],
+    responding: true, agents: { agents: [], settled: true, unavailable: false }
+  } });
+  assert.equal(client.elements.get("conversation-send")!.disabled, true);
+  assert.equal(client.elements.get("conversation-history")!.children[0].children[1].textContent, "Agent: Streaming");
+  client.elements.get("conversation-stop")!.click();
+  client.elements.get("conversation-clear")!.click();
+  assert.deepEqual(client.posts, [
+    { path: "/api/stop", body: {} }, { path: "/api/clear", body: {} }
+  ]);
 });

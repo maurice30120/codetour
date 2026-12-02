@@ -87,6 +87,41 @@
     article.hidden = false;
   }
 
+  function renderConversation(conversation) {
+    if (!conversation) return;
+    text("captured-provenance", conversation.capturedProvenance);
+    text("connection-notice", conversation.notice);
+    var agents = conversation.agents.agents || [];
+    replaceChildren(byId("agent-select"), agents.map(function (agent) {
+      var option = document.createElement("option");
+      option.value = agent.name;
+      option.textContent = agent.name + " (" + agent.state + ")";
+      option.disabled = !agent.selectable;
+      option.selected = agent.selected;
+      return option;
+    }));
+    var models = conversation.models || {};
+    replaceChildren(byId("model-select"), (models.options || []).map(function (model) {
+      var option = document.createElement("option");
+      option.value = model.value;
+      option.textContent = model.name || model.value;
+      option.selected = model.value === models.model;
+      return option;
+    }));
+    replaceChildren(byId("conversation-history"), conversation.exchanges.map(function (exchange) {
+      var block = document.createElement("div");
+      var question = document.createElement("p");
+      question.textContent = "You: " + exchange.question;
+      var answer = document.createElement("p");
+      answer.textContent = (exchange.agent ? exchange.agent.agent : "Agent") + ": " +
+        (exchange.answer || (exchange.pending ? "…" : "")) + (exchange.interrupted ? " (interrupted)" : "");
+      block.appendChild(question); block.appendChild(answer);
+      return block;
+    }));
+    byId("conversation-send").disabled = conversation.responding;
+    byId("conversation-stop").disabled = !conversation.responding;
+  }
+
   function render(next) {
     state = next;
     text("tour-title", next.tour.title);
@@ -94,6 +129,7 @@
     replaceChildren(byId("tour-list"), next.tours.map(tourItem));
     replaceChildren(byId("rail"), next.steps.map(stepItem));
     renderStep(next.step, next.emptyMessage);
+    renderConversation(next.conversation);
     document.title = next.tour.title + " · CodeTour";
   }
 
@@ -107,6 +143,7 @@
   document.addEventListener("keydown", function (event) {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     if (!state || !state.step) return;
+    if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       chooseStep(state.step.index - 1);
@@ -124,5 +161,16 @@
     }).catch(function () {});
   });
 
+  byId("conversation-send").addEventListener("click", function () {
+    var field = byId("conversation-question");
+    if (!field.value.trim()) return;
+    command("/api/ask", { question: field.value }).then(function () { field.value = ""; }).catch(function () {});
+  });
+  byId("conversation-stop").addEventListener("click", function () { command("/api/stop", {}).catch(function () {}); });
+  byId("conversation-clear").addEventListener("click", function () { command("/api/clear", {}).catch(function () {}); });
+  byId("agent-select").addEventListener("change", function () { command("/api/agent", { name: this.value }).catch(function () {}); });
+  byId("model-select").addEventListener("change", function () { command("/api/model", { value: this.value }).catch(function () {}); });
+  byId("agent-connect").addEventListener("click", function () { command("/api/connect", { name: byId("agent-select").value }).catch(function () {}); });
+  byId("agent-retry").addEventListener("click", function () { command("/api/retry", {}).catch(function () {}); });
   listen();
 })();

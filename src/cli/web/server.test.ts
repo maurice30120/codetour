@@ -357,3 +357,75 @@ test("Quit stops the reader and releases every open stream", async () => {
     await server.close();
   });
 });
+
+test("questions stream to shared tabs and stop closes the session", async () => {
+  const workspace = fixture();
+  let starts = 0;
+  let closes = 0;
+  let emit: ((text: string) => void) | undefined;
+  let finish: ((answer: string) => void) | undefined;
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({ agents: [], settled: true, unavailable: false }),
+    onStateChanged: () => () => {},
+    open: async () => {}, refresh: async () => {}, probeUnverified: async () => {},
+    connect: async () => ({ kind: "ignored" }), chooseAgent: () => {},
+    chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => {
+      starts++;
+      return {
+        identity: () => undefined, models: () => undefined,
+        prompt: async (_message, events) => {
+          emit = text => events?.onTextChunk?.(text);
+          return new Promise<string>(resolve => { finish = resolve; });
+        },
+        cancel: () => {}, close: async () => { closes++; finish?.(""); }
+      };
+    }
+  };
+  const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
+  try {
+    const session = await openBrowserSession(server.url);
+    const first = openStateStream(session);
+    const second = openStateStream(session);
+    await first.next(); await second.next();
+    assert.equal(starts, 0);
+    await post(session, "/api/ask", { question: "Why?" });
+    assert.equal(starts, 1);
+    emit?.("A streamed answer");
+    let state: WebReaderState;
+    do { state = await second.next(); } while (!state.conversation.exchanges[0]?.answer);
+    assert.equal(state.conversation.exchanges[0].answer, "A streamed answer");
+    await post(session, "/api/stop", {});
+    assert.equal(closes, 1);
+    first.close(); second.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
+test("connect presents a terminal plan and retry re-probes", async () => {
+  const workspace = fixture();
+  let refreshes = 0;
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({ agents: [], settled: true, unavailable: false }),
+    onStateChanged: () => () => {}, open: async () => {}, probeUnverified: async () => {},
+    refresh: async () => { refreshes++; },
+    connect: async (_name, present) => {
+      const plan: import("codetour-agent-management").AgentTerminalConnection = {
+        kind: "terminal", methodId: "login", label: "Example", command: "login", args: ["--device"], env: {}
+      };
+      present(plan); return { kind: "terminal", plan };
+    },
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => { throw new Error("must not open a session"); }
+  };
+  const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
+  try {
+    const session = await openBrowserSession(server.url);
+    const response = await post(session, "/api/connect", { name: "Example" });
+    assert.match(JSON.parse(response.body).conversation.notice, /login --device/);
+    await post(session, "/api/retry", {});
+    assert.equal(refreshes, 1);
+  } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});

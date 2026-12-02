@@ -1,3 +1,6 @@
+import { StepConversations } from "../../agent/stepConversations";
+import { createTerminalAgentController, buildStepChatContext } from "../stepChatSupport";
+import type { AgentController, AgentTerminalConnection } from "codetour-agent-management";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -49,6 +52,14 @@ export interface WebReaderState {
   steps: { index: number; title: string; active: boolean }[];
   /** The Code Provenance of what the reader displays (ADR 0043, #390). */
   provenance: string;
+  conversation: {
+    exchanges: ReturnType<StepConversations["view"]>["exchanges"];
+    responding: boolean;
+    capturedProvenance?: string;
+    agents: ReturnType<AgentController["state"]>;
+    models?: ReturnType<StepConversations["models"]>;
+    notice?: string;
+  };
   step?: WebReaderStep;
   /** The article text of a Tour without Steps. */
   emptyMessage?: string;
@@ -57,6 +68,7 @@ export interface WebReaderState {
 export interface WebReaderOptions {
   /** The workspace the Step Contexts resolve against, fixed at launch. */
   root: string;
+  controller?: AgentController;
   /** Every discovered Tour; the page lists them and switches between them. */
   tours: CodeTour[];
   /** The Tour the page opens on. */
@@ -138,6 +150,11 @@ function pageContentSecurityPolicy(nonce: string): string {
  */
 class WebReader {
   private readonly server: Server;
+  private readonly controller: AgentController;
+  private readonly probing: Promise<void>;
+  private readonly conversations: StepConversations;
+  private notice?: string;
+  private key(): string { return JSON.stringify([this.tour.id, this.stepIndex]); }
   private readonly token = randomBytes(32).toString("hex");
   private port = 0;
   private tour: CodeTour;
@@ -153,6 +170,13 @@ class WebReader {
 
   constructor(private readonly options: WebReaderOptions) {
     this.tour = options.tour;
+    this.controller = options.controller ?? createTerminalAgentController(options.root);
+    this.conversations = new StepConversations({
+      openSession: () => this.controller.openSession(),
+      selectModel: value => this.controller.chooseModel(value)
+    });
+    this.controller.onStateChanged(() => this.broadcast());
+    this.probing = this.controller.open().catch(() => undefined);
     // The Tour's refs are frozen when it opens, and again when the reader
     // switches Tours: the page never shows a commit the Tour did not declare.
     this.refs = freezeReadonlyTourRefs(options.root, options.tour);
@@ -213,6 +237,12 @@ class WebReader {
         title: step.title || "Step " + (index + 1),
         active: index === this.stepIndex
       })),
+      conversation: {
+        ...this.conversations.view(this.key()),
+        agents: this.controller.state(),
+        models: this.conversations.models(),
+        notice: this.notice
+      },
       provenance: this.stepProvenance ??
         displayedCodeProvenance(this.tour, { refs: this.refs })
     };
@@ -237,6 +267,7 @@ class WebReader {
       this.step = undefined;
       this.stepProvenance = undefined;
     }
+    this.conversations.activate(this.key());
     await this.renderStep();
     this.broadcast();
   }
@@ -247,6 +278,7 @@ class WebReader {
       throw new WebRequestError(400, "Step out of range.");
     }
     this.stepIndex = index;
+    this.conversations.activate(this.key());
     await this.renderStep();
     this.broadcast();
   }
@@ -292,6 +324,9 @@ class WebReader {
   }
 
   private async shutdown(): Promise<void> {
+    await this.probing;
+    await this.conversations.dispose();
+    await this.controller.dispose();
     for (const client of this.clients) client.end();
     this.clients.clear();
     const closed = new Promise<void>(resolve => this.server.close(() => resolve()));
@@ -342,6 +377,57 @@ class WebReader {
         await this.enqueue(() => this.chooseStep(body.index));
         this.sendJson(response, 200, this.state());
         return;
+      }
+      if (url.pathname === "/api/ask") {
+        if (typeof body.question !== "string" || !body.question.trim() || !this.tour.steps[this.stepIndex])
+          throw new WebRequestError(400, "A question and active Step are required.");
+        const key = this.key();
+        const step = this.tour.steps[this.stepIndex];
+        const tour = this.tour;
+        const refs = this.refs;
+        void this.conversations.ask(key, body.question, {
+          workspaceRoot: this.options.root,
+          context: () => {
+            const displayed = resolveReadonlyStepContext(this.options.root, tour, step, refs);
+            const context = buildStepChatContext(step, displayed);
+            return displayed.provenance && displayed.readFile
+              ? { context, reference: { provenance: displayed.provenance, readFile: displayed.readFile } }
+              : context;
+          }
+        }, () => this.broadcast()).then(() => this.broadcast());
+        this.sendJson(response, 202, this.state());
+        return;
+      }
+      if (url.pathname === "/api/stop") {
+        this.conversations.stop(this.key()); this.broadcast();
+        this.sendJson(response, 200, this.state()); return;
+      }
+      if (url.pathname === "/api/clear") {
+        this.conversations.clear(); this.broadcast();
+        this.sendJson(response, 200, this.state()); return;
+      }
+      if (url.pathname === "/api/agent") {
+        if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
+        if (!this.conversations.hasAnswerInFlight()) {
+          this.controller.chooseAgent(body.name); this.conversations.agentChanged();
+        }
+        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+      }
+      if (url.pathname === "/api/model") {
+        if (typeof body.value !== "string") throw new WebRequestError(400, "Model required.");
+        if (!this.conversations.hasAnswerInFlight()) await this.conversations.selectModel(body.value);
+        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+      }
+      if (url.pathname === "/api/connect") {
+        if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
+        this.notice = undefined;
+        const result = await this.controller.connect(body.name, plan => { this.notice = terminalCommand(plan); });
+        if (result.kind === "failed") this.notice = result.message;
+        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+      }
+      if (url.pathname === "/api/retry") {
+        await this.controller.refresh(); this.notice = undefined;
+        this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/quit") {
         this.sendJson(response, 200, { stopping: true });
@@ -449,4 +535,23 @@ export async function startWebReader(options: WebReaderOptions): Promise<WebRead
     stopped: reader.stopped,
     close: () => reader.close()
   };
+}
+
+function terminalCommand(plan: AgentTerminalConnection): string {
+  const words = [plan.command, ...plan.args];
+  const environment = Object.entries(plan.env);
+  if (process.platform === "win32") {
+    const quote = (word: string) => `'${word.replace(/'/g, "''")}'`;
+    const setup = environment.map(([name, value]) =>
+      `[Environment]::SetEnvironmentVariable(${quote(name)}, ${quote(value)})`
+    );
+    const command = [...setup, `& ${words.map(quote).join(" ")}`].join("; ");
+    return `To connect ${plan.label}, run in PowerShell: ${command}`;
+  }
+  const quote = (word: string) => /^[\w./:@%+=,-]+$/.test(word)
+    ? word
+    : `'${word.replace(/'/g, "'\\''")}'`;
+  const assignments = environment.map(([name, value]) => quote(`${name}=${value}`));
+  const command = [...(assignments.length ? ["env", ...assignments] : []), ...words.map(quote)];
+  return `To connect ${plan.label}, run: ${command.join(" ")}`;
 }

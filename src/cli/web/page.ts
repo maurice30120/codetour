@@ -34,7 +34,17 @@ export function createWebReaderPage(options: WebReaderPageOptions): string {
     '<p id="anchor"></p><div id="description"></div><div id="code"></div>' +
     '<p id="note" hidden></p></section>' +
     '<aside id="conversation" aria-label="Conversation"><h2>conversation</h2>' +
-    '<p id="conversation-empty">This reader has no agent yet.</p></aside>' +
+    '<p id="captured-provenance"></p><p id="connection-notice" role="status"></p>' +
+    '<label>Agent <select id="agent-select"></select></label>' +
+    '<button id="agent-connect" type="button">Connect</button>' +
+    '<button id="agent-retry" type="button">Retry</button>' +
+    '<label>Model <select id="model-select"></select></label>' +
+    '<div id="conversation-history" aria-live="polite"></div>' +
+    '<label for="conversation-question">Question</label>' +
+    '<textarea id="conversation-question"></textarea>' +
+    '<button id="conversation-send" type="button">Send</button>' +
+    '<button id="conversation-stop" type="button">Stop</button>' +
+    '<button id="conversation-clear" type="button">Clear</button></aside>' +
     "</main>" +
     '<script nonce="' + options.nonce + '">' + WEB_READER_ASSETS["app.js"] +
     "</script></body></html>";
