@@ -5,7 +5,7 @@ import {
   type StepChatContext,
   type StepChatRequest,
   type StepChatResponder
-} from "./stepChatContract";
+} from "codetour-agent-management";
 import { StepConversations } from "./stepConversations";
 
 // The Tour Step Conversation store shared by every playback surface above

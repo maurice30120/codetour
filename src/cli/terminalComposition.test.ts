@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AcpModelSelector } from "../agent/acpModelOptions";
-import type { StepChatResponder } from "../agent/stepChatContract";
+import type { AcpModelSelector } from "codetour-agent-management";
+import type { StepChatResponder } from "codetour-agent-management";
 import type { CodeTour } from "../store";
 import { loadTour } from "../store/tourSchema";
 import { NarrationController } from "./narration/NarrationController";
@@ -98,7 +98,10 @@ test("the reader can pick an installed agent and its model before sending a ques
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-reader-agents-"));
   const firstLog = path.join(root, "copilot.log");
   const selectedLog = path.join(root, "pi.log");
-  const fakeAgent = path.join(__dirname, "../agent/fakeAcpAgent.js");
+  const fakeAgent = path.join(
+    path.dirname(require.resolve("codetour-agent-management")),
+    "fakeAcpAgent.js"
+  );
   const chat = openTerminalChat(root, {
     profiles: [["Copilot", firstLog], ["Pi", selectedLog]].map(([name, log]) => ({
       name,

@@ -1,9 +1,9 @@
 import type {
+  AcpModelSelector,
   StepChatAgentIdentity,
   StepChatAnswerEvents,
   StepChatRequest
-} from "../../agent/stepChatContract";
-import type { AcpModelSelector } from "../../agent/acpModelOptions";
+} from "codetour-agent-management";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type { ReadonlyStepContext } from "../stepContext";
 

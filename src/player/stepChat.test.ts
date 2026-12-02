@@ -358,7 +358,7 @@ test("errors of the responder land in the chat without disturbing the reading", 
 });
 
 test("a panel whose probed catalogue has no usable agent explains it and disables the composer", async () => {
-  const { AGENT_CATALOGUE, AgentSelection } = require("../agent/agentCatalogue");
+  const { AGENT_CATALOGUE, AgentSelection } = require("codetour-agent-management");
   resetChatState();
   // Every Agent Profile is installed but refuses: the initial probe settles
   // with nothing usable, which no machine-dependent test could guarantee.
@@ -850,7 +850,7 @@ function announcedModel(currentValue: string, values: string[]) {
 }
 
 function unlaunchableCatalogue(workspaceRoot: string, configOptions: unknown[] = []) {
-  const { AgentSelection } = require("../agent/agentCatalogue");
+  const { AgentSelection } = require("codetour-agent-management");
   const calls: string[] = [];
   const profile = (name: string, rank: number) => ({
     name,
@@ -904,7 +904,7 @@ function signInCatalogue(
   authMethods: unknown[],
   options: { staysWaiting?: boolean } = {}
 ) {
-  const { AgentSelection } = require("../agent/agentCatalogue");
+  const { AgentSelection } = require("codetour-agent-management");
   const calls: string[] = [];
   const entry = (cwd: string) => ({
     command: process.execPath,

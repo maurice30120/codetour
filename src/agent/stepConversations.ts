@@ -1,12 +1,12 @@
 import {
   StepChatAgentUnavailableError,
+  type AcpModelSelector,
   type StepChatAgentIdentity,
   type StepChatContext,
   type StepChatHistoryEntry,
   type StepChatResponder,
   type StepChatToolUse
-} from "./stepChatContract";
-import type { AcpModelSelector } from "./acpModelOptions";
+} from "codetour-agent-management";
 
 /**
  * The Tour Step Conversation store shared by every playback surface, above

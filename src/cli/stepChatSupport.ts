@@ -3,10 +3,11 @@ import {
   agentCatalogueLabel,
   catalogueProfiles,
   commandExists,
-  type AcpAgentProfile
-} from "../agent/agentCatalogue";
-import { createFallbackStepChatResponder } from "../agent/fallbackStepChatAgent";
-import type { StepChatContext, StepChatResponder } from "../agent/stepChatContract";
+  createFallbackStepChatResponder,
+  type AcpAgentProfile,
+  type StepChatContext,
+  type StepChatResponder
+} from "codetour-agent-management";
 import type { CodeTour, CodeTourStep } from "../store";
 import type { ReadonlyStepContext } from "./stepContext";
 

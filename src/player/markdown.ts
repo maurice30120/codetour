@@ -3,9 +3,11 @@
 
 import MarkdownIt = require("markdown-it");
 import sanitizeHtml = require("sanitize-html");
-import type { AgentAvailability } from "../agent/agentCatalogue";
-import type { AcpModelValue } from "../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../agent/stepChatContract";
+import type {
+  AcpModelValue,
+  AgentAvailability,
+  StepChatAgentIdentity
+} from "codetour-agent-management";
 
 const markdown = new MarkdownIt({
   html: true,

@@ -1,4 +1,4 @@
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type { StepChatAgentIdentity } from "codetour-agent-management";
 import type { ConversationState, ReaderStatusLine } from "./viewModel";
 
 /**

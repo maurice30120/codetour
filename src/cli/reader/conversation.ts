@@ -1,7 +1,9 @@
 import type { CodeTour } from "../../store";
 import { StepConversations, type StepConversationExchange } from "../../agent/stepConversations";
-import type { AcpModelSelector } from "../../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type {
+  AcpModelSelector,
+  StepChatAgentIdentity
+} from "codetour-agent-management";
 import { buildStepChatContext } from "../stepChatSupport";
 import type { CommitFileReader, ConversationResponder, StepContextResolver } from "./collaborators";
 
