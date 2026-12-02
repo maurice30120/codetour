@@ -101,7 +101,7 @@ The bounded run of lines around a Tour Anchor that a Step Context carries when t
 _Avoid_: Excerpt, snippet
 
 **Code Provenance**:
-Which version of the code a reader displays and grounds the agent in: the current code, a Git snapshot at one commit, a comparison between two commits, or unavailable code.
+Which version of the code a reader displays and grounds the agent in: the current code, a Git snapshot at one commit, a comparison between two commits, embedded content, local changes, or unavailable code.
 _Avoid_: Source, origin, version label
 
 **Forbidden tool**:

@@ -586,7 +586,7 @@ test("an unavailable file target is reported as such, never substituted", async 
   await host.vscode.commands.executeCommand("codetourIA.endTour");
 });
 
-test("a binary buffer is reported, never sent", async () => {
+test("a binary file without an anchor is neither opened nor sent", async () => {
   resetChatState();
   const received: RecordedContext[] = [];
   setStepChatResponder({
@@ -602,8 +602,7 @@ test("a binary buffer is reported, never sent", async () => {
     {
       title: "Binary target",
       description: "Étape sur un fichier binaire.",
-      file: "src/pixel.bin",
-      line: 1
+      file: "src/pixel.bin"
     }
   ]);
 
@@ -613,6 +612,7 @@ test("a binary buffer is reported, never sent", async () => {
   // The reader keeps the description and the conversation; the binary
   // content is neither displayed nor sent, and its diagnostic says why.
   assert.equal(received.length, 1);
+  assert.ok(host.visibleTextEditors.every(editor => !editor.document.uri.path.endsWith("/pixel.bin")));
   assert.deepEqual(received[0], {
     available: false,
     path: "src/pixel.bin",

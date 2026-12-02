@@ -329,6 +329,7 @@ export interface WebviewPanel {
   receive(message: unknown): void;
 }
 class MockTextDocument implements TextDocument {
+  isDirty = false;
   constructor(
     readonly uri: Uri,
     private text: string,
@@ -364,6 +365,7 @@ class MockTextDocument implements TextDocument {
 
   replace(text: string): void {
     this.text = text;
+    this.isDirty = true;
     this.changed?.(this);
   }
 }
@@ -483,6 +485,7 @@ export function createVscodeHost(options: HostOptions = {}) {
   const files = new Map<string, string>();
   const visibleTextEditors: MockTextEditor[] = [];
   const decorationTypes: TextEditorDecorationType[] = [];
+  const statusBarItems: MockStatusBarItem[] = [];
   const commentControllers: MockCommentController[] = [];
   const panels: MockWebviewPanel[] = [];
   const onDidChangeActiveTextEditor = new EventEmitter<
@@ -528,7 +531,7 @@ export function createVscodeHost(options: HostOptions = {}) {
       return {
         mode: object.mode ?? "100644",
         object: "0000000000000000000000000000000000000000",
-        size: 0
+        size: new TextEncoder().encode(object.content ?? "").byteLength
       };
     }
   };
@@ -860,6 +863,7 @@ export function createVscodeHost(options: HostOptions = {}) {
         workspaceValue: getWorkspaceConfigurationMap(section).get(key)
       })
     }),
+    get textDocuments() { return [...documents.values()]; },
     openTextDocument: (value: Uri | { language: string; content: string }) => openTextDocument(value),
     showTextDocument: (value: Uri | MockTextDocument) => showTextDocument(value),
     registerTextDocumentContentProvider: (
@@ -888,13 +892,26 @@ export function createVscodeHost(options: HostOptions = {}) {
         fileWrites.push([uri.path, text]);
         files.set(uri.path, text);
       },
-      readFile: async (uri: Uri) =>
-        new TextEncoder().encode(files.get(uri.path) ?? ""),
-      stat: async (uri: Uri) => {
-        if (files.has(getFilePath(uri))) {
-          return { type: FileType.File };
+      readFile: async (uri: Uri) => {
+        if (uri.scheme === "git") {
+          const { ref, path } = JSON.parse(uri.query);
+          return new TextEncoder().encode(gitOptions?.objects?.[`${ref}:${path}`]?.content ?? "");
         }
-        throw FileSystemError.FileNotFound();
+        return new TextEncoder().encode(files.get(getFilePath(uri)) ?? "");
+      },
+      stat: async (uri: Uri) => {
+        if (uri.scheme === "git") {
+          const { ref, path } = JSON.parse(uri.query);
+          const object = gitOptions?.objects?.[`${ref}:${path}`];
+          if (!object) throw FileSystemError.FileNotFound();
+          return {
+            type: FileType.File,
+            size: new TextEncoder().encode(object.content ?? "").byteLength
+          };
+        }
+        const text = files.get(getFilePath(uri));
+        if (text === undefined) throw FileSystemError.FileNotFound();
+        return { type: FileType.File, size: new TextEncoder().encode(text).byteLength };
       }
     },
     applyEdit: async () => true
@@ -941,8 +958,11 @@ export function createVscodeHost(options: HostOptions = {}) {
     onDidChangeActiveColorTheme: (listener: (theme: unknown) => void) =>
       onDidChangeActiveColorTheme.event(listener),
     onDidCloseTerminal: () => new Disposable(),
-    createStatusBarItem: (_alignment?: number, _priority?: number) =>
-      new MockStatusBarItem(),
+    createStatusBarItem: (_alignment?: number, _priority?: number) => {
+      const item = new MockStatusBarItem();
+      statusBarItems.push(item);
+      return item;
+    },
     showTextDocument: (value: Uri | MockTextDocument) => showTextDocument(value),
     showWarningMessage: (message: string) => {
       messages.push(message);
@@ -1174,6 +1194,9 @@ export function createVscodeHost(options: HostOptions = {}) {
     // Every terminal the extension opened, with the options it was created with.
     terminals: () => [...terminals],
     decorationTypes,
+    // The status bar items created by the extension, so tests can read the
+    // indicator the reader shows next to the Tour.
+    statusBarItems: () => [...statusBarItems],
     visibleTextEditors,
     setFileContent,
     waitFor,

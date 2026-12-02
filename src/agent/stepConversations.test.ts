@@ -197,6 +197,48 @@ test("the accumulated thoughts stay the activity line until a later event", asyn
   await streaming;
 });
 
+test("the header keeps the Code Provenance the conversation opened on", async () => {
+  const provenanceSeen: string[] = [];
+  const settle: ((answer: string) => void)[] = [];
+  const conversations = new StepConversations({
+    answer: (request: StepChatRequest) => {
+      provenanceSeen.push(request.reference?.provenance ?? "");
+      return new Promise<string>(resolve => settle.push(resolve));
+    }
+  });
+  const captured = (provenance: string) => ({
+    context: () => ({
+      context: stepContext,
+      reference: { provenance, readFile: async () => "" }
+    }),
+    workspaceRoot: "/tour"
+  });
+
+  const first = conversations.ask("tour::0", "Ouvert sur quoi ?", captured("Snapshot abc1234"));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(provenanceSeen[0], "Snapshot abc1234");
+  assert.match(
+    conversations.view("tour::0").capturedProvenance ?? "",
+    /^Context: Snapshot abc1234, captured at /
+  );
+
+  // A stop clears the in-flight capture; the header still names the version
+  // the conversation opened on when a later question captures another one.
+  conversations.stop("tour::0");
+  settle[0]("Réponse tardive.");
+  await first;
+
+  const second = conversations.ask("tour::0", "Et maintenant ?", captured("Current code"));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(provenanceSeen[1], "Current code");
+  assert.match(
+    conversations.view("tour::0").capturedProvenance ?? "",
+    /^Context: Snapshot abc1234, captured at /
+  );
+  settle[1]("Réponse.");
+  await second;
+});
+
 test("stop interrupts the in-flight answer and ignores its late completion", async () => {
   const settle: ((answer: string) => void)[] = [];
   let cancels = 0;

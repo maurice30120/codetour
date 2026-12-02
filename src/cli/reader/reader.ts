@@ -3,7 +3,8 @@ import type {
   AcpModelValue,
   StepChatAgentIdentity
 } from "codetour-agent-management";
-import { resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
+import { displayedCodeProvenance, type FrozenTourRefs } from "../../core/codeProvenance";
+import { freezeReadonlyTourRefs, resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
 import { renderTerminalDescription } from "../terminalContent";
 import { railWindow, terminalLayout, type TerminalLayout } from "../terminalLayout";
 import type { CodeTour, CodeTourStep } from "../../store";
@@ -116,6 +117,7 @@ class TerminalReader implements TourReader {
   private readonly root: string;
   private readonly descriptionRenderer: DescriptionRenderer;
   private readonly resolveStepContext: StepContextResolver;
+  private readonly tourRefs: FrozenTourRefs | undefined;
   private readonly narration: NarrationPolicy;
   private readonly conversation: TourStepConversation;
   private readonly openInVsCode: OpenInVsCodeInvoker | undefined;
@@ -141,6 +143,7 @@ class TerminalReader implements TourReader {
   /** The content of the last committed render; a failed or superseded render changes nothing. */
   private painted = {
     tourTitle: "",
+    context: undefined as ReadonlyStepContext | undefined,
     stepCount: { index: 0, count: 0 },
     emptyMessage: undefined as string | undefined,
     anchor: { target: "", diff: false },
@@ -178,8 +181,10 @@ class TerminalReader implements TourReader {
     this.terminalRows = options.rows ?? 24;
     this.descriptionRenderer = options.descriptionRenderer ??
       ((tour, index, width) => renderTerminalDescription(tour, index, this.root, { width }));
-    const resolveStepContext = options.resolveStepContext ?? resolveReadonlyStepContext;
-    this.resolveStepContext = resolveStepContext;
+    const refs = options.resolveStepContext ? undefined : freezeReadonlyTourRefs(this.root, this.tour);
+    this.tourRefs = refs;
+    this.resolveStepContext = options.resolveStepContext ??
+      ((root, tour, step) => resolveReadonlyStepContext(root, tour, step, refs));
     this.openInVsCode = options.openInVsCode;
     this.onViewChange = options.onViewChange;
     this.narration = new NarrationPolicy(
@@ -190,7 +195,10 @@ class TerminalReader implements TourReader {
       tour: options.tour,
       root: options.root,
       responder: options.responder,
-      resolveStepContext,
+      resolveStepContext: (root, tour, step) =>
+        this.displayedStep === this.current && this.painted.context
+          ? this.painted.context
+          : this.resolveStepContext(root, tour, step),
       onChange: () => this.notify()
     });
   }
@@ -248,6 +256,8 @@ class TerminalReader implements TourReader {
       rendering: this.inFlight > 0,
       finished: this.finished,
       tourTitle: this.painted.tourTitle,
+      codeProvenance: this.painted.context?.provenance ??
+        displayedCodeProvenance(this.tour, { refs: this.tourRefs }),
       stepCount: this.painted.stepCount,
       emptyMessage: this.painted.emptyMessage,
       anchor: this.painted.anchor,
@@ -259,6 +269,7 @@ class TerminalReader implements TourReader {
       note: this.painted.note,
       conversation: {
         title: "conversation",
+        capturedProvenance: this.conversation.capturedProvenance(this.current),
         meta: !hasResponder
           ? "no agent"
           : exchanges.length
@@ -579,6 +590,7 @@ class TerminalReader implements TourReader {
       const target = anchor ? anchor + (line ? ":" + line : "") : "";
       this.painted = {
         tourTitle: this.tour.title,
+        context,
         stepCount: { index: this.current, count: this.tour.steps.length },
         emptyMessage: undefined,
         // The anchor travels structured: the target the adapter paints and

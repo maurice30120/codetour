@@ -150,6 +150,12 @@ export function classifyStepContextTarget(
   return { kind: "none" };
 }
 
+export function requireStepText(file: string, content: StepContextTargetContent): string {
+  const target = classifyStepContextTarget({ file }, content);
+  if (target.text === undefined) throw new Error(target.diagnostic ?? FILE_NOT_FOUND);
+  return target.text;
+}
+
 /** The size and shape decisions of an available text target. */
 function classifyText(
   label: string,

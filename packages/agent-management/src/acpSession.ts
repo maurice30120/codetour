@@ -77,6 +77,8 @@ export interface TourStepContext {
    * range, or no code (ADR 0043).
    */
   codeNotice?: string;
+  provenance?: string;
+  readFile?(absolutePath: string): Promise<string>;
   /**
    * True when the step's code target is not currently displayed: the agent
    * is told so and must not guess or read another file as a stand-in.
@@ -187,6 +189,7 @@ export interface OpenAskSessionOptions {
 }
 
 interface PromptTurn {
+  readFile?: TourStepContext["readFile"];
   message: string;
   tools: Map<string, ExecutedToolUse>;
   events: AskSessionEvents;
@@ -236,6 +239,7 @@ function buildPromptBlocks(
   history: readonly TourStepExchange[]
 ): acp.ContentBlock[] {
   const contextLines = ["Tour step context the question is about:"];
+  if (context.provenance) contextLines.push(`Code provenance: ${context.provenance}`);
   if (context.codeUnavailable) {
     if (context.filePath) {
       contextLines.push(`File: ${context.filePath} (target not currently displayed)`);
@@ -295,8 +299,9 @@ export function openAskSession(
           "The tour step conversation only exposes files inside the workspace."
         );
       }
-      const content = options.readFile
-        ? await options.readFile(target)
+      const readFile = turn?.readFile ?? options.readFile;
+      const content = readFile
+        ? await readFile(target)
         : await readFileFromDisk(target, "utf8");
       return { content };
     };
@@ -533,6 +538,7 @@ export function openAskSession(
         // its own handler; keep that window free of unhandled rejections.
         turnPromise.catch(() => undefined);
         turn = {
+          readFile: context.readFile,
           message: "",
           tools: new Map(),
           events: events ?? {},

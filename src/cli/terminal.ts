@@ -142,6 +142,7 @@ export function composeConversationResponder(
       {
         text: request.question,
         context: request.context,
+        reference: request.reference,
         history: request.history,
         workspaceRoot: request.workspaceRoot
       },
@@ -317,6 +318,7 @@ class TermDomSurface {
   private readonly article: HTMLElement;
   private readonly aside: HTMLElement;
   private readonly conversationTitle: HTMLElement;
+  private readonly conversationProvenance: HTMLElement;
   private readonly conversationMeta: HTMLElement;
   private readonly conversationBody: HTMLElement;
   private readonly composerText: HTMLElement;
@@ -363,6 +365,7 @@ class TermDomSurface {
       `.conversation { flex: none; box-sizing: border-box; border-left: 1px solid ${palette.border}; background-color: ${palette.panel}; display: flex; flex-direction: column; min-height: 0; }`,
       `.conversation-head { display: flex; justify-content: space-between; padding: 0 1ch; margin-top: 1ch; }`,
       `.conversation-title { color: ${palette.primary}; font-weight: bold; }`,
+      `.conversation-provenance { padding: 0 1ch; color: ${palette.muted}; }`,
       `.conversation-meta { color: ${palette.muted}; }`,
       `.conversation-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1ch; }`,
       `.conversation-suggestions { list-style: none; margin: 1ch 0; padding: 0; }`,
@@ -462,6 +465,9 @@ class TermDomSurface {
     const conversationHead = document.createElement("div");
     conversationHead.className = "conversation-head";
     conversationHead.append(conversationTitle, conversationMeta);
+    const conversationProvenance = document.createElement("div");
+    conversationProvenance.className = "conversation-provenance";
+    this.conversationProvenance = conversationProvenance;
     const conversationBody = document.createElement("div");
     conversationBody.className = "conversation-body";
     const composer = document.createElement("div");
@@ -476,7 +482,7 @@ class TermDomSurface {
     const composerHint = document.createElement("div");
     composerHint.className = "composer-hint";
     composer.append(composerLine, composerHint);
-    aside.append(conversationHead, conversationBody, composer);
+    aside.append(conversationHead, conversationProvenance, conversationBody, composer);
     body.append(rail, article, aside);
     this.rail = rail;
     this.article = article;
@@ -557,7 +563,9 @@ class TermDomSurface {
       return;
     }
     const layout = view.layout;
-    this.tourTitle.textContent = fit(view.tourTitle, layout.titleWidth);
+    const provenance = view.codeProvenance ? ` · ${view.codeProvenance}` : "";
+    this.tourTitle.textContent = fit(view.tourTitle, Math.max(0, layout.titleWidth - provenance.length)) +
+      fit(provenance, layout.titleWidth);
     // The counter is a painting decision: the view model carries the
     // numbers, the adapter formats "step n/N" (spec #93).
     this.stepCount.textContent = view.stepCount.count === 0
@@ -712,6 +720,8 @@ class TermDomSurface {
     const layout = view.layout;
     this.conversationTitle.textContent = conversation.title;
     this.conversationMeta.textContent = conversation.meta;
+    this.conversationProvenance.style.display = conversation.capturedProvenance ? "block" : "none";
+    this.conversationProvenance.textContent = conversation.capturedProvenance ?? "";
     const width = layout.composerWidth;
     // The caret stays visible over a long draft: tail, not fit. The caret
     // and its truncation are painting — the adapter owns them, and the view

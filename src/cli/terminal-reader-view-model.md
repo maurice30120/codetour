@@ -96,6 +96,12 @@ from the composition root (`runTerminalTour` in `src/cli/terminal.ts`):
 or superseded render changes nothing here)
 
 - `tourTitle` — untruncated; the adapter fits it to `layout.titleWidth`.
+- `codeProvenance` — the Code Provenance label the adapter paints next to
+  the title (ADR 0043, ticket #390): `Current code`, `Snapshot <sha>`,
+  `Comparison <base> → <sha>`, `Embedded content`, `Local changes` or
+  `Code unavailable (<ref> inaccessible)`. One derivation for every reader
+  lives in `src/core/codeProvenance.ts`; the adapter joins it to the fitted
+  title and never re-spells it.
 - `stepCount` — the reading position as numbers: the displayed Step's
   `index` (0-based) and the Tour's `count`. The adapter formats the
   `"step n/N"` counter — `"step 0/0"` for a Tour without steps.
@@ -119,7 +125,11 @@ base/head parenthetical already stripped, the `tag` (`"n/a"` when
 unavailable), and the raw unwrapped `lines`. Wrapping and diff row coloring
 are painting.
 
-**Tour Step Conversation** (`conversation`) — the panel title, its `meta`
+**Tour Step Conversation** (`conversation`) — the panel title, the
+`capturedProvenance` captured when the conversation opened (`"Context:
+Snapshot abc1234, captured at 10:42"`, absent until the first question
+captures it; like `meta`, a preformatted display fragment the panel head
+paints verbatim and never recomputes), its `meta`
 (`"no agent"`, `"ready"` or `"n exchanges"` — a display fragment the panel
 head paints verbatim; restructuring it would churn the paint layer
 disproportionately, a stated decision), `hasResponder`, `agent` — the agent

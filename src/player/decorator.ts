@@ -4,8 +4,11 @@
 import { reaction } from "mobx";
 import * as vscode from "vscode";
 import { FS_SCHEME_CONTENT, ICON_URL } from "../constants";
-import { CodeTourStepTuple, store } from "../store";
-import { getStepFileUri, getWorkspaceUri } from "../utils";
+import type { FrozenTourRefs } from "../core/codeProvenance";
+import { api } from "../git";
+import { CodeTour, CodeTourStep, CodeTourStepTuple, store } from "../store";
+import { getFileUri, getStepFileUri, getWorkspaceUri } from "../utils";
+import { freezeTourRefs, pendingRefs } from "./stepCode";
 
 const DISABLED_SCHEMES = [FS_SCHEME_CONTENT, "comment"];
 
@@ -29,8 +32,7 @@ export async function getTourSteps(
   const contents = editor.document.getText();
   const tourSteps = await Promise.all(
     steps.map(async ([tour, step, stepNumber]) => {
-      const workspaceRoot = getWorkspaceUri(tour);
-      const uri = await getStepFileUri(step, workspaceRoot);
+      const uri = await displayedStepUri(tour, step);
 
       if (uri.toString().localeCompare(editor.document.uri.toString()) === 0) {
         let line;
@@ -50,6 +52,37 @@ export async function getTourSteps(
 
   // @ts-ignore
   return tourSteps.filter(i => i);
+}
+
+/**
+ * The file the reader displays for a step: the frozen snapshot when the Tour
+ * declares a ref, the worktree file otherwise.
+ */
+async function displayedStepUri(tour: CodeTour, step: CodeTourStep) {
+  const workspaceRoot = getWorkspaceUri(tour);
+  const declared = await getStepFileUri(step, workspaceRoot);
+  if (step.contents !== undefined || !step.file || (step.uri && declared.scheme !== "file")) {
+    return declared;
+  }
+  if (!api) return declared;
+  const refs = await frozenRefsOf(tour);
+  if (!refs.ref) return declared;
+  const file = getFileUri(step.file, workspaceRoot);
+  return api.getRepository(file) ? api.toGitUri(file, refs.ref) : declared;
+}
+
+/**
+ * The refs of the Tour whose markers are painted: the reading Tour keeps the
+ * refs it froze at open, every other Tour resolves its own for this update.
+ * Nothing is cached across updates, so a branch that moved is never shown
+ * with an older snapshot.
+ */
+async function frozenRefsOf(tour: CodeTour): Promise<FrozenTourRefs> {
+  const active = store.activeTour;
+  const pending = active?.tour.id === tour.id
+    ? active.frozenRefs ?? freezeTourRefs(tour, getWorkspaceUri(tour))
+    : freezeTourRefs(tour, getWorkspaceUri(tour));
+  return pendingRefs(pending) ? await pending : pending;
 }
 
 let hoverProviderDisposable: vscode.Disposable | undefined;

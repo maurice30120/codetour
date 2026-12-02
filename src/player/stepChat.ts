@@ -1,7 +1,11 @@
-import { Uri, window, workspace } from "vscode";
-import { ActiveTour, CodeTour, CodeTourStep } from "../store";
-import { FS_SCHEME, FS_SCHEME_CONTENT } from "../constants";
-import { getStepFileUri } from "../utils";
+import { Uri, window } from "vscode";
+import * as path from "node:path";
+import { ActiveTour, CodeTourStep } from "../store";
+import { getFileUri } from "../utils";
+import { codeUnavailable, displayedCodeProvenance } from "../core/codeProvenance";
+import {
+  freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf, resolveEditorTarget, visibleDocument
+} from "./stepCode";
 import {
   type AcpModelValue,
   type AgentController,
@@ -10,17 +14,13 @@ import {
 } from "codetour-agent-management";
 import {
   StepConversations,
+  type CapturedStepContext,
   type StepConversationView
 } from "../agent/stepConversations";
-import {
-  comparisonUnavailable,
-  stepContextUnifiedDiff,
-  type StepContextComparison,
-  type StepContextDiffSide
-} from "../core/stepContextDiff";
+import { comparisonUnavailable } from "../core/stepContextDiff";
 import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
-import { classifyStepContextTarget } from "../core/stepContextTarget";
-import { getStepDiff, getStepDiffPath } from "./diff";
+import { classifyStepContextTarget, FILE_NOT_FOUND } from "../core/stepContextTarget";
+import { comparisonOf, getStepDiff, getStepDiffPath } from "./diff";
 import {
   renderMarkdownToHtml,
   type TourAgentAvailability
@@ -151,6 +151,7 @@ function stepChatResponder(current: AgentSession): StepChatResponder {
         {
           text: request.question,
           context: request.context,
+          reference: request.reference,
           history: request.history,
           workspaceRoot: request.workspaceRoot
         },
@@ -309,6 +310,7 @@ export interface StepChatConversationView {
   // True while the step's latest question is still being answered: new
   // questions are blocked until it turns false.
   responding: boolean;
+  capturedProvenance?: string;
   // The agent answering the step right now: effective after the session
   // handshake, preselected before it.
   agent?: StepChatAgentIdentity;
@@ -393,6 +395,7 @@ function paint(
       contextDiagnostic: exchange.contextDiagnostic
     })),
     responding: view.responding,
+    capturedProvenance: view.capturedProvenance,
     agent,
     ...paintAgents(),
     ...paintModel()
@@ -427,145 +430,90 @@ function interruptedAnswerHtml(streamedAnswer: string): string {
   return `${streamedAnswer}<p class="step-chat-interrupted" role="status">Answer interrupted.</p>`;
 }
 
-/**
- * Captures the step context faithful to what the reader is shown, reusing
- * the reader's own target resolution across every step target kind.
- *
- * - A diff step captures the persisted comparison as one complete unified
- *   diff, the commits and paths it compares carried with it, built by the
- *   same shared construction the terminal reader uses (ADR 0043).
- * - Any other code step captures the buffer of the exact target the render
- *   resolved — the Git snapshot of a Changes Tour step, never the current
- *   workspace file, the virtual document of an embedded-content step, or
- *   the open buffer of a file or URI step, unsaved edits included.
- * - A step without code (a directory, a view or a plain explanation)
- *   passes the declared target, if any, without any substitute code.
- * - A comparison or target that is not currently displayed is reported
- *   unavailable, with the reason and the commits it was missing, never
- *   silently replaced by another file or another snapshot.
- */
-export async function resolveStepContext(
-  active: ActiveTour
-): Promise<StepChatContext> {
-  const tour = active.tour;
+/** Captures the displayed target and the file view ACP will use for this conversation. */
+async function captureStepContext(active: ActiveTour): Promise<CapturedStepContext> {
+  const frozen = active.frozenRefs ?? freezeTourRefs(active.tour, active.workspaceRoot);
+  const refs = pendingRefs(frozen) ? await frozen : frozen;
+  const tour = readingTourOf(active.tour, refs);
   const step = tour.steps[active.step];
   const description = step?.description ?? "";
-  if (!step) {
-    return { available: false, description };
-  }
+  const rendered = active.renderedSource?.step === active.step ? active.renderedSource : undefined;
+  let provenance = displayedCodeProvenance(tour, { refs });
+  let context: StepChatContext = { available: false, description };
+  let targetPath: string | undefined;
+  let source: string | undefined;
+  let ref: string | undefined;
+  let inaccessible: string | undefined;
 
-  if (step.display === "diff" && step.file) {
-    const comparison = comparisonOf(step, tour);
-    const resolution = await getStepDiff(step, tour, active.workspaceRoot);
-    if (resolution.kind === "unavailable") {
-      // The comparison cannot be resolved: the agent learns which commits
-      // and paths are missing, and no other version of the code is sent.
-      return {
-        available: false,
-        path: getStepDiffPath(step),
-        description,
-        diagnostic: comparisonUnavailable(comparison, resolution.reason),
-        comparison
-      };
-    }
-    if (resolution.kind === "diff") {
-      try {
-        // The same snapshots the native diff editor displays, formatted by
-        // the one shared construction: display and context cannot drift.
-        const [base, head] = await Promise.all([
-          displayedSide(resolution.diff.original),
-          displayedSide(resolution.diff.modified)
-        ]);
-        return {
-          available: true,
-          path: getStepDiffPath(step),
-          diff: {
-            ...comparison,
-            text: stepContextUnifiedDiff(comparison, base, head)
-          },
-          description
-        };
-      } catch (error) {
-        return {
-          available: false,
-          path: getStepDiffPath(step),
-          description,
-          diagnostic: comparisonUnavailable(comparison, messageOf(error)),
-          comparison
+  if (step) {
+    const diff = await getStepDiff(step, tour, active.workspaceRoot);
+    if (diff.kind !== "none") {
+      const comparison = comparisonOf(step, tour);
+      const label = getStepDiffPath(step);
+      ref = refs.ref;
+      if (diff.kind === "diff" && !rendered?.diagnostic) {
+        provenance = displayedCodeProvenance(tour, { comparison, refs });
+        context = { available: true, path: label, diff: { ...comparison, text: diff.diff.text }, description };
+      } else {
+        inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
+        provenance = codeUnavailable(inaccessible);
+        context = {
+          available: false, path: label, description, comparison,
+          diagnostic: diff.kind === "unavailable"
+            ? comparisonUnavailable(comparison, diff.reason)
+            : rendered?.diagnostic
         };
       }
+    } else if (step.file || step.uri || step.contents !== undefined) {
+      const resolved = rendered ? undefined : await resolveEditorTarget(step, active.workspaceRoot, refs);
+      const uri = rendered?.uri ?? resolved?.uri;
+      const diagnostic = rendered?.diagnostic ?? resolved?.target.diagnostic;
+      const document = uri && visibleDocument(uri);
+      source = document?.getText();
+      context = diagnostic
+        ? { available: false, path: step.file || step.uri, description, diagnostic }
+        : displayedStepContext(step, description, source);
+      if (step.file && !step.uri && active.workspaceRoot) {
+        const file = getFileUri(step.file, active.workspaceRoot);
+        if (file.scheme === "file") targetPath = file.fsPath;
+      } else if (step.uri) {
+        const declared = Uri.parse(step.uri);
+        if (declared.scheme === "file") targetPath = declared.fsPath;
+      }
+      if (targetPath && step.contents === undefined && step.display !== "diff") {
+        ref = refs.ref;
+        inaccessible = refs.unavailableRef;
+      }
+      provenance = !context.available && context.diagnostic
+        ? codeUnavailable(inaccessible)
+        : displayedCodeProvenance(tour, {
+            embedded: step.contents !== undefined, snapshotRef: ref, refs
+          });
+    } else if (step.directory) {
+      context = { available: false, path: step.directory, description };
     }
-    // No comparison of its own (embedded content, a URI target): the
-    // ordinary resolution below captures what the reader displays.
   }
 
-  // The virtual document of an embedded-content step, as the reader's own
-  // resolution opens it.
-  if (step.contents !== undefined) {
-    const target = Uri.parse(`${FS_SCHEME}://current/${step.file}`);
-    const editor = window.visibleTextEditors.find(
-      editor => editor.document.uri.toString() === target.toString()
-    );
-    if (!editor) {
-      return { available: false, path: step.file, description };
-    }
-    return displayedStepContext(step, description, editor.document.getText());
-  }
-
-  const file = step.file || step.uri;
-  if (file) {
-    // The same resolution the render performs: the Git snapshot of a Changes
-    // Tour step, the current buffer of an ordinary step.
-    const uri = await getStepFileUri(
-      step,
-      active.workspaceRoot,
-      step.display === "diff" ? undefined : tour.ref
-    );
-    const editor = window.visibleTextEditors.find(
-      editor => editor.document.uri.toString() === uri.toString()
-    );
-    // No displayed buffer for the target: the shared classification reports
-    // it as absent, with the diagnostic the reader shows — never another
-    // editor's code as a stand-in.
-    return displayedStepContext(
-      step,
-      description,
-      editor?.document.getText()
-    );
-  }
-
-  // A directory-anchored step presents no code: the declared directory is
-  // the target the agent receives, never a substitute buffer.
-  if (step.directory) {
-    return { available: false, path: step.directory, description };
-  }
-
-  // No code target at all: a view or plain explanation step.
-  return { available: false, description };
-}
-
-/** The commits and paths of the comparison a diff step declares. */
-function comparisonOf(step: CodeTourStep, tour: CodeTour): StepContextComparison {
   return {
-    baseFile: step.baseFile || step.file!,
-    baseRef: tour.baseRef ?? "",
-    file: step.file!,
-    ref: tour.ref ?? ""
+    context,
+    reference: {
+      provenance,
+      async readFile(target) {
+        if (inaccessible || ("comparison" in context && !context.available)) {
+          throw new Error("diagnostic" in context ? context.diagnostic ?? provenance : provenance);
+        }
+        if (targetPath && path.relative(targetPath, target) === "") {
+          if (context.available && source !== undefined) return source;
+          throw new Error("diagnostic" in context ? context.diagnostic ?? FILE_NOT_FOUND : FILE_NOT_FOUND);
+        }
+        return readReferenceFile(active.workspaceRoot, target, ref);
+      }
+    }
   };
 }
 
-/**
- * One displayed side of the comparison: the snapshot the diff editor shows,
- * or the confirmed absence of the file at its commit — the empty document
- * the render fabricated for it, which the unified diff reports as /dev/null.
- */
-async function displayedSide(uri: Uri): Promise<StepContextDiffSide> {
-  if (uri.scheme === FS_SCHEME_CONTENT) return { present: false };
-  return { present: true, text: (await workspace.openTextDocument(uri)).getText() };
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+export async function resolveStepContext(active: ActiveTour): Promise<StepChatContext> {
+  return (await captureStepContext(active)).context;
 }
 
 /**
@@ -643,7 +591,7 @@ export async function askTourStepQuestion(
     key,
     question,
     {
-      context: () => resolveStepContext(active),
+      context: () => captureStepContext(active),
       workspaceRoot: active.workspaceRoot?.fsPath ?? ""
     },
     () => onProgress?.(getStepChatConversationView(active.tour.id, active.step))

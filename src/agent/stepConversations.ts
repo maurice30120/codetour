@@ -1,8 +1,10 @@
+import { capturedProvenance } from "../core/codeProvenance";
 import {
   StepChatAgentUnavailableError,
   type AcpModelSelector,
   type StepChatAgentIdentity,
   type StepChatContext,
+  type StepChatReference,
   type StepChatHistoryEntry,
   type StepChatResponder,
   type StepChatToolUse
@@ -55,6 +57,7 @@ export interface StepConversationView {
   // True while the conversation's latest question is still being answered:
   // new questions are blocked until it turns false.
   responding: boolean;
+  capturedProvenance?: string;
 }
 
 interface StoredExchange {
@@ -72,16 +75,23 @@ interface StoredExchange {
   failed: boolean;
 }
 
+export interface CapturedStepContext {
+  context: StepChatContext;
+  reference: StepChatReference;
+}
+
 /** What a question is grounded in: the displayed target and the workspace. */
 export interface StepConversationGrounding {
   // Captures the step context faithful to the reader's display; the store
   // awaits it, so a stop during the capture is honored.
-  context: () => StepChatContext | Promise<StepChatContext>;
+  context: () => StepChatContext | CapturedStepContext | Promise<StepChatContext | CapturedStepContext>;
   workspaceRoot: string;
 }
 
 export class StepConversations {
   private responder?: StepChatResponder;
+  private activeCapture?: { conversation: string; grounding: CapturedStepContext };
+  private readonly provenance = new Map<string, string>();
   private readonly conversations = new Map<string, StoredExchange[]>();
 
   constructor(responder?: StepChatResponder) {
@@ -92,6 +102,7 @@ export class StepConversations {
   setResponder(next?: StepChatResponder): void {
     this.release(this.responder);
     this.responder = next;
+    this.activeCapture = undefined;
   }
 
   /** The conversation, with its response-in-progress state. */
@@ -109,7 +120,8 @@ export class StepConversations {
         interrupted: exchange.interrupted,
         failed: exchange.failed
       })),
-      responding: stored.some(exchange => exchange.pending)
+      responding: stored.some(exchange => exchange.pending),
+      ...(this.provenance.has(conversation) ? { capturedProvenance: this.provenance.get(conversation) } : {})
     };
   }
 
@@ -222,10 +234,22 @@ export class StepConversations {
     }
 
     try {
-      const context = await grounding.context();
+      const captured = this.activeCapture?.conversation === conversation
+        ? this.activeCapture.grounding
+        : await grounding.context();
       // A stop can arrive while the displayed context is still captured.
       if (exchange.interrupted) {
         return this.view(conversation);
+      }
+      const context = "reference" in captured ? captured.context : captured;
+      const reference = "reference" in captured ? captured.reference : undefined;
+      if ("reference" in captured && captured !== this.activeCapture?.grounding) {
+        this.activeCapture = { conversation, grounding: captured };
+        // The header names the version the conversation opened on: a later
+        // capture — after a stop, say — never rewrites it.
+        if (!this.provenance.has(conversation)) {
+          this.provenance.set(conversation, capturedProvenance(captured.reference.provenance));
+        }
       }
       // A resolution that had to degrade, or a target that cannot be shown
       // at all — an unavailable comparison included — is part of what the
@@ -238,6 +262,7 @@ export class StepConversations {
         {
           question: text,
           context,
+          ...(reference ? { reference } : {}),
           history,
           workspaceRoot: grounding.workspaceRoot
         },
@@ -277,6 +302,9 @@ export class StepConversations {
       );
       settle(answer, false);
     } catch (error) {
+      if (this.activeCapture?.conversation === conversation && !exchange.interrupted) {
+        this.activeCapture = undefined;
+      }
       const reason = error instanceof Error ? error.message : String(error);
       if (error instanceof StepChatAgentUnavailableError) {
         settle(
@@ -313,6 +341,7 @@ export class StepConversations {
 
     // The responder cancels its in-flight exchange; a responder without
     // cancellation still leaves the interrupted state in the conversation.
+    this.activeCapture = undefined;
     this.cancelInFlight();
 
     return this.view(conversation);
@@ -321,6 +350,8 @@ export class StepConversations {
   /** Forgets every conversation and releases the responder's agent resources. */
   clear(): void {
     this.conversations.clear();
+    this.provenance.clear();
+    this.activeCapture = undefined;
     // The agent resources are released with the conversations; the responder
     // stays registered and lazily relaunches for a future reading session.
     this.release(this.responder);

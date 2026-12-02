@@ -20,6 +20,7 @@ export {
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
   type StepChatContext,
+  type StepChatReference,
   type StepChatComparison,
   type StepChatComparisonIdentity,
   type StepChatHistoryEntry,

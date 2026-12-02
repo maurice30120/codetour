@@ -1,0 +1,151 @@
+import { FileType, Uri, window, workspace } from "vscode";
+import { realpath } from "node:fs/promises";
+import * as path from "node:path";
+import { codeUnavailable, COMMIT_SHA, type FrozenTourRefs } from "../core/codeProvenance";
+import {
+  classifyStepContextTarget, FILE_NOT_FOUND, requireStepText, STEP_CONTEXT_MAX_BYTES,
+  type StepContextTargetResolution
+} from "../core/stepContextTarget";
+import { api, initializeGitApi } from "../git";
+import type { CodeTour, CodeTourStep } from "../store";
+import { getFileUri, getStepFileUri } from "../utils";
+
+export type PendingFrozenRefs = FrozenTourRefs | Promise<FrozenTourRefs>;
+
+/** True when the frozen refs still have to be resolved by Git. */
+export function pendingRefs(refs: PendingFrozenRefs): refs is Promise<FrozenTourRefs> {
+  return typeof (refs as Promise<FrozenTourRefs>).then === "function";
+}
+
+/**
+ * Resolves the Tour's declared refs once, at open. A Tour that declares
+ * none is frozen synchronously: reading it must not pay a Git round-trip,
+ * and the current code is its provenance.
+ */
+export function freezeTourRefs(tour: CodeTour, root?: Uri): PendingFrozenRefs {
+  const declaredRef = tour.ref && tour.ref !== "HEAD" ? tour.ref : undefined;
+  if (!declaredRef && !tour.baseRef) return {};
+  return resolveTourRefs(tour, root, declaredRef);
+}
+
+async function resolveTourRefs(
+  tour: CodeTour, root: Uri | undefined, declaredRef: string | undefined
+): Promise<FrozenTourRefs> {
+  if (!api) await initializeGitApi();
+  const file = tour.steps.find(step => step.file)?.file;
+  const repository = api?.getRepository(root ?? (file ? getFileUri(file) : Uri.parse(tour.id)));
+  const resolve = async (ref?: string) => {
+    if (!ref || !repository) return undefined;
+    try {
+      const { hash } = await repository.getCommit(ref);
+      return COMMIT_SHA.test(hash) ? hash : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [ref, baseRef] = await Promise.all([resolve(declaredRef), resolve(tour.baseRef)]);
+  return {
+    ref, baseRef,
+    unavailableRef: ref ? undefined : declaredRef,
+    unavailableBaseRef: baseRef ? undefined : tour.baseRef
+  };
+}
+
+/** The Tour as the reader displays it: its declared refs replaced by the frozen ones. */
+export function readingTourOf(tour: CodeTour, refs: FrozenTourRefs): CodeTour {
+  return {
+    ...tour,
+    ref: refs.ref ?? refs.unavailableRef,
+    baseRef: refs.baseRef ?? refs.unavailableBaseRef
+  };
+}
+
+export async function classifyFileUri(
+  uri: Uri,
+  step: CodeTourStep,
+  size?: number
+): Promise<StepContextTargetResolution> {
+  const open = workspace.textDocuments.find(document =>
+    document.uri.toString() === uri.toString() && document.isDirty
+  );
+  if (open) return classifyStepContextTarget(step, { read: () => open.getText() });
+  try {
+    if (size === undefined) {
+      const stat = await workspace.fs.stat(uri);
+      if (!(stat.type & FileType.File)) return classifyStepContextTarget(step);
+      size = stat.size;
+    }
+    const bytes = size > STEP_CONTEXT_MAX_BYTES ? undefined : await workspace.fs.readFile(uri);
+    return classifyStepContextTarget(step, { byteLength: () => size, read: () => bytes });
+  } catch {
+    return classifyStepContextTarget(step);
+  }
+}
+
+export async function snapshotTarget(file: Uri, ref: string) {
+  if (!api) await initializeGitApi();
+  const repository = api?.getRepository(file);
+  if (!repository) throw new Error("Git repository is unavailable.");
+  const details = await repository.getObjectDetails(ref, file.fsPath);
+  if (details.mode !== "100644" && details.mode !== "100755") {
+    throw new Error("The snapshot is not a regular file.");
+  }
+  const uri = api.toGitUri(file, ref);
+  return { uri, target: await classifyFileUri(uri, { file: file.path, description: "" }, details.size) };
+}
+
+export async function resolveEditorTarget(
+  step: CodeTourStep,
+  root: Uri | undefined,
+  refs: FrozenTourRefs
+): Promise<{ uri?: Uri; target: StepContextTargetResolution }> {
+  const uri = await getStepFileUri(step, root);
+  if (step.contents !== undefined) return { uri, target: classifyStepContextTarget(step) };
+  if (!step.file && !step.uri) return { target: classifyStepContextTarget(step) };
+  if (step.uri && uri.scheme !== "file") {
+    return { uri, target: classifyStepContextTarget(step) };
+  }
+  const ref = step.display === "diff" ? undefined : refs.ref;
+  const inaccessible = step.display === "diff" ? undefined : refs.unavailableRef;
+  try {
+    if (inaccessible) throw new Error(codeUnavailable(inaccessible));
+    if (ref) return await snapshotTarget(uri, ref);
+    return { uri, target: await classifyFileUri(uri, step) };
+  } catch (error) {
+    return { target: {
+      kind: "missing", diagnostic: error instanceof Error ? error.message : FILE_NOT_FOUND
+    } };
+  }
+}
+
+export function visibleDocument(uri: Uri) {
+  return window.visibleTextEditors.find(editor =>
+    editor.document.uri.toString() === uri.toString()
+  )?.document;
+}
+
+export async function readReferenceFile(
+  root: Uri | undefined, target: string, ref?: string
+): Promise<string> {
+  if (!root || root.scheme !== "file") throw new Error("Workspace files are unavailable.");
+  const relative = path.relative(root.fsPath, target);
+  if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+    throw new Error("File is outside the workspace.");
+  }
+  if (ref) {
+    const snapshot = (await snapshotTarget(Uri.file(target), ref)).target;
+    if (snapshot.text === undefined) throw new Error(snapshot.diagnostic ?? FILE_NOT_FOUND);
+    return snapshot.text;
+  }
+
+  const [actualRoot, actualTarget] = await Promise.all([realpath(root.fsPath), realpath(target)]);
+  const actualRelative = path.relative(actualRoot, actualTarget);
+  if (actualRelative === ".." || actualRelative.startsWith(".." + path.sep) || path.isAbsolute(actualRelative)) {
+    throw new Error("File is outside the workspace.");
+  }
+  const open = workspace.textDocuments.find(document => document.uri.toString() === Uri.file(target).toString());
+  if (open) return requireStepText(relative, { read: () => open.getText() });
+  const result = await classifyFileUri(Uri.file(target), { file: relative, description: "" });
+  if (result.text === undefined) throw new Error(result.diagnostic ?? FILE_NOT_FOUND);
+  return result.text;
+}

@@ -255,7 +255,11 @@ export function createAcpStepChatResponder(
           outcome = await Promise.race([
             current.prompt(
               request.question,
-              toTourStepContext(request.context),
+              {
+                ...toTourStepContext(request.context),
+                provenance: request.reference?.provenance,
+                readFile: request.reference?.readFile
+              },
               // Every streamed chunk of the agent's answer is handed to the
               // chat as it arrives, so the reader never waits for the whole
               // generation to finish.

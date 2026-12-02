@@ -122,6 +122,10 @@ export class TourStepConversation {
     return this.store.view(String(step)).exchanges;
   }
 
+  capturedProvenance(step: number): string | undefined {
+    return this.store.view(String(step)).capturedProvenance;
+  }
+
   /** True while the Step's previous answer is still streaming. */
   isResponding(step: number): boolean {
     return this.store.view(String(step)).responding;
@@ -144,8 +148,13 @@ export class TourStepConversation {
       String(step),
       question,
       {
-        context: () => buildStepChatContext(
-          stepData, resolveStepContext(root, tour, stepData)),
+        context: () => {
+          const displayed = resolveStepContext(root, tour, stepData);
+          const context = buildStepChatContext(stepData, displayed);
+          return displayed.provenance && displayed.readFile
+            ? { context, reference: { provenance: displayed.provenance, readFile: displayed.readFile } }
+            : context;
+        },
         workspaceRoot: root
       },
       onChange

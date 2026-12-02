@@ -335,7 +335,7 @@ test("embedded contents gets the ordinary window and anchors of a file", () => {
 
     const embeddedDisplayed = resolveReadonlyStepContext(root, tour, contentsStep);
     const fileDisplayed = resolveReadonlyStepContext(root, tour, fileStep);
-    assert.equal(embeddedDisplayed.provenance, "embedded content");
+    assert.equal(embeddedDisplayed.provenance, "Embedded content");
     assert.equal(embeddedDisplayed.source, fileDisplayed.source);
     assert.equal(embeddedDisplayed.text, fileDisplayed.text);
 

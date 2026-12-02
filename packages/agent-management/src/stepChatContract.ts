@@ -134,10 +134,17 @@ export interface StepChatAnswerEvents {
   onAgentIdentity?(identity: StepChatAgentIdentity): void;
 }
 
+/** The code version captured by the reader and its ACP file view. */
+export interface StepChatReference {
+  provenance: string;
+  readFile(absolutePath: string): Promise<string>;
+}
+
 /** What the responder receives for a question. */
 export interface StepChatRequest {
   question: string;
   context: StepChatContext;
+  reference?: StepChatReference;
   history: StepChatHistoryEntry[];
   /** The workspace root the tour lives in; the agent session's cwd. */
   workspaceRoot: string;

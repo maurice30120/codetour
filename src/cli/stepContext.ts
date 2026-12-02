@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -9,11 +9,16 @@ import {
   type StepContextComparison,
   type StepContextDiffSide
 } from "../core/stepContextDiff";
+import {
+  codeUnavailable, COMMIT_SHA, comparisonProvenance, displayedCodeProvenance,
+  type FrozenTourRefs
+} from "../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../store";
 import { resolveStepAnchor, sourceLineCount } from "../core/stepContextWindow";
 import {
   classifyStepContextTarget,
   type StepContextTargetContent,
+  requireStepText,
   type StepContextTargetResolution
 } from "../core/stepContextTarget";
 
@@ -36,10 +41,10 @@ export interface ReadonlyStepContext {
   // any code: the terminal ignores that target, it never substitutes one.
   note?: string;
   // The Code Provenance of the displayed text; the label belongs to #390.
-  provenance?: "embedded content";
+  provenance?: string;
+  readFile?: (absolutePath: string) => Promise<string>;
 }
 
-const COMMIT_SHA = /^[a-f0-9]{40}$/;
 const CONTEXT_LINES = 5;
 
 function git(root: string, args: string[]): string {
@@ -60,24 +65,26 @@ function gitPath(root: string, file: string): string {
 function regularFileAtCommit(root: string, ref: string, file: string): boolean {
   // git ls-tree is authoritative for whether the snapshot exists and is a
   // regular file. A missing path must not be confused with a missing commit.
-  const rows = git(root, ["ls-tree", ref, "--", file]);
+  const rows = git(root, ["--literal-pathspecs", "ls-tree", ref, "--", file]);
   return /^(100644|100755) blob /m.test(rows);
 }
 
-function verifyCommit(root: string, ref: string): void {
-  // An object Git cannot read is no more a commit than a malformed id: both
-  // leave the comparison unavailable rather than fabricating a side.
-  let kind = "";
-  if (COMMIT_SHA.test(ref)) {
+export function freezeReadonlyTourRefs(root: string, tour: CodeTour): FrozenTourRefs {
+  const resolve = (ref: string) => {
     try {
-      kind = git(root, ["cat-file", "-t", ref]).trim();
+      return git(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]).trim();
     } catch {
-      kind = "";
+      return undefined;
     }
-  }
-  if (kind !== "commit") {
-    throw new Error("Invalid persisted Git commit " + ref + ".");
-  }
+  };
+  const declaredRef = tour.ref && tour.ref !== "HEAD" ? tour.ref : undefined;
+  const ref = declaredRef ? resolve(declaredRef) : undefined;
+  const baseRef = tour.baseRef ? resolve(tour.baseRef) : undefined;
+  return {
+    ref, baseRef,
+    unavailableRef: ref ? undefined : declaredRef,
+    unavailableBaseRef: baseRef ? undefined : tour.baseRef
+  };
 }
 
 /**
@@ -103,15 +110,15 @@ function comparisonOf(tour: CodeTour, step: CodeTourStep): StepContextComparison
  * Git has confirmed the absence: a failed read is never either, and another
  * version of the code is never substituted (ADR 0043).
  */
-function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep): ReadonlyStepContext | undefined {
+function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: FrozenTourRefs): ReadonlyStepContext | undefined {
   const comparison = comparisonOf(tour, step);
   if (!comparison) return undefined;
   try {
     if (!comparison.baseRef || !comparison.ref) {
       throw new Error("the tour declares no base and arrival commit.");
     }
-    verifyCommit(root, comparison.baseRef);
-    verifyCommit(root, comparison.ref);
+    const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
+    if (inaccessible) throw new Error("Invalid persisted Git commit " + inaccessible + ".");
     const head = gitPath(root, comparison.file);
     const base = gitPath(root, comparison.baseFile);
     // ls-tree answers for the tree it walked: a missing path is an absence,
@@ -126,20 +133,24 @@ function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep): Readonly
       throw new Error("neither " + comparison.baseFile + " in " + comparison.baseRef +
         " nor " + comparison.file + " in " + comparison.ref + " is a file.");
     }
+    const text = stepContextUnifiedDiff(
+      comparison,
+      basePresent ? sideAt(root, comparison.baseRef, base) : { present: false },
+      headPresent ? sideAt(root, comparison.ref, head) : { present: false }
+    );
+    requireStepText(comparison.file, { read: () => text });
     return {
       kind: "diff",
+      provenance: comparisonProvenance(comparison.baseRef, comparison.ref),
       label: comparisonPaths(comparison) +
         " (" + comparison.baseRef + " ↔ " + comparison.ref + ")",
-      text: stepContextUnifiedDiff(
-        comparison,
-        basePresent ? sideAt(root, comparison.baseRef, base) : { present: false },
-        headPresent ? sideAt(root, comparison.ref, head) : { present: false }
-      ),
+      text,
       comparison
     };
   } catch (error) {
     return {
       kind: "unavailable",
+      provenance: codeUnavailable(refs.unavailableBaseRef || refs.unavailableRef),
       label: comparisonPaths(comparison),
       diagnostic: comparisonUnavailable(comparison, messageOf(error)),
       comparison
@@ -148,7 +159,7 @@ function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep): Readonly
 }
 
 function sideAt(root: string, ref: string, file: string): StepContextDiffSide {
-  return { present: true, text: git(root, ["show", ref + ":" + file]) };
+  return { present: true, text: requireStepText(file, snapshotContent(root, ref, file)) };
 }
 
 function messageOf(error: unknown): string {
@@ -190,80 +201,94 @@ function contextForCode(source: string, step: CodeTourStep) {
 export function resolveReadonlyStepContext(
   root: string,
   tour: CodeTour,
-  step: CodeTourStep
+  step: CodeTourStep,
+  refs = freezeReadonlyTourRefs(root, tour)
 ): ReadonlyStepContext {
-  const diff = resolveDiff(root, tour, step);
-  if (diff) return diff;
+  const readingTour = {
+    ...tour,
+    ref: refs.ref ?? refs.unavailableRef,
+    baseRef: refs.baseRef ?? refs.unavailableBaseRef
+  };
+  const diff = resolveDiff(root, readingTour, step, refs);
   const file = step.contents === undefined ? targetPath(root, step) : undefined;
-  if (file) {
-    let content: StepContextTargetContent | undefined;
+  const snapshot = step.display === "diff" && !diff ? undefined : refs.ref;
+  const inaccessible = diff ? refs.unavailableRef || refs.unavailableBaseRef
+    : step.display === "diff" ? undefined : refs.unavailableRef;
+  let context: ReadonlyStepContext;
+  if (diff) {
+    context = diff;
+  } else {
     try {
-      content = targetContent(root, tour, step, file);
+      if (file && inaccessible) throw new Error(codeUnavailable(inaccessible));
+      const content = file && (snapshot
+        ? snapshotContent(root, snapshot, gitPath(root, file))
+        : currentFileContent(file));
+      context = toReadonlyStepContext(step, classifyStepContextTarget(step, content || undefined));
     } catch (error) {
-      return { kind: "unavailable", label: step.file || step.uri,
-        diagnostic: "File unavailable: " + (error instanceof Error ? error.message : String(error)) };
+      context = { kind: "unavailable", label: step.file || step.uri, diagnostic: messageOf(error) };
     }
-    return toReadonlyStepContext(step, classifyStepContextTarget(step, content));
   }
-  return toReadonlyStepContext(step, classifyStepContextTarget(step));
+  if (context.kind !== "code" && context.kind !== "diff" && context.kind !== "unavailable") {
+    // A step with no code target displays no code: it carries no provenance
+    // and no file view, and the reader falls back to the Tour's own.
+    return context;
+  }
+  const provenance = context.kind === "unavailable"
+    ? context.provenance ?? codeUnavailable(inaccessible)
+    : context.provenance ?? displayedCodeProvenance(tour, {
+        embedded: step.contents !== undefined, snapshotRef: snapshot, refs
+      });
+  return {
+    ...context,
+    provenance,
+    readFile: async target => {
+      if (inaccessible || context.kind === "unavailable" && diff) {
+        throw new Error(context.diagnostic ?? provenance);
+      }
+      if (file === target && (context.kind === "code" || context.kind === "unavailable")) {
+        if (context.kind === "code" && context.source !== undefined) return context.source;
+        throw new Error(context.diagnostic ?? provenance);
+      }
+      const relative = gitPath(root, target);
+      if (!relative || relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) {
+        throw new Error("File is outside the workspace.");
+      }
+      if (snapshot) return requireStepText(relative, snapshotContent(root, snapshot, relative));
+      const actual = realpathSync(target);
+      const actualRelative = path.relative(realpathSync(root), actual);
+      if (actualRelative === ".." || actualRelative.startsWith(".." + path.sep) || path.isAbsolute(actualRelative)) {
+        throw new Error("File is outside the workspace.");
+      }
+      return requireStepText(relative, currentFileContent(actual));
+    }
+  };
 }
 
-/**
- * The content of a file target: the live worktree file, or the persisted
- * snapshot when the Tour reads a reference other than HEAD. The size is
- * probed before the content, so a target over the shared limit is never read.
- */
-function targetContent(
-  root: string,
-  tour: CodeTour,
-  step: CodeTourStep,
-  file: string
-): StepContextTargetContent {
-  // The editor uses the live worktree for HEAD/current branch and a Git
-  // document for a reference that resolves to a different commit.
-  if (tour.ref && tour.ref !== "HEAD" && step.display !== "diff") {
-    const ref = git(root, ["rev-parse", "--verify", "--end-of-options", tour.ref + "^{commit}"]).trim();
-    const head = git(root, ["rev-parse", "--verify", "HEAD^{commit}"]).trim();
-    if (ref !== head) {
-      const relative = path.relative(root, file).replace(/\\/g, "/");
-      if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) {
-        throw new Error("Referenced file is outside the Git worktree");
-      }
-      if (!regularFileAtCommit(root, ref, relative)) throw new Error("File missing from referenced Git snapshot");
-      const object = ref + ":" + relative;
-      return {
-        byteLength: () => {
-          try {
-            return Number(git(root, ["cat-file", "-s", object]).trim());
-          } catch {
-            return undefined;
-          }
-        },
-        read: () => {
-          try {
-            return git(root, ["show", object]);
-          } catch {
-            return undefined;
-          }
-        }
-      };
-    }
+function snapshotContent(root: string, ref: string, file: string): StepContextTargetContent {
+  if (!COMMIT_SHA.test(ref) || !file || file === ".." || file.startsWith("../") ||
+      path.isAbsolute(file) || !regularFileAtCommit(root, ref, file)) {
+    throw new Error("File missing from referenced Git snapshot");
   }
+  const object = ref + ":" + file;
+  return {
+    byteLength: () => Number(git(root, ["cat-file", "-s", object]).trim()),
+    read: () => execFileSync("git", ["show", object], {
+      cwd: root, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 20 * 1024 * 1024
+    })
+  };
+}
+
+function currentFileContent(file: string): StepContextTargetContent {
   return {
     byteLength: () => {
       try {
-        return statSync(file).size;
+        const stat = statSync(file);
+        return stat.isFile() ? stat.size : undefined;
       } catch {
         return undefined;
       }
     },
-    read: () => {
-      try {
-        return readFileSync(file);
-      } catch {
-        return undefined;
-      }
-    }
+    read: () => readFileSync(file)
   };
 }
 
@@ -278,8 +303,7 @@ function toReadonlyStepContext(
         kind: "code",
         label: resolution.label,
         ...contextForCode(resolution.text ?? "", step),
-        source: resolution.text,
-        ...(resolution.provenance ? { provenance: resolution.provenance } : {})
+        source: resolution.text
       };
     case "directory":
       return { kind: "directory", label: resolution.label };

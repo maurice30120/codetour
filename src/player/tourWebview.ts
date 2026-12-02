@@ -190,12 +190,14 @@ export async function renderTourStep(): Promise<void> {
   const chat = getStepChatConversationView(tour.id, stepNumber);
   current.panel.title = `CodeTour — ${getTourTitle(tour)}`;
   current.panel.webview.html = createTourWebviewHtml({
-    tourTitle: getTourTitle(tour), tourId: tour.id, stepNumber,
+    tourTitle: getTourTitle(tour), codeProvenance: active.codeProvenance, tourId: tour.id, stepNumber,
     stepCount: tour.steps.length, stepTitle: step.title || `Step ${stepNumber + 1}`,
     anchorLabel: getStepAnchorLabel(step), description,
+    sourceDiagnostic: active.renderedSource?.step === stepNumber ? active.renderedSource.diagnostic : undefined,
     questions: step.questions,
     canEdit: store.canEditTour,
     chatExchanges: chat.exchanges,
+    chatProvenance: chat.capturedProvenance,
     chatResponding: chat.responding,
     chatAgent: chat.agent,
     chatAgents: chat.agents,

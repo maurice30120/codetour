@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from "node:
 import * as os from "node:os";
 import * as path from "node:path";
 import { buildStepChatContext } from "./stepChatSupport";
-import { resolveReadonlyStepContext } from "./stepContext";
+import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "./stepContext";
 import type { CodeTour } from "../store";
 import {
   BINARY_NOT_DISPLAYABLE,
@@ -81,6 +81,66 @@ test("Project Tour anchors use current files, ranges, patterns and unanchored st
     assert.equal(resolveReadonlyStepContext(root, tour, {
       description: "folder", directory: "src"
     }).kind, "directory");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an explicit SHA equal to HEAD reads the commit instead of the modified worktree", () => {
+  const { root, ref } = fixture();
+  try {
+    writeFileSync(path.join(root, "src", "long.ts"), "uncommitted content\n");
+    const context = resolveReadonlyStepContext(root, changesTour("", ref), {
+      description: "Snapshot", file: "src/long.ts"
+    });
+    assert.match(context.source ?? "", /const line2 = 2002;/);
+    assert.equal(context.provenance, `Snapshot ${ref.slice(0, 7)}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a declared branch is frozen to its commit when the Tour opens", () => {
+  const { root, ref } = fixture();
+  try {
+    const branch = git(root, "rev-parse", "--abbrev-ref", "HEAD");
+    const tour: CodeTour = { id: "frozen", title: "Frozen", ref: branch, steps: [] };
+    const refs = freezeReadonlyTourRefs(root, tour);
+    assert.equal(refs.ref, ref, "the branch resolves to the commit it points at");
+    const step = { description: "Snapshot", file: "src/long.ts", line: 2 };
+    const opened = resolveReadonlyStepContext(root, tour, step, refs);
+    assert.equal(opened.provenance, `Snapshot ${ref.slice(0, 7)}`);
+    assert.match(opened.source ?? "", /const line2 = 2002;/);
+
+    // The branch moves on while the reader is still reading: the frozen
+    // commit, not the new tip, stays displayed.
+    writeFileSync(path.join(root, "src", "long.ts"), LONG_LINES.join("\n") + "\n");
+    git(root, "commit", "-qam", "moved");
+    assert.notEqual(git(root, "rev-parse", "HEAD"), ref);
+    const later = resolveReadonlyStepContext(root, tour, step, refs);
+    assert.equal(later.provenance, opened.provenance);
+    assert.equal(later.source, opened.source);
+    assert.match(later.source ?? "", /const line2 = 2002;/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the file view of a snapshot serves the frozen commit, never the worktree", async () => {
+  const { root, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour("", ref), {
+      description: "Snapshot", file: "src/long.ts", line: 2
+    });
+    assert.ok(context.readFile);
+    writeFileSync(path.join(root, "src", "new.ts"), "WRONG WORKTREE CONTENT\n");
+    const other = await context.readFile!(path.join(root, "src", "new.ts"));
+    assert.match(other, /const newlyAdded = 1;/);
+    assert.doesNotMatch(other, /WRONG WORKTREE CONTENT/);
+    await assert.rejects(
+      () => context.readFile!("/etc/passwd"),
+      /outside the workspace/
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -204,7 +264,7 @@ test("embedded contents is a file with the same anchors and embedded-content pro
   assert.equal(context.label, "src/snippet.ts");
   assert.equal(context.source,
     ["const first = 1;", "const second = 2;", "const third = 3;"].join("\n"));
-  assert.equal(context.provenance, "embedded content");
+  assert.equal(context.provenance, "Embedded content");
   // The anchor window is the ordinary one: the third line is inside it.
   assert.match(context.text || "", /const third = 3;/);
 });
@@ -376,11 +436,11 @@ test("an inaccessible commit leaves the comparison unavailable, never another fi
       baseFile: "src/long.ts", baseRef, file: "src/long.ts", ref: missing
     });
 
-    // A ref that is no commit at all is the same unavailable comparison: a
-    // read error is never reported as a created or deleted file.
-    const symbolic = resolveReadonlyStepContext(root, changesTour(baseRef, "HEAD"), step);
+    // A ref Git cannot resolve is the same unavailable comparison: a read
+    // error is never reported as a created or deleted file.
+    const symbolic = resolveReadonlyStepContext(root, changesTour(baseRef, "no-such-ref"), step);
     assert.equal(symbolic.kind, "unavailable");
-    assert.match(symbolic.diagnostic || "", /Invalid persisted Git commit HEAD\./);
+    assert.match(symbolic.diagnostic || "", /Invalid persisted Git commit no-such-ref\./);
 
     const blob = git(root, "rev-parse", "HEAD:src/long.ts");
     const notACommit = resolveReadonlyStepContext(root, changesTour(baseRef, blob), step);

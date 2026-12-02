@@ -113,6 +113,9 @@ export interface TourAgentAvailability {
 /** The active step displayed in the single expanded reading view. */
 export interface TourWebviewModel {
   tourTitle: string;
+  codeProvenance?: string;
+  sourceDiagnostic?: string;
+  chatProvenance?: string;
   tourId: string;
   stepNumber: number;
   stepCount: number;
@@ -467,7 +470,7 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
 <body data-token="${escapeHtml(nonce)}" data-tour-id="${escapeHtml(model.tourId)}" data-step="${model.stepNumber}">
   <header>
     <div class="tour-toolbar">
-      <small>${escapeHtml(model.tourTitle)}</small>
+      <small>${escapeHtml(model.tourTitle)}${model.codeProvenance ? ` · ${escapeHtml(model.codeProvenance)}` : ""}</small>
       <nav class="tour-navigation" aria-label="Tour navigation">
         ${model.canEdit ? '<button type="button" data-action="editStep" title="Edit this step in the Markdown editor">Edit</button>' : ""}
         <button type="button" data-action="previous" title="${escapeHtml(model.stepNumber > 0 ? "Previous step" : model.previousTourTitle ? `Previous tour: ${model.previousTourTitle}` : "No previous step")}"${previousEnabled ? "" : " disabled"}><span aria-hidden="true">←</span> Previous</button>
@@ -479,9 +482,11 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
   </header>
   <article>
     <h1>${escapeHtml(model.stepTitle)}</h1>${anchor}
+    ${model.sourceDiagnostic ? `<p class="step-chat-context-notice" role="status">${escapeHtml(model.sourceDiagnostic)}</p>` : ""}
     ${renderMarkdownToHtml(model.description)}
     <section class="step-chat" aria-label="Step discussion">
       <h2>Ask about this step</h2>
+      <p class="step-chat-context-notice" id="step-chat-provenance"${model.chatProvenance ? "" : " hidden"}>${escapeHtml(model.chatProvenance ?? "")}</p>
       ${renderUnavailableHtml(model.chatUnavailable)}
       <ol class="step-chat-log" id="step-chat-log">${renderStepChatLogHtml(
         model.chatExchanges,
@@ -693,6 +698,11 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
     window.addEventListener("message", event => {
       const message = event.data;
       if (!message || message.type !== "stepChat" || !Array.isArray(message.exchanges)) return;
+      const provenance = document.getElementById("step-chat-provenance");
+      if (provenance) {
+        provenance.textContent = message.capturedProvenance ?? "";
+        provenance.hidden = !message.capturedProvenance;
+      }
       setAgents(message.agents);
       if (Array.isArray(message.modelOptions)) setModels(message.modelOptions, message.model);
       if (chatAgent) {

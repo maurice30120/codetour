@@ -219,6 +219,32 @@ test("opening a Tour renders the first Step and commits the painted reading stat
   assert.equal(state.emptyMessage, undefined);
 });
 
+test("the reader shows the Step's Code Provenance and the one its conversation captured", async () => {
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [{ title: "Only", description: "Hello", file: "src/a.ts", line: 1 }],
+    {
+      responder,
+      context: () => ({
+        kind: "code", label: "src/a.ts", text: "one\ntwo", source: "one\ntwo",
+        provenance: "Snapshot deadbee", readFile: async () => "one\ntwo"
+      })
+    }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>only</p>");
+  await opening;
+  assert.equal(reader.getState().codeProvenance, "Snapshot deadbee");
+  assert.equal(reader.getState().conversation.capturedProvenance, undefined);
+
+  await reader.ask("why?");
+  assert.equal(responder.requests[0].reference?.provenance, "Snapshot deadbee");
+  assert.match(
+    reader.getState().conversation.capturedProvenance ?? "",
+    /^Context: Snapshot deadbee, captured at /
+  );
+});
+
 test("a Step without a title falls back to its number and its anchor carries the diff kind", async () => {
   const { reader, descriptions } = harness(
     [{ description: "Hello", uri: "https://example.test/doc" }],

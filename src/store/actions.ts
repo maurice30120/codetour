@@ -19,6 +19,7 @@ import {
   resolveStepDraftBeforeExit
 } from "../player/stepEditing";
 import { getStepSnapshotUri } from "../player/diff";
+import { freezeTourRefs } from "../player/stepCode";
 import {
   getStepFileUri,
   getWorkspaceKey,
@@ -102,10 +103,13 @@ function startCodeTourInternal(
   }
 
   const step = tour.steps.length ? Math.max(0, Math.min(Number.isInteger(stepNumber) ? stepNumber! : 0, tour.steps.length - 1)) : -1;
+  // Starting a Tour opens it: its refs are resolved now and stay frozen for
+  // this reading session, even if a branch moves underneath it.
   store.activeTour = {
     tour,
     step,
     workspaceRoot,
+    frozenRefs: freezeTourRefs(tour, workspaceRoot),
     thread: null,
     tours
   };

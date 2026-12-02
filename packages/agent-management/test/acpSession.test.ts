@@ -381,6 +381,56 @@ test("read-only tool use is granted once, served inside the workspace only, and 
   }
 });
 
+test("a prompt's captured reference serves its own version to fs/read_text_file", async () => {
+  const workspace = createWorkspace();
+  const logPath = path.join(workspace.workspace, "agent.log");
+  const agent = spawnAcpAgent(fakeAgentEntry(logPath, "permission-read"));
+  try {
+    const session = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: agent,
+      cwd: workspace.workspace
+    });
+    try {
+      const requested: string[] = [];
+      const outcome = await session.prompt("Read question", {
+        filePath: "anchor.js",
+        description: "The snapshot is displayed.",
+        code: "const frozen = 1;",
+        provenance: "Snapshot bbbbbbb",
+        // The reader captured this version when the conversation opened:
+        // the agent's file view must serve it, not the disk.
+        readFile: async target => {
+          requested.push(target);
+          return "const frozen = 1;";
+        }
+      });
+
+      assert.equal(outcome.stopReason, "end_turn");
+      const records = await waitForLog(logPath, found =>
+        found.some(
+          record =>
+            record.method === "fs/read_text_file" &&
+            record.params?.path === "anchor.js"
+        )
+      );
+      const insideRead = records.find(
+        record =>
+          record.method === "fs/read_text_file" &&
+          record.params?.path === "anchor.js"
+      );
+      assert.equal(insideRead!.outcome, "allowed");
+      assert.equal(insideRead!.content, "const frozen = 1;");
+      assert.deepEqual(requested, [path.join(workspace.workspace, "anchor.js")]);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await agent.dispose();
+    workspace.cleanup();
+  }
+});
+
 test("cancelling interrupts an in-flight answer and frees the session for the next question", async () => {
   const workspace = createWorkspace();
   const logPath = path.join(workspace.workspace, "agent.log");

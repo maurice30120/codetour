@@ -167,9 +167,11 @@ When you record a tour, you'll be asked which git "ref" to associate it with. Th
 You can choose to associate with the tour with the following ref types:
 
 - `None` - The tour isn't associated with any ref. The benefit of this option is that it enables the code to be edited as part of the tour, since the tour will walk the user through whichever branch/commit they have checked out (e.g. interactive tutorials).
-- `Current Branch` - The tour is restricted to the current branch. This can have the same resiliency challenges as `None`, but, it allows you to maintain a special branch for your tours that can be versioned seperately. If the end-user has the associated branch checked out, then the tour will enable them to make edits to files as its taken. Otherwise, the tour will replay with read-only files.
-- `Current Commit` - The tour is restricted to the current commit, and therefore, will never get out of sync. If the end-user's `HEAD` points at the specified commit, then the tour will enable them to make edits to files as its taken. Otherwise, the tour will replay with read-only files.
-- Tags - The tour is restricted to the selected tag, and therefore, will never get out of sync. The repo's entire list of tags will be displayed, which allows you to easily select one.
+- `Current Branch` - The tour is restricted to the current branch. This can have the same resiliency challenges as `None`, but, it allows you to maintain a special branch for your tours that can be versioned seperately. The branch is resolved to its commit when the tour opens, and the reader displays that snapshot for the whole reading session.
+- `Current Commit` - The tour is restricted to the current commit, and therefore, will never get out of sync. The reader always displays that commit, even when it is the checkout's `HEAD`: a modified worktree never changes what the tour reads.
+- Tags - The tour is restricted to the selected tag, and therefore, will never get out of sync. The repo's entire list of tags will be displayed, which allows you to easily select one. Like a branch, the tag is resolved to its commit when the tour opens.
+
+Whatever the ref, the code a tour displays is read-only, and the reader always names it next to the tour title: `Current code`, `Snapshot <sha>`, `Comparison <base> → <sha>`, `Embedded content`, `Local changes`, or `Code unavailable (<ref> inaccessible)`. The Tour Step Conversation captures that same Code Provenance when its session opens, and its agent reads the same version through ACP, never the worktree.
 
 At any time, you can edit the tour's ref by right-clicking it in the `CodeTour` tree and selecting `Change Git Ref`. This let's you "rebase" a tour to a tag/commit as you change/update your code and/or codebase.
 
@@ -205,7 +207,7 @@ Within the `.tours` (or `.vscode/tours`) directory, you can organize your tour f
 - `steps` _(Required)_ - An array of tour steps
   - `description` _(Required)_ - The text which explains the current file/line number, and can include plain text and markdown syntax
   - `file` - The file path (relative to the workspace root) that this step is associated with
-  - `display` - Set to `"diff"` to compare the file at `baseRef` and `ref`. The reader uses immutable Git snapshots, including when `ref` is the current HEAD. Unavailable comparisons fall back to the current file.
+  - `display` - Set to `"diff"` to compare the file at `baseRef` and `ref`. The reader uses immutable Git snapshots, including when `ref` is the current HEAD. An unavailable comparison stays unavailable: the description and the conversation remain, and no other version of the code is substituted.
   - `baseFile` - The file path at `baseRef` for a renamed file; `file` is its path at `ref`. Added files have an empty left side.
   - `directory` - The path of a directory (relative to the workspace root) that this step is associated with. _Note: This property takes precedence over the `file` property, and so will "win" if both are present._
   - `uri` - An absolute URI that this step is associated with. Note that `uri` and `file` are mutually exclusive, so only set one per step

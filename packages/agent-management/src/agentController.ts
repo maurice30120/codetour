@@ -12,6 +12,7 @@ import { createFallbackStepChatResponder } from "./fallbackStepChatAgent";
 import type {
   StepChatAgentIdentity,
   StepChatContext,
+  StepChatReference,
   StepChatHistoryEntry,
   StepChatResponder,
   StepChatToolUse
@@ -97,6 +98,7 @@ export interface AgentSessionMessage {
   text: string;
   /** What the reader is looking at, transmitted with the message. */
   context: StepChatContext;
+  reference?: StepChatReference;
   /** The exchanges before this message, re-injected with it. */
   history?: readonly StepChatHistoryEntry[];
   /** The workspace this message runs in; the controller's workspace root when omitted. */
@@ -253,6 +255,7 @@ class ControllerSession implements AgentSession {
         {
           question: message.text,
           context: message.context,
+          reference: message.reference,
           history: [...(message.history ?? [])],
           workspaceRoot: message.workspaceRoot ?? this.controller.workspaceRoot
         },

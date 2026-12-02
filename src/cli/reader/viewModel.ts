@@ -127,6 +127,7 @@ export interface ReaderPicker {
 /** The right-hand Tour Step Conversation panel (ADR 0023). */
 export interface ReaderConversation {
   title: string;
+  capturedProvenance?: string;
   /**
    * A display fragment, deliberately: one of "no agent" | "ready" |
    * "n exchanges", formatted exactly as the panel head paints it.
@@ -236,6 +237,7 @@ export interface ReaderViewModel {
 
   /** The Tour title, untruncated; the adapter fits it to the wordmark bar. */
   tourTitle: string;
+  codeProvenance?: string;
   /** The displayed Step's index and the Tour's Step count; the adapter formats the counter. */
   stepCount: ReaderStepCount;
   /** The article text of the empty paths, painted instead of a Step. */
