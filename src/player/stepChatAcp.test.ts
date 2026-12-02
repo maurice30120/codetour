@@ -28,7 +28,11 @@ const originalLoad = (nodeModule as unknown as { _load: unknown })._load as (
 };
 
 const { registerPlayerModule } = require("../player");
-const { setStepChatAgentSelection, setStepChatResponder } = require("./stepChat");
+const {
+  setStepChatAgentController,
+  setStepChatResponder
+} = require("./stepChat");
+const { createAgentController } = require("codetour-agent-management");
 const { createAcpStepChatResponder } = require("codetour-agent-management");
 
 // The fake ACP agent is the package's test helper: its build compiles it next
@@ -1254,7 +1258,7 @@ function registerAgentChoice(
   // The panel owns its agents only when no responder is injected: the tests
   // above inject their own responders and leave them registered.
   setStepChatResponder(undefined);
-  setStepChatAgentSelection(() => selection);
+  setStepChatAgentController(() => createAgentController({ selection }));
   return { selection, probed };
 }
 
@@ -1304,7 +1308,7 @@ test("choosing another agent keeps the step history and opens a new session for 
     assert.equal(exchanges[0].agent?.agent, "Copilot");
     assert.equal(exchanges[1].agent?.agent, "Vibe");
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
     await copilot.cleanup();
     await vibe.cleanup();
@@ -1344,7 +1348,7 @@ test("a choice made while an answer streams is ignored, never interrupting the a
       "no session of the chosen agent was started by a refused choice"
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
     await copilot.cleanup();
     await vibe.cleanup();
@@ -1539,7 +1543,7 @@ test("the Model control follows the agent that answered after an initial fall-th
     }
   });
   setStepChatResponder(undefined);
-  setStepChatAgentSelection(() => selection);
+  setStepChatAgentController(() => createAgentController({ selection }));
   try {
     registerPlayerModule(host.extensionContext);
     await startTour();
@@ -1568,7 +1572,7 @@ test("the Model control follows the agent that answered after an initial fall-th
       true
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
     selection.dispose();
     await vibe.cleanup();
@@ -1621,7 +1625,7 @@ test("a conversation failure degrades only the faulty profile in the selector", 
       copilotLaunches
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
     await copilot.cleanup();
     await vibe.cleanup();
@@ -1678,7 +1682,7 @@ test("the selector follows the agent that answered, and choosing the failed one 
       "the agent that answered is never asked again after the reader changed agent"
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
     await copilot.cleanup();
     await vibe.cleanup();
