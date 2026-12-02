@@ -13,6 +13,7 @@ import {
   type StepConversationView
 } from "../agent/stepConversations";
 import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
+import { classifyStepContextTarget } from "../core/stepContextTarget";
 import { getStepDiff, getStepDiffPath } from "./diff";
 import {
   renderMarkdownToHtml,
@@ -485,12 +486,7 @@ export async function resolveStepContext(
     if (!editor) {
       return { available: false, path: step.file, description };
     }
-    return {
-      available: true,
-      path: step.file,
-      description,
-      ...stepWindowOf(step, step.file, editor.document.getText())
-    };
+    return displayedStepContext(step, description, editor.document.getText());
   }
 
   const file = step.file || step.uri;
@@ -505,16 +501,14 @@ export async function resolveStepContext(
     const editor = window.visibleTextEditors.find(
       editor => editor.document.uri.toString() === uri.toString()
     );
-    if (!editor) {
-      return { available: false, path: file, description };
-    }
-
-    return {
-      available: true,
-      path: file,
+    // No displayed buffer for the target: the shared classification reports
+    // it as absent, with the diagnostic the reader shows — never another
+    // editor's code as a stand-in.
+    return displayedStepContext(
+      step,
       description,
-      ...stepWindowOf(step, file, editor.document.getText())
-    };
+      editor?.document.getText()
+    );
   }
 
   // A directory-anchored step presents no code: the declared directory is
@@ -529,6 +523,39 @@ export async function resolveStepContext(
 
 async function readDisplayedSide(uri: Uri): Promise<string> {
   return (await workspace.openTextDocument(uri)).getText();
+}
+
+/**
+ * The Step Context of a target the reader displays, classified once by the
+ * shared policy (ADR 0043, #388). A binary, oversized or absent target is
+ * reported with the diagnostic the reader shows and no code at all, exactly
+ * like the terminal; a readable one sends the Context Window of the whole
+ * displayed text — the unsaved buffer here, never the file on disk.
+ */
+function displayedStepContext(
+  step: CodeTourStep,
+  description: string,
+  displayed: string | undefined
+): StepChatContext {
+  const target = classifyStepContextTarget(
+    step,
+    displayed === undefined ? undefined : { read: () => displayed }
+  );
+  if (target.kind === "code") {
+    return {
+      available: true,
+      path: step.file || step.uri,
+      description,
+      ...stepWindowOf(step, step.file || step.uri, target.text ?? "")
+    };
+  }
+  const declared = step.file || step.uri;
+  return {
+    available: false,
+    ...(declared ? { path: declared } : {}),
+    ...(target.diagnostic ? { diagnostic: target.diagnostic } : {}),
+    description
+  };
 }
 
 /**

@@ -73,6 +73,7 @@ interface RecordedContext {
   available: boolean;
   path?: string;
   code?: string;
+  diagnostic?: string;
   description: string;
 }
 
@@ -286,12 +287,13 @@ test("an unavailable diff target is reported as such, never substituted", async 
   await host.waitFor(() => host.panelHtml().includes("Gone diff"));
   await ask("Et sans comparaison ?");
 
-  // The target cannot be displayed: the context says so instead of silently
-  // substituting another open file's code.
+  // The target cannot be displayed: the context says so, with the shared
+  // diagnostic, instead of silently substituting another open file's code.
   assert.equal(received.length, 1);
   assert.deepEqual(received[0].context, {
     available: false,
     path: "src/gone.ts",
+    diagnostic: "file not found",
     description: "L'explication survit au diff manquant."
   });
 });
@@ -493,11 +495,13 @@ test("an unavailable file target is reported as such, never substituted", async 
   await host.waitFor(() => lastChatUpdate().responding === false);
 
   // The question reports the unavailable target as such, with its declared
-  // path; the still-open buffer of src/present.ts is never substituted.
+  // path and the shared diagnostic; the still-open buffer of src/present.ts
+  // is never substituted.
   assert.equal(received.length, 1);
   assert.deepEqual(received[0], {
     available: false,
     path: "src/gone.ts",
+    diagnostic: "file not found",
     description: "Étape au fichier disparu."
   });
   assert.match(lastChatUpdate().exchanges[0].answerHtml, /Réponse indisponible/);
@@ -505,6 +509,78 @@ test("an unavailable file target is reported as such, never substituted", async 
   setStepChatResponder(undefined);
   // Ending the tour stops the player and its panel; a plain panel dispose
   // would re-render the missing target after the test ends.
+  await host.vscode.commands.executeCommand("codetourIA.endTour");
+});
+
+test("a binary buffer is reported, never sent", async () => {
+  resetChatState();
+  const received: RecordedContext[] = [];
+  setStepChatResponder({
+    answer: async (request: { question: string; context: RecordedContext }) => {
+      received.push(request.context);
+      return "Réponse binaire.";
+    }
+  });
+
+  registerPlayerModule(host.extensionContext);
+  host.setFileContent("src/pixel.bin", "PNG\u0000data");
+  await startTourWithSteps("binary.tour", [
+    {
+      title: "Binary target",
+      description: "Étape sur un fichier binaire.",
+      file: "src/pixel.bin",
+      line: 1
+    }
+  ]);
+
+  chatPanel().receive({ type: "askQuestion", question: "Que contient ce fichier ?" });
+  await host.waitFor(() => lastChatUpdate().responding === false);
+
+  // The reader keeps the description and the conversation; the binary
+  // content is neither displayed nor sent, and its diagnostic says why.
+  assert.equal(received.length, 1);
+  assert.deepEqual(received[0], {
+    available: false,
+    path: "src/pixel.bin",
+    diagnostic: "binary file not displayable",
+    description: "Étape sur un fichier binaire."
+  });
+  assert.match(lastChatUpdate().exchanges[0].answerHtml, /Réponse binaire/);
+
+  setStepChatResponder(undefined);
+  await host.vscode.commands.executeCommand("codetourIA.endTour");
+});
+
+test("a buffer over the Git and transport limit is reported, never truncated", async () => {
+  resetChatState();
+  const received: RecordedContext[] = [];
+  setStepChatResponder({
+    answer: async (request: { question: string; context: RecordedContext }) => {
+      received.push(request.context);
+      return "Réponse volumineuse.";
+    }
+  });
+
+  registerPlayerModule(host.extensionContext);
+  host.setFileContent("src/bundle.js", "a".repeat(4 * 1024 * 1024 + 1));
+  await startTourWithSteps("oversized.tour", [
+    {
+      title: "Oversized target",
+      description: "Étape sur un fichier trop volumineux.",
+      file: "src/bundle.js",
+      line: 1
+    }
+  ]);
+
+  chatPanel().receive({ type: "askQuestion", question: "Que contient ce fichier ?" });
+  await host.waitFor(() => lastChatUpdate().responding === false);
+
+  assert.equal(received.length, 1);
+  assert.equal(received[0].available, false);
+  assert.match(received[0].diagnostic ?? "", /context too large/);
+  assert.equal(received[0].code, undefined);
+
+  setStepChatResponder(undefined);
   await host.vscode.commands.executeCommand("codetourIA.endTour");
 });
 
