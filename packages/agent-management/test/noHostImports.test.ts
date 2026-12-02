@@ -22,6 +22,7 @@ const SHIPPED_SOURCES = [
   "acpSession.ts",
   "agentAuth.ts",
   "agentCatalogue.ts",
+  "agentController.ts",
   "agentProbe.ts",
   "fakeAcpAgent.ts",
   "fallbackStepChatAgent.ts",
