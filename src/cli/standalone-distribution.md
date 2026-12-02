@@ -1,6 +1,6 @@
 # Standalone CodeTour distribution
 
-The standalone distribution is a single artifact with one launcher and one product: `codetour` reads existing Tours (HTML or terminal) and creates new ones from a JSON proposal (`codetour create-project-tour`, `codetour create-changes-tour`). It includes the CodeTour CLI bundle, the embedded agent-integration files it installs, the TermDOM and punycode dependency closures, the platform-specific Mermaid rasterizer, and the official Node.js 24.18.0 runtime. End users do not need to install Node.js, a VS Code extension, or have administrator privileges. Git must be available on PATH because CodeTour discovers the current Git worktree and reads historical snapshots through Git; Project Tours also work before a workspace is a Git repository, but Changes Tours and historical snapshots always require Git.
+The standalone distribution is a single artifact with one launcher and one product: `codetour` reads existing Tours (web, HTML or terminal) and creates new ones from a JSON proposal (`codetour create-project-tour`, `codetour create-changes-tour`). It includes the CodeTour CLI bundle, the embedded agent-integration files it installs, the TermDOM and punycode dependency closures, the platform-specific Mermaid rasterizer, and the official Node.js 24.18.0 runtime. End users do not need to install Node.js, a VS Code extension, or have administrator privileges. Git must be available on PATH because CodeTour discovers the current Git worktree and reads historical snapshots through Git; Project Tours also work before a workspace is a Git repository, but Changes Tours and historical snapshots always require Git.
 
 ## Build
 
@@ -44,7 +44,7 @@ From any directory inside a Git worktree, run the packaged `codetour` launcher (
 /path/to/codetour-distribution/codetour "Tour title" --renderer terminal
 ```
 
-The default renderer is the terminal: it opens a separate terminal window. `--renderer html` opens the HTML reader in a browser page. Neither depends on a globally installed Node runtime. The distribution uses the current OS terminal application and Git; it does not install an application or alter system configuration.
+The default renderer is the terminal: it opens a separate terminal window. `--renderer html` opens the HTML reader in a browser page. To use the local interactive web reader, run `codetour "Tour title" --renderer web` from the workspace. It prints a loopback URL and opens it in your browser; add `--no-open` to print the URL without opening a browser. Quit from the page or press Ctrl+C in the launching terminal. The web assets and Mermaid renderer travel with the distribution, so rendering does not require an external network connection. None of the readers depends on a globally installed Node runtime. The distribution uses the current OS terminal application and Git; it does not install an application or alter system configuration.
 
 ### Create Tours with the packaged launcher
 
