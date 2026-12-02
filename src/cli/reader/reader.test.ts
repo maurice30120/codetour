@@ -2,6 +2,8 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type {
+  AcpModelSelector,
+  AgentSession,
   StepChatAgentIdentity,
   StepChatAnswerEvents,
   StepChatRequest
@@ -106,17 +108,61 @@ class FakeResponder implements ConversationResponder {
   nextAnswer: (request: StepChatRequest, events?: StepChatAnswerEvents) => Promise<string> =
     async () => "Fake answer";
 
+  /** The model selector the answering agent announces, if any. */
+  selector: AcpModelSelector | undefined;
+  /** The value the agent adopts when the reader chooses it. */
+  adopt = true;
+  /** Every value the reader requested, in order. */
+  readonly requested: string[] = [];
+
   identity(): StepChatAgentIdentity | undefined {
     return this.agent;
   }
 
-  answer(request: StepChatRequest, events?: StepChatAnswerEvents): Promise<string> {
-    this.requests.push(request);
-    return this.nextAnswer(request, events);
+  /**
+   * The agent stack the conversation engine drives: one scripted session
+   * whose messages are the requests this fake records, so the tests stay at
+   * the reader's interface (ADR 0042).
+   */
+  openSession(): AgentSession {
+    const responder = this;
+    return {
+      identity: () => responder.identity(),
+      models: () => responder.selector
+        ? { options: responder.selector.values, model: responder.selector.value }
+        : undefined,
+      prompt: (message, events) => {
+        const request: StepChatRequest = {
+          question: message.text,
+          context: message.context,
+          history: [...(message.history ?? [])],
+          workspaceRoot: message.workspaceRoot ?? ""
+        };
+        responder.requests.push(request);
+        const answerEvents: StepChatAnswerEvents = {
+          onAnswerDelta: events?.onTextChunk,
+          onThoughtDelta: events?.onThoughtChunk,
+          onActivity: events?.onActivity,
+          onToolUse: events?.onToolUse
+        };
+        return Promise.resolve(responder.nextAnswer(request, answerEvents));
+      },
+      cancel: () => {
+        responder.cancellations++;
+      },
+      close: async () => undefined
+    };
   }
 
-  cancel(): void {
-    this.cancellations++;
+  model(): AcpModelSelector | undefined {
+    return this.selector;
+  }
+
+  selectModel(value: string): void {
+    this.requested.push(value);
+    if (this.adopt && this.selector?.values.some(option => option.value === value)) {
+      this.selector = { ...this.selector, value };
+    }
   }
 
   dispose(): void {
@@ -933,7 +979,7 @@ test("an unresolved anchor is shown before a question and the agent gets the sam
   await reader.ask("why?");
 
   assert.equal(reader.getState().conversation.exchanges[0].contextDiagnostic, diagnostic);
-  const context = responder.requests[0].context;
+  const context = responder.requests[0].context!;
   assert.ok(context.available && !("diff" in context));
   assert.equal(context.diagnostic, diagnostic);
 });

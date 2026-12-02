@@ -136,34 +136,42 @@ export function setStepChatAgentController(
 export function setStepChatResponder(next?: StepChatResponder): void {
   injectedResponder = next !== undefined;
   closeStepChatAgents();
-  conversations.setResponder(next);
+  conversations.setAgents(
+    next ? { openSession: () => responderSession(next) } : undefined
+  );
 }
 
 /**
- * Adapts the panel's conversation onto the responder seam the shared store
- * consumes: the store owns the history, the blocking and the interruption,
- * while the session owns the agent, its selection and its release.
+ * Adapts one injected responder onto the session seam the conversation engine
+ * consumes: the engine owns the session lifecycle, the responder stays the
+ * deterministic transport of the tests (ADR 0042).
  */
-function stepChatResponder(current: AgentSession): StepChatResponder {
+function responderSession(responder: StepChatResponder): AgentSession {
   return {
-    answer: (request, events) =>
-      current.prompt(
+    identity: () => responder.identity?.(),
+    models: () => {
+      const model = responder.model?.();
+      return model ? { options: model.values, model: model.value } : undefined;
+    },
+    prompt: async (message, events) =>
+      responder.answer(
         {
-          text: request.question,
-          context: request.context,
-          history: request.history,
-          workspaceRoot: request.workspaceRoot
+          question: message.text,
+          context: message.context,
+          history: [...(message.history ?? [])],
+          workspaceRoot: message.workspaceRoot ?? ""
         },
         {
-          onTextChunk: chunk => events?.onAnswerDelta?.(chunk),
-          onThoughtChunk: chunk => events?.onThoughtDelta?.(chunk),
+          onAnswerDelta: chunk => events?.onTextChunk?.(chunk),
+          onThoughtDelta: chunk => events?.onThoughtChunk?.(chunk),
           onActivity: line => events?.onActivity?.(line),
           onToolUse: tool => events?.onToolUse?.(tool)
         }
       ),
-    cancel: () => current.cancel(),
-    identity: () => current.identity(),
-    dispose: () => current.close()
+    cancel: () => responder.cancel?.(),
+    close: async () => {
+      await responder.dispose?.();
+    }
   };
 }
 
@@ -183,12 +191,18 @@ export function openStepChatAgents(
   closeStepChatAgents();
   if (injectedResponder || !createController) return;
   const created = createController(root);
-  const opened = created.openSession();
+  // The session held here only paints the agent and model state; the
+  // conversation engine opens the session its questions go to, at the first
+  // question of a step, and closes it on every boundary it owns (ADR 0042).
+  const view = created.openSession();
   controller = created;
-  session = opened;
+  session = view;
   workspaceRoot = root;
   created.onStateChanged(() => onSettled?.());
-  conversations.setResponder(stepChatResponder(opened));
+  conversations.setAgents({
+    openSession: () => created.openSession(),
+    selectModel: value => created.chooseModel(value)
+  });
   void created.open();
 }
 
@@ -198,6 +212,7 @@ export function closeStepChatAgents(): void {
   controller = undefined;
   session = undefined;
   workspaceRoot = "";
+  conversations.setAgents(undefined);
   void current?.dispose();
 }
 
@@ -266,6 +281,9 @@ function openAuthTerminal(
  */
 export function chooseStepChatAgent(name: string): void {
   controller?.chooseAgent(name);
+  // The reader's choice replaces the session that answers, and the step
+  // history stays (ADR 0042).
+  conversations.agentChanged();
 }
 
 /**
@@ -275,7 +293,9 @@ export function chooseStepChatAgent(name: string): void {
  * answer streams is ignored, exactly like a change of agent.
  */
 export async function chooseStepChatModel(value: string): Promise<void> {
-  await controller?.chooseModel(value);
+  // A value the agent refuses releases the session: the next question opens
+  // a fresh one that replays the reader's choice (ADR 0042).
+  await conversations.selectModel(value);
 }
 
 function conversationKey(tourId: string, step: number): string {
@@ -334,8 +354,22 @@ export function getStepChatConversationView(
 ): StepChatConversationView {
   return paint(
     conversations.view(conversationKey(tourId, step)),
-    conversations.identity()
+    conversationAgent()
   );
+}
+
+/**
+ * Binds the conversation to the step the panel renders: navigating to the
+ * step that is already active creates nothing, another step or Tour releases
+ * the session and its child (ADR 0042).
+ */
+export function activateStepChatStep(tourId: string, step: number): void {
+  conversations.activate(conversationKey(tourId, step));
+}
+
+/** The agent answering the open conversation, else the panel's preselection. */
+function conversationAgent(): StepChatAgentIdentity | undefined {
+  return conversations.identity() ?? session?.identity();
 }
 
 /**
@@ -412,6 +446,12 @@ function paintModel(): {
   modelOptions?: AcpModelValue[];
   model?: string;
 } {
+  // The open conversation's session announces the models the answering agent
+  // holds; before any question, the panel's agent stack answers.
+  const conversation = conversations.models();
+  if (conversation) {
+    return { modelOptions: [...conversation.options], model: conversation.model };
+  }
   const models = session?.models();
   if (!models) {
     return {};
@@ -648,7 +688,7 @@ export async function askTourStepQuestion(
     },
     () => onProgress?.(getStepChatConversationView(active.tour.id, active.step))
   );
-  const view = paint(stored, conversations.identity());
+  const view = paint(stored, conversationAgent());
   onProgress?.(view);
   return view;
 }
@@ -669,7 +709,7 @@ export function stopTourStepQuestion(
 ): StepChatConversationView {
   const view = paint(
     conversations.stop(conversationKey(active.tour.id, active.step)),
-    conversations.identity()
+    conversationAgent()
   );
   onProgress?.(view);
   return view;

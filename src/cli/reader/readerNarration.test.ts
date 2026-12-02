@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeTour, CodeTourStep } from "../../store";
-import type { StepChatAgentIdentity, StepChatRequest } from "codetour-agent-management";
+import type { AgentSession, StepChatAgentIdentity } from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
 import type {
@@ -107,8 +107,14 @@ class StubResponder implements ConversationResponder {
     return { agent: "Stub", effective: false };
   }
 
-  answer(_request: StepChatRequest): Promise<string> {
-    return Promise.resolve("Stub answer");
+  openSession(): AgentSession {
+    return {
+      identity: () => ({ agent: "Stub", effective: false }),
+      models: () => undefined,
+      prompt: () => Promise.resolve("Stub answer"),
+      cancel: () => undefined,
+      close: async () => undefined
+    };
   }
 }
 

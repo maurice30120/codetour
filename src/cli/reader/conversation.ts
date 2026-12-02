@@ -31,8 +31,14 @@ export class TourStepConversation {
   private readonly store = new StepConversations();
 
   constructor(private readonly options: TourStepConversationOptions) {
-    if (options.responder) {
-      this.store.setResponder(options.responder);
+    const responder = options.responder;
+    if (responder) {
+      // The reader's port provides the agent stack; the engine owns the one
+      // ACP session, opened at the first question of a Step (ADR 0042).
+      this.store.setAgents({
+        openSession: () => responder.openSession(),
+        selectModel: value => responder.selectModel?.(value)
+      });
     }
   }
 
@@ -61,7 +67,10 @@ export class TourStepConversation {
    * the preselection before that.
    */
   get agentIdentity(): StepChatAgentIdentity | undefined {
-    return this.store.identity();
+    // The open conversation's session names the agent its handshake proved
+    // effective; before any question, the reader's agent stack names the
+    // preselection.
+    return this.store.identity() ?? this.options.responder?.identity?.();
   }
 
   /**
@@ -72,12 +81,23 @@ export class TourStepConversation {
    * like the identity.
    */
   get announcedModel(): AcpModelSelector | undefined {
-    return this.store.model();
+    // The open conversation's session announces the models the answering
+    // agent holds; before any question, the agent stack's own view answers.
+    const models = this.store.models();
+    if (!models?.model && !models?.options.length) {
+      return this.options.responder?.model?.();
+    }
+    const port = this.options.responder?.model?.();
+    return {
+      optionId: port?.optionId ?? "model",
+      value: models.model ?? "",
+      values: [...models.options]
+    };
   }
 
   /** Whether the responder accepts a model change at all (ticket #266). */
   get canSelectModel(): boolean {
-    return this.store.canSelectModel;
+    return this.options.responder?.selectModel !== undefined;
   }
 
   get agentNames(): readonly string[] {
@@ -97,7 +117,11 @@ export class TourStepConversation {
   }
 
   selectAgent(name: string): Promise<void> | undefined {
-    return this.options.responder?.selectAgent?.(name);
+    const selected = this.options.responder?.selectAgent?.(name);
+    // The reader's choice replaces the agent that answers: the conversation's
+    // session is released and its history stays (ADR 0042).
+    this.store.agentChanged();
+    return selected;
   }
 
   /**
@@ -125,6 +149,15 @@ export class TourStepConversation {
   /** True while the Step's previous answer is still streaming. */
   isResponding(step: number): boolean {
     return this.store.view(String(step)).responding;
+  }
+
+  /**
+   * Binds the conversation to the Step the reader displays: navigating to the
+   * Step that is already active creates nothing, another Step releases the
+   * session and its child (ADR 0042).
+   */
+  activate(step: number): void {
+    this.store.activate(String(step));
   }
 
   /**
@@ -167,7 +200,10 @@ export class TourStepConversation {
    * Release the responder's agent resources through the store; the session
    * is over, and the promise settles once those resources are released.
    */
-  dispose(): Promise<void> {
-    return this.store.dispose();
+  async dispose(): Promise<void> {
+    // The engine closes the conversation's session and waits for its child to
+    // be released; the port then releases the agent stack itself.
+    await this.store.dispose();
+    await this.options.responder?.dispose?.();
   }
 }
