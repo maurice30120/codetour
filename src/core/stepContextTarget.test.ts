@@ -82,6 +82,14 @@ test("a current file that is absent is file not found, with no substitute", () =
   assert.equal(unread.diagnostic, FILE_NOT_FOUND);
 });
 
+test("a host that cannot probe the size classifies the content it holds", () => {
+  const result = classifyStepContextTarget(step({ file: "src/a.ts" }), {
+    read: () => "const a = 1;"
+  });
+  assert.equal(result.kind, "code");
+  assert.equal(result.text, "const a = 1;");
+});
+
 test("a directory is its path alone", () => {
   const result = classifyStepContextTarget(step({ directory: "src/player" }));
   assert.deepEqual(result, { kind: "directory", label: "src/player" });

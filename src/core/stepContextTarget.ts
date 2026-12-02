@@ -123,12 +123,14 @@ export function classifyStepContextTarget(
       return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
     }
     // The size is decided before the content is read or diffed: a target
-    // over the limit never loads.
+    // over the limit never loads. A host that cannot probe the size without
+    // reading — VS Code already holds the displayed buffer — is classified
+    // on the size of what it read.
     const byteLength = content.byteLength?.();
-    if (byteLength === undefined) {
+    if (content.byteLength && byteLength === undefined) {
       return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
     }
-    if (byteLength > STEP_CONTEXT_MAX_BYTES) {
+    if (byteLength !== undefined && byteLength > STEP_CONTEXT_MAX_BYTES) {
       return {
         kind: "too-large",
         label,
