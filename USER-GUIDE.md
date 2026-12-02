@@ -449,3 +449,11 @@ The reader shows the provenance of the code alongside the Tour. A conversation
 captures the Step Context when its agent session opens; edits made afterward
 are not automatically resynchronized during that session. An agent's own
 native tools are outside this context guarantee and can access other data.
+
+In **Conversation**, select an available Agent Profile and, when offered, a
+model. Type a question and choose **Send**; **Stop** interrupts an answer and
+**Clear** forgets the step conversations. **Retry** refreshes agent availability;
+**Connect** starts the selected agent's supported sign-in flow when it needs
+authentication. Install and sign in to a compatible ACP agent separately; its
+model service may require network access. The conversation remains available
+only while the reader is open.

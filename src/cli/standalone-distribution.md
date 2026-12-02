@@ -74,6 +74,19 @@ any other title. No MCP server ships with this artifact (ADR 0038), and
 `npm run test:standalone` asserts that the artifact carries neither a server
 bundle nor a server declaration.
 
+### Ask an agent in the web reader
+
+The web reader's Conversation panel lists Agent Profiles and their availability.
+Select an available profile and a model when the agent offers one, enter a
+question, and choose Send. Stop interrupts an answer; Clear forgets the step
+conversations. Retry refreshes availability, and Connect starts a supported
+sign-in flow for the selected profile when authentication is required. Install
+and authenticate a compatible ACP agent separately: its model service can need
+a network connection even though the reader assets and diagram rendering are
+offline. The Step Context is captured when the agent session opens and is not
+automatically resynchronized after a file changes; the agent's own native tools
+are outside that context guarantee.
+
 ### Install agent integrations with `codetour --install`
 
 The same launcher registers CodeTour with AI agents through a registry of
