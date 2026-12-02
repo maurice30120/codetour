@@ -1,0 +1,192 @@
+import { test } from "node:test";
+import * as assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as path from "node:path";
+import * as vm from "node:vm";
+import { palette } from "../palette";
+import { createWebReaderPage } from "./page";
+import { WEB_READER_ASSETS } from "./web-assets.generated";
+
+const assets = path.resolve(__dirname, "../../../../src/cli/web/assets");
+
+test("the embedded web assets match the versioned sources", () => {
+  for (const [name, content] of Object.entries(WEB_READER_ASSETS)) {
+    assert.equal(
+      readFileSync(path.join(assets, name), "utf8"),
+      content,
+      `${name} in the bundle diverges from src/cli/web/assets; run node scripts/embed-web-assets.js`
+    );
+  }
+  assert.deepEqual(Object.keys(WEB_READER_ASSETS).sort(), ["app.css", "app.js"]);
+});
+
+test("the served page carries its style and script under one nonce and loads nothing remote", () => {
+  const page = createWebReaderPage({ nonce: "nonce-value" });
+  assert.equal((page.match(/<script nonce="nonce-value">/g) ?? []).length, 1);
+  assert.equal((page.match(/<style nonce="nonce-value">/g) ?? []).length, 1);
+  // The three zones of the reader, the quit command, and no CDN: every asset
+  // travels inside the CLI bundle.
+  for (const id of ["tour-list", "rail", "article", "description", "code", "conversation", "quit"]) {
+    assert.match(page, new RegExp(`id="${id}"`), `the page has no #${id}`);
+  }
+  assert.doesNotMatch(page, /https?:\/\//, "the page must not reference a remote origin");
+  assert.doesNotMatch(page, /<link\b|<script src=/);
+  // The page and the two other readers draw from the shared palette (ADR 0024).
+  assert.ok(page.includes("--codetour-background:" + palette.background));
+  assert.ok(page.includes("--codetour-diffAddedBackground:" + palette.diffAddedBackground));
+  assert.ok(WEB_READER_ASSETS["app.css"].includes("var(--codetour-text)"));
+});
+
+interface FakeElement {
+  id: string;
+  tagName: string;
+  textContent: string;
+  innerHTML: string;
+  hidden: boolean;
+  disabled: boolean;
+  className: string;
+  type: string;
+  attributes: Record<string, string>;
+  listeners: Record<string, (event?: any) => void>;
+  children: FakeElement[];
+  readonly firstChild: FakeElement | undefined;
+  appendChild(child: FakeElement): void;
+  removeChild(child: FakeElement): void;
+  addEventListener(event: string, callback: (event?: any) => void): void;
+  setAttribute(name: string, value: string): void;
+  click(): void;
+}
+
+function element(id: string, tagName = "div"): FakeElement {
+  const created: FakeElement = {
+    id, tagName, textContent: "", innerHTML: "", hidden: false, disabled: false,
+    className: "", type: "", attributes: {}, listeners: {}, children: [],
+    get firstChild() { return created.children[0]; },
+    appendChild(child) { created.children.push(child); },
+    removeChild(child) {
+      created.children.splice(created.children.indexOf(child), 1);
+    },
+    addEventListener(event, callback) { created.listeners[event] = callback; },
+    setAttribute(name, value) { created.attributes[name] = value; },
+    click() { created.listeners.click?.({}); }
+  };
+  return created;
+}
+
+function runClient() {
+  const ids = ["tour-title", "provenance", "quit", "tour-list", "rail", "article",
+    "step-title", "anchor", "description", "code", "note", "conversation"];
+  const elements = new Map(ids.map(id => [id, element(id)]));
+  const documentListeners: Record<string, (event?: any) => void> = {};
+  const posts: { path: string; body: any }[] = [];
+  let streamListeners: Record<string, (event: any) => void> = {};
+  let streamClosed = false;
+  const document = {
+    title: "",
+    getElementById: (id: string) => elements.get(id),
+    createElement: (tagName: string) => element("", tagName),
+    addEventListener: (event: string, callback: (event?: any) => void) => {
+      documentListeners[event] = callback;
+    }
+  };
+  class FakeEventSource {
+    constructor(readonly url: string) {}
+    addEventListener(event: string, callback: (event: any) => void) {
+      streamListeners[event] = callback;
+    }
+    close() { streamClosed = true; }
+  }
+  const fetch = (postPath: string, init: { body: string }) => {
+    posts.push({ path: postPath, body: JSON.parse(init.body) });
+    return Promise.resolve({ ok: true, status: 200 });
+  };
+  const script = createWebReaderPage({ nonce: "n" })
+    .match(/<script nonce="n">([\s\S]*?)<\/script>/)![1];
+  vm.runInNewContext(script, { document, EventSource: FakeEventSource, fetch, JSON });
+  const key = (name: string, extra: Record<string, unknown> = {}) => {
+    let prevented = false;
+    documentListeners.keydown({
+      key: name, preventDefault: () => { prevented = true; }, ...extra
+    });
+    return prevented;
+  };
+  return {
+    elements, posts, key,
+    stream: {
+      emit: (state: unknown) => streamListeners.state({ data: JSON.stringify(state) }),
+      closed: () => streamClosed
+    }
+  };
+}
+
+const state = (step: number) => ({
+  tour: { id: "file:///repo/.tours/a.tour", title: "Architecture" },
+  tours: [
+    { id: "file:///repo/.tours/a.tour", title: "Architecture", active: true },
+    { id: "file:///repo/.tours/b.tour", title: "Other", active: false }
+  ],
+  steps: [
+    { index: 0, title: "Introduction", active: step === 0 },
+    { index: 1, title: "Second step", active: step === 1 }
+  ],
+  provenance: "Snapshot 1234567",
+  step: {
+    index: step,
+    count: 2,
+    title: step === 0 ? "Introduction" : "Second step",
+    anchor: "src/a.ts:3",
+    descriptionHtml: "<p><strong>Welcome</strong></p>",
+    sourceHtml: '<section class="code-context"><h2>src/a.ts</h2></section>'
+  }
+});
+
+test("the client renders the pushed state and names a Step by index", () => {
+  const client = runClient();
+  client.stream.emit(state(0));
+  assert.equal(client.elements.get("tour-title")!.textContent, "Architecture");
+  assert.equal(client.elements.get("provenance")!.textContent, "Snapshot 1234567");
+  assert.equal(client.elements.get("step-title")!.textContent, "Introduction");
+  assert.equal(client.elements.get("description")!.innerHTML, "<p><strong>Welcome</strong></p>");
+  assert.match(client.elements.get("code")!.innerHTML, /Read-only|code-context/);
+  assert.equal(client.elements.get("tour-list")!.children.length, 2);
+  assert.equal(client.elements.get("tour-list")!.children[0].children.length, 1);
+  assert.equal(client.elements.get("rail")!.children.length, 2);
+  assert.equal(client.elements.get("rail")!.children[0].children[0].className, "active");
+
+  // → asks for the next Step by index; ← at the first Step asks for nothing.
+  assert.equal(client.key("ArrowRight"), true);
+  assert.deepEqual(client.posts, [{ path: "/api/step", body: { index: 1 } }]);
+
+  // A Tour is chosen by identity, never by a path.
+  client.elements.get("tour-list")!.children[1].children[0].click();
+  assert.deepEqual(client.posts[1], {
+    path: "/api/tour", body: { id: "file:///repo/.tours/b.tour" }
+  });
+});
+
+test("the client's arrows stay inside the Tour and its Quit button stops the reader", async () => {
+  const client = runClient();
+  client.stream.emit(state(0));
+  client.key("ArrowLeft");
+  client.key("ArrowRight", { ctrlKey: true });
+  assert.deepEqual(client.posts, [], "no command leaves the Tour's bounds or a modified key");
+
+  client.elements.get("quit")!.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(client.posts, [{ path: "/api/quit", body: {} }]);
+  assert.equal(client.stream.closed(), true);
+});
+
+test("the client renders a Tour without Steps without inventing content", () => {
+  const client = runClient();
+  client.stream.emit({
+    tour: { id: "file:///repo/.tours/empty.tour", title: "Empty" },
+    tours: [{ id: "file:///repo/.tours/empty.tour", title: "Empty", active: true }],
+    steps: [],
+    provenance: "Current code",
+    emptyMessage: "Tour has no steps."
+  });
+  assert.equal(client.elements.get("step-title")!.textContent, "Tour has no steps.");
+  assert.equal(client.elements.get("description")!.innerHTML, "");
+});
