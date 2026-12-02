@@ -435,3 +435,17 @@ if (codeTourExtension) {
 Use Edit in the CodeTour tree or comment toolbar. The extension opens an untitled Markdown draft document and restores inline comments if the expanded view was open. Typing updates the session draft. **CodeTour IA: Save Step** writes it to the `.tour` file; **Cancel Step Editing** discards it. The document's normal Save action does not save the tour. New-tour recording continues to use native comments. Navigation, reordering, ending the tour and opening expanded reading ask whether to save, discard or cancel when the active step has an unsaved draft.
 
 
+
+## Local web reader
+
+From a workspace containing Tours, run `codetour --renderer web` to open the
+interactive reader in your browser. Specify a Tour title after `codetour` to
+open that Tour directly. The CLI prints the local URL; use `--no-open` to copy
+it into a browser yourself. Quit from the page or press Ctrl+C in the terminal
+that launched it. The standalone CLI includes the web assets and Mermaid
+renderer, so the reader itself does not need an external network connection.
+
+The reader shows the provenance of the code alongside the Tour. A conversation
+captures the Step Context when its agent session opens; edits made afterward
+are not automatically resynchronized during that session. An agent's own
+native tools are outside this context guarantee and can access other data.
