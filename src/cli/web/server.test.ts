@@ -429,3 +429,30 @@ test("connect presents a terminal plan and retry re-probes", async () => {
     assert.equal(refreshes, 1);
   } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });
+
+test("HTTP questions reach the real ACP transport and isolate steps", async () => {
+  const workspace = fixture();
+  const log = path.join(workspace.root, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log], cwd: workspace.root })
+  }] });
+  const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    await stream.next();
+    await post(session, "/api/ask", { question: "Why?" });
+    let answer: WebReaderState;
+    do { answer = await stream.next(); } while (!answer.conversation.exchanges[0] || answer.conversation.responding);
+    assert.match(answer.conversation.exchanges[0].answer, /Tour answer/);
+    await post(session, "/api/step", { index: 1 });
+    const response = await post(session, "/api/ask", { question: "What next?" });
+    assert.equal(response.status, 202);
+    do { answer = await stream.next(); } while (answer.step?.index !== 1 || !answer.conversation.exchanges[0] || answer.conversation.responding);
+    assert.match(answer.conversation.exchanges[0].answer, /Tour answer/);
+    assert.equal(answer.conversation.exchanges.length, 1);
+    stream.close();
+  } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});
