@@ -1,0 +1,44 @@
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--codetour-background);color:var(--codetour-text);font:16px/1.6 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--codetour-element)}
+header strong{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--codetour-primary)}
+#provenance{color:var(--codetour-muted);font-size:13px;white-space:nowrap}
+button{padding:6px 12px;background:var(--codetour-element);color:var(--codetour-text);border:1px solid var(--codetour-border-strong);border-radius:5px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--codetour-primary)}
+button.active{border-color:var(--codetour-primary);color:var(--codetour-primary)}
+main{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr) minmax(220px,320px);gap:0;min-height:calc(100vh - 57px)}
+main>section,main>aside{padding:16px 20px;overflow:auto;border-right:1px solid var(--codetour-element)}
+main>aside{border-right:0;border-left:1px solid var(--codetour-element)}
+h1{font-size:22px;line-height:1.3;margin:0 0 4px;color:var(--codetour-primary)}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--codetour-accent);margin:18px 0 8px}
+h2:first-child{margin-top:0}
+ul,ol{list-style:none;margin:0;padding:0}
+li{margin:0 0 4px}
+li button{width:100%;text-align:left}
+#anchor{margin:0 0 12px;color:var(--codetour-muted);font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}
+#note{color:var(--codetour-warning);font-size:14px}
+#conversation-empty{color:var(--codetour-muted);font-size:14px}
+a{color:var(--codetour-primary)}
+img{max-width:100%}
+pre{overflow:auto;padding:12px;background:var(--codetour-panel)}
+table{border-collapse:collapse;display:block;overflow-x:auto}
+td,th{border:1px solid var(--codetour-border);padding:6px 10px}
+.code-context{margin-top:24px;border-top:1px solid var(--codetour-element);padding-top:12px}
+.code-context pre{white-space:pre;overflow:auto}
+.code-context h2{color:var(--codetour-accent);text-transform:none;letter-spacing:0;font-size:15px}
+.diff-line{min-height:1.6em}
+.diff-context{color:var(--codetour-faint)}
+.diff-add{color:var(--codetour-diffAdded);background:var(--codetour-diffAddedBackground)}
+.diff-remove{color:var(--codetour-diffRemoved);background:var(--codetour-diffRemovedBackground)}
+.diff-hunk{color:var(--codetour-diffHunk);background:var(--codetour-element)}
+[hidden]{display:none!important}
+/* Two panes keep the code readable; the tour list joins the conversation
+   under the article, and on a phone the three zones simply stack. */
+@media (max-width:1000px){
+  main{grid-template-columns:minmax(160px,220px) minmax(0,1fr)}
+  main>aside{border-left:1px solid var(--codetour-element);border-top:1px solid var(--codetour-element);grid-column:1 / -1}
+}
+@media (max-width:700px){
+  main{display:block}
+  main>section,main>aside{border:0;border-top:1px solid var(--codetour-element)}
+}

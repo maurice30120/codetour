@@ -742,6 +742,7 @@
     "test:standalone": "node --test test/standalone-package.test.js",
     "embed:copilot-plugin": "node scripts/embed-copilot-plugin.js",
     "embed:pi-plugin": "node scripts/embed-pi-plugin.js",
+    "embed:web-assets": "node scripts/embed-web-assets.js",
     "embed:review-skill": "node scripts/embed-review-skill.js"
   },
   "prettier": {
