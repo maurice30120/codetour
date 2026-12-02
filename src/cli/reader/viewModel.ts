@@ -150,6 +150,12 @@ export interface ReaderConversation {
   /** True while the displayed Step's answer is streaming: new asks on it are
    * blocked and `q`/Escape interrupt it (ADR 0027). */
   responding: boolean;
+  /**
+   * The connection the reader must run itself — the exact command a terminal
+   * authentication method declared, or why its own request failed. Undefined
+   * when there is nothing to do.
+   */
+  connectionNotice: string | undefined;
 }
 
 /** The status line: mode and key hints on the left, fixed-precedence segments right. */

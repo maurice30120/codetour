@@ -1,13 +1,17 @@
 import type { CodeTour } from "../store";
+import type {
+  AgentController,
+  AgentSession,
+  AgentTerminalConnection
+} from "codetour-agent-management";
 import { escapeHtml, renderMarkdownToHtml } from "../player/markdown";
 import { NarrationController } from "./narration/NarrationController";
 import { createSystemSpeech } from "./narration/SystemSpeech";
 import { palette } from "./palette";
 import {
   commitFileReader,
-  NO_AGENT_INSTALLED_MESSAGE,
-  openTerminalChat,
-  type TerminalChatSession
+  createTerminalAgentController,
+  NO_AGENT_INSTALLED_MESSAGE
 } from "./stepChatSupport";
 import { fit, tail, wrapLine } from "./terminalLayout";
 import { createOpenInVsCodeInvoker, type OpenInVsCodeInvoker } from "./openInVscode";
@@ -50,53 +54,136 @@ export interface TerminalReaderCompositionOptions {
   columns?: number;
   rows?: number;
   collaborators?: TerminalTourCollaborators;
+  /** The environment carrying the `CODETOUR_ACP_*` escape hatches; `process.env` by default. */
+  env?: NodeJS.ProcessEnv;
   /** The paint notification the rendering adapter subscribes to. */
   onViewChange?: () => void;
 }
 
+/** The terminal's one model selector: the package owns the real option on the wire. */
+const TERMINAL_MODEL_OPTION_ID = "model";
+
 /**
- * The Step Chat responder of the terminal's session, adapted to the reader's
+ * The terminal reader's agent collaborator, adapted to the reader's
  * `ConversationResponder` port (spec #93).
  *
  * Adapted here, at the composition root, so the reading module never sees the
- * Step Chat contract (ADR 0027). The model picker of ticket #266 exists only
- * when the answering agent really can change model: `selectModel` is wired
- * from the responder's own member, so an agent-managed responder leaves the
- * reader's unmodified `m` key and its hint out instead of offering a request
- * nobody serves (ADR 0036).
+ * Step Chat contract (ADR 0027) nor the Agent Controller's API. Everything the
+ * terminal reads is read live from the controller and its session: the agent
+ * answering, the profiles the reader may pick, the models the agent
+ * announces, and whether anything can answer at all. The controller's state
+ * changes (a probe settling, a choice, a confirmed model) repaint the reader
+ * through `onNotify`.
  */
 export function composeConversationResponder(
-  chat: TerminalChatSession
-): ConversationResponder | undefined {
-  const responder = chat.responder;
-  // No installed Agent Profile means no responder: the reader stays fully
-  // usable without an agent and says so (spec #93).
-  if (!responder) return undefined;
-  const root = chat.profile?.entry.cwd;
-  const prepareModels = responder.prepareModels?.bind(responder);
+  controller: AgentController,
+  session: AgentSession,
+  onNotify?: () => void
+): ConversationResponder {
+  /** The connection the reader must run itself, or why its request failed. */
+  let notice: string | undefined;
+  const unsubscribe = controller.onStateChanged(() => onNotify?.());
   return {
-    // The responder names the agent the session handshake confirmed; the
-    // first installed candidate is only the preselection before that.
-    identity: () => responder.identity?.() ?? (chat.profile
-      ? { agent: chat.profile.name, effective: false }
-      : undefined),
-    agentNames: chat.agentNames,
-    selectAgent: chat.selectAgent?.bind(chat),
-    prepareModels: prepareModels && root
-      ? () => prepareModels(root)
-      : undefined,
-    // The model picker lists what the answering agent announces, and the
-    // reader's choice is the request the agent applies and confirms.
-    model: () => responder.model?.(),
-    selectModel: typeof responder.selectModel === "function"
-      ? (value: string) => responder.selectModel?.(value)
-      : undefined,
-    answer: (request, events) => responder.answer(request, events),
-    // A stop interrupts the in-flight answer (ADR 0027): the failover
-    // responder cancels its active candidate.
-    cancel: () => responder.cancel?.(),
-    dispose: () => chat.dispose()
+    // The session names the agent the handshake confirmed; the preselection of
+    // the probe's selected profile is what it reports before that.
+    identity: () => session.identity(),
+    // The installed Agent Profiles, in rank order: a profile the probe did not
+    // find is not listed, and nothing is listed before the probe classified
+    // the catalogue — the reader picks what is really there (ADR 0033).
+    get agentNames() {
+      return controller.state().agents
+        .filter(agent => agent.selectable && agent.state !== "unknown")
+        .map(agent => agent.name);
+    },
+    // Picking a profile makes it answer; a profile that announces a connection
+    // method is connected on this request — by the package when the agent
+    // handles it, or by a terminal plan the reader is told to run, which the
+    // terminal never runs itself.
+    selectAgent: async (name: string) => {
+      notice = undefined;
+      controller.chooseAgent(name);
+      // The profile's connection method is only known once its probe settled:
+      // the selector was just opened, so this finishes what it started.
+      await controller.probeUnverified();
+      const profile = controller.state().agents.find(agent => agent.name === name);
+      if (!profile?.signIn) return;
+      const result = await controller.connect(name, plan => {
+        notice = connectionCommand(plan);
+      });
+      if (result.kind === "failed") notice = result.message;
+    },
+    // No installed Agent Profile is not the same as a slow probe: only a
+    // settled probe that selected nothing leaves the reader without an agent.
+    unavailable: () => controller.state().unavailable,
+    // Opening the selector verifies the profiles the initial probe left
+    // unverified, once — the same step the VS Code selector asks for.
+    prepareAgents: () => controller.probeUnverified(),
+    // The model picker needs the answering profile's announcement, which the
+    // probe carries: waiting for it is what makes the values appear without
+    // starting a session just to ask (ADR 0033, aligned with VS Code).
+    prepareModels: () => controller.probeUnverified(),
+    notice: () => notice,
+    // The model picker lists what the answering agent announces — the probe's
+    // values first, then its session's — and the model it confirms: a request
+    // counts only once the agent adopts it (ADR 0036).
+    model: () => {
+      const models = session.models();
+      if (!models?.model) return undefined;
+      return {
+        optionId: TERMINAL_MODEL_OPTION_ID,
+        value: models.model,
+        values: [...models.options]
+      };
+    },
+    // Remembered per Agent Profile for the life of the reading and applied to
+    // the open session, where only the agent's confirmation makes it effective.
+    selectModel: (value: string) => controller.chooseModel(value),
+    answer: (request, events) => session.prompt(
+      {
+        text: request.question,
+        context: request.context,
+        history: request.history,
+        workspaceRoot: request.workspaceRoot
+      },
+      {
+        onTextChunk: chunk => events?.onAnswerDelta?.(chunk),
+        onThoughtChunk: chunk => events?.onThoughtDelta?.(chunk),
+        onActivity: line => events?.onActivity?.(line),
+        onToolUse: tool => events?.onToolUse?.(tool)
+      }
+    ),
+    // A stop interrupts the in-flight message and releases its agent (ADR 0027).
+    cancel: () => session.cancel(),
+    dispose: async () => {
+      unsubscribe();
+      await controller.dispose();
+    }
   };
+}
+
+/** The exact command a terminal connection method declared, ready to copy. */
+function connectionCommand(plan: AgentTerminalConnection): string {
+  return `To connect ${plan.label}, run: ${[plan.command, ...(plan.args ?? [])].join(" ")}`;
+}
+
+/**
+ * The terminal's agent stack: one Agent Controller — the probe started behind
+ * the first paint — and the session its questions go to. Nothing survives the
+ * reading: the reader's `close` disposes the controller, which releases every
+ * agent it started.
+ */
+function terminalAgentResponder(
+  root: string,
+  env: NodeJS.ProcessEnv | undefined,
+  onViewChange: (() => void) | undefined
+): ConversationResponder {
+  const controller = createTerminalAgentController(root, { env });
+  const session = controller.openSession();
+  const responder = composeConversationResponder(controller, session, onViewChange);
+  // The probe runs behind the paint: the catalogue's states land when they
+  // settle, and every state change repaints the reader (ADR 0033).
+  void controller.open();
+  return responder;
 }
 
 /**
@@ -108,8 +195,8 @@ export function composeConversationResponder(
 export function composeTerminalReader(options: TerminalReaderCompositionOptions): TourReader {
   const { tour, root } = options;
   const injected = options.collaborators ?? {};
-  const chat = injected.responder ? undefined : openTerminalChat(root);
-  const responder = injected.responder ?? (chat ? composeConversationResponder(chat) : undefined);
+  const responder = injected.responder ??
+    terminalAgentResponder(root, options.env, options.onViewChange);
   return createReader({
     tour,
     root,
@@ -317,7 +404,10 @@ class TermDomSurface {
       `.diff-hunk { color: ${palette.diffHunk}; background-color: ${palette.element}; }`,
       // What a degraded Step Context Window had to do to ground a question:
       // the reader reads the same notice the agent was told (ADR 0043).
-      `.context-notice { margin: 0; color: ${palette.muted}; }`
+      `.context-notice { margin: 0; color: ${palette.muted}; }`,
+      // The command a terminal authentication method declared: the reader
+      // copies it from here — the reader's own terminal never runs it.
+      `.connection-notice { margin: 0; color: ${palette.warning}; white-space: pre-wrap; }`
     ].join("\n");
     document.head.appendChild(css);
 
@@ -615,6 +705,12 @@ class TermDomSurface {
       unavailable.textContent =
         NO_AGENT_INSTALLED_MESSAGE;
       this.conversationBody.appendChild(unavailable);
+    }
+    if (conversation.connectionNotice) {
+      const command = document.createElement("p");
+      command.className = "connection-notice";
+      command.textContent = conversation.connectionNotice;
+      this.conversationBody.appendChild(command);
     }
     if (conversation.suggestions.length) {
       const list = document.createElement("ol");

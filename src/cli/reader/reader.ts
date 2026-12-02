@@ -270,7 +270,8 @@ class TerminalReader implements TourReader {
         agent,
         suggestions,
         exchanges,
-        responding
+        responding,
+        connectionNotice: this.conversation.connectionNotice
       },
       composer: this.composer(conversation, suggestions),
       picker: this.pickerView(agent),
@@ -466,6 +467,13 @@ class TerminalReader implements TourReader {
           kind: "agent",
           selected: Math.max(0, this.conversation.agentNames.indexOf(this.conversation.agentIdentity?.agent ?? ""))
         };
+        // Opening the selector verifies the profiles the initial probe left
+        // unverified, once: the choice is made among the same candidates as
+        // in VS Code (ADR 0033).
+        void this.conversation.prepareAgents()?.then(
+          () => this.notify(),
+          () => this.notify()
+        );
         break;
       case "picker-move":
         this.movePicker(action.delta);
@@ -789,13 +797,20 @@ class TerminalReader implements TourReader {
       const name = names[this.pickerIndex(names.length)];
       this.picker = undefined;
       this.modelWarning = undefined;
-      if (name) void this.conversation.selectAgent(name)?.catch((error: unknown) => {
-        this.modelWarning = {
-          message: "agent: " + (error instanceof Error ? error.message : String(error)),
-          confirmed: this.conversation.announcedModel?.value
-        };
-        this.notify();
-      });
+      if (name) {
+        // The request connects a profile that needs it: re-read the port once
+        // it settled, so a command the reader must run is painted.
+        void Promise.resolve(this.conversation.selectAgent(name)).then(
+          () => this.notify(),
+          (error: unknown) => {
+            this.modelWarning = {
+              message: "agent: " + (error instanceof Error ? error.message : String(error)),
+              confirmed: this.conversation.announcedModel?.value
+            };
+            this.notify();
+          }
+        );
+      }
       return;
     }
     const values = this.announcedModels();

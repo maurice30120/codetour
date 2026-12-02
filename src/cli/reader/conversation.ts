@@ -37,8 +37,23 @@ export class TourStepConversation {
     }
   }
 
+  /**
+   * Whether an Agent Profile can answer questions. A wired responder whose
+   * probe settled with nothing installed leaves the reader without one: the
+   * panel then explains itself instead of offering a conversation nobody
+   * serves (spec #93).
+   */
   get hasResponder(): boolean {
-    return this.options.responder !== undefined;
+    return this.options.responder !== undefined && !this.options.responder.unavailable?.();
+  }
+
+  /**
+   * The connection the reader must run itself, with the exact command to
+   * copy: the plan a terminal method declared, or the failure of the reader's
+   * own request. Undefined when there is nothing to do.
+   */
+  get connectionNotice(): string | undefined {
+    return this.options.responder?.notice?.();
   }
 
   /**
@@ -79,6 +94,14 @@ export class TourStepConversation {
 
   prepareModels(): Promise<void> | undefined {
     return this.options.responder?.prepareModels?.();
+  }
+
+  /**
+   * Opens the agent selector's work: the profiles still unverified are probed
+   * once, so the reader picks among the same candidates VS Code lists.
+   */
+  prepareAgents(): Promise<void> | undefined {
+    return this.options.responder?.prepareAgents?.();
   }
 
   /**

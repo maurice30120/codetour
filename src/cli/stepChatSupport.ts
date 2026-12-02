@@ -1,12 +1,11 @@
 import { execFileSync } from "node:child_process";
 import {
+  AGENT_CATALOGUE,
   agentCatalogueLabel,
-  catalogueProfiles,
-  commandExists,
-  createFallbackStepChatResponder,
-  type AcpAgentProfile,
-  type StepChatContext,
-  type StepChatResponder
+  createAgentController,
+  type AgentController,
+  type AgentProfile,
+  type StepChatContext
 } from "codetour-agent-management";
 import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
 import type { CodeTour, CodeTourStep } from "../store";
@@ -19,84 +18,48 @@ import type { ReadonlyStepContext } from "./stepContext";
 export const NO_AGENT_INSTALLED_MESSAGE =
   `No ACP agent is installed (${agentCatalogueLabel("sentence")}).`;
 
-export interface TerminalChatSession {
-  /**
-   * The first installed Agent Profile: only the preselection the panel names
-   * until a session handshake confirms the agent that really answers.
-   */
-  profile?: AcpAgentProfile;
-  /**
-   * The Tour Step Conversation responder: automatic failover until the reader
-   * chooses an installed Agent Profile.
-   */
-  responder?: StepChatResponder;
-  agentNames?: readonly string[];
-  selectAgent?(name: string): Promise<void>;
-  dispose(): Promise<void>;
-}
-
 /**
- * The terminal reader's Tour Step Conversation session. Only installed
- * candidates are tried, in rank order until a manual Agent Profile choice.
- * The reader starts a session when it opens the model picker or asks a question.
+ * The terminal reader's Agent Controller: the one it shares with the VS Code
+ * panel and the local web reader (ADR 0044). It owns the probe, the selection
+ * and its fallback, the model memory and the ACP sessions of one reading; the
+ * terminal composes it here with the catalogue's profiles instead of keeping
+ * a composition of its own.
  */
-export function openTerminalChat(
+export function createTerminalAgentController(
   root: string,
-  options: {
-    profiles?: AcpAgentProfile[];
-    exists?: (command: string) => boolean;
-    createResponder?: (profiles: AcpAgentProfile[]) => StepChatResponder;
-    env?: NodeJS.ProcessEnv;
-  } = {}
-): TerminalChatSession {
-  const env = options.env ?? process.env;
-  const exists = options.exists ?? commandExists;
-  const profiles = (options.profiles ?? configuredProfiles(root, env))
-    .filter(profile => exists(profile.entry.command));
-  if (!profiles.length) {
-    return { dispose: async () => undefined };
-  }
-  let chosen: AcpAgentProfile | undefined;
-  const responder = options.createResponder?.(profiles) ??
-    createFallbackStepChatResponder(() => chosen ? [chosen] : profiles);
-  return {
-    get profile() { return chosen ?? profiles[0]; },
-    responder,
-    agentNames: profiles.map(profile => profile.name),
-    async selectAgent(name) {
-      const profile = profiles.find(candidate => candidate.name === name);
-      if (!profile || profile === chosen) return;
-      chosen = profile;
-      await responder.dispose?.();
-    },
-    async dispose() {
-      await responder.dispose?.();
-    }
-  };
+  options: { profiles?: readonly AgentProfile[]; env?: NodeJS.ProcessEnv } = {}
+): AgentController {
+  return createAgentController({
+    workspaceRoot: root,
+    profiles: options.profiles ?? terminalAgentProfiles(options.env ?? process.env)
+  });
 }
 
 /**
- * `CODETOUR_ACP_COMMAND` (with `CODETOUR_ACP_ARGS`) runs one explicit ACP
- * command, as the tests and an advanced reader do; `CODETOUR_ACP_PROVIDER`
- * restricts the installed Agent Profiles by name. Otherwise every launchable
- * profile on PATH is a candidate, in the catalogue's rank order.
+ * The Agent Profiles the terminal reader operates on: the versioned catalogue,
+ * restricted by name under `CODETOUR_ACP_PROVIDER`, or replaced by the single
+ * explicit profile `CODETOUR_ACP_COMMAND` (with `CODETOUR_ACP_ARGS`) declares.
+ * The explicit options stay in front of the catalogue, exactly as before
+ * (ADR 0033): a reader who names an agent keeps it, whatever is installed.
  */
-function configuredProfiles(root: string, env: NodeJS.ProcessEnv): AcpAgentProfile[] {
+export function terminalAgentProfiles(
+  env: NodeJS.ProcessEnv = process.env
+): readonly AgentProfile[] {
   const command = env.CODETOUR_ACP_COMMAND?.trim();
   if (command) {
     return [{
       name: "custom",
-      entry: {
+      rank: 0,
+      entry: cwd => ({
         command,
         args: (env.CODETOUR_ACP_ARGS ?? "").split(" ").filter(Boolean),
-        cwd: root
-      }
+        cwd
+      })
     }];
   }
   const only = env.CODETOUR_ACP_PROVIDER?.trim().toLowerCase();
-  const profiles = catalogueProfiles(root);
-  if (!only) return profiles;
-  return profiles.filter(profile => profile.name.toLowerCase().includes(only));
+  if (!only) return AGENT_CATALOGUE;
+  return AGENT_CATALOGUE.filter(profile => profile.name.toLowerCase().includes(only));
 }
 
 /**
