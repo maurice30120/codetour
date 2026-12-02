@@ -48,6 +48,11 @@ export type StepChatContext =
       // such and never silently replaced by another file.
       available: false;
       path?: string;
+      // Why the target cannot be shown — a binary file, a context over the
+      // size limit, a missing file — displayed by the reader and reported
+      // to the agent, exactly as the available variant reports a degraded
+      // anchor. Absent when nothing needs explaining.
+      diagnostic?: string;
       description: string;
     };
 

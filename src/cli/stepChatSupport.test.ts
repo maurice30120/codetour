@@ -4,6 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import * as os from "node:os";
 import * as path from "node:path";
 import { createAcpStepChatResponder } from "codetour-agent-management";
+import {
+  BINARY_NOT_DISPLAYABLE,
+  FILE_NOT_FOUND,
+  STEP_CONTEXT_MAX_BYTES,
+  VSCODE_ONLY_NOTE
+} from "../core/stepContextTarget";
 import { resolveReadonlyStepContext } from "./stepContext";
 import {
   buildStepChatContext,
@@ -142,8 +148,10 @@ test("a question is grounded in the code or the two diff snapshots on screen", (
     { title: "Step", description: "Explains", directory: "src" },
     { kind: "directory", label: "src" }
   );
+  // The declared directory is the only path a directory step sends: no code
+  // ever stands in for it.
   assert.deepEqual(unavailable,
-    { available: false, path: undefined, description: "Explains" });
+    { available: false, path: "src", description: "Explains" });
 });
 
 /** A source of `count` lines, each naming its own 1-based number. */
@@ -208,6 +216,150 @@ test("an anchor the terminal cannot resolve sends the whole file with its diagno
   }
 });
 
+/** A scratch workspace for the read cases that need real files. */
+function readCaseRoot(): { root: string; tour: { id: string; title: string; steps: never[] } } {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-read-cases-"));
+  mkdirSync(path.join(root, "src"));
+  return { root, tour: { id: "t", title: "T", steps: [] } };
+}
+
+test("a binary target is reported to the reader and the agent, never sent", () => {
+  const { root, tour } = readCaseRoot();
+  try {
+    mkdirSync(path.join(root, "assets"));
+    writeFileSync(path.join(root, "assets", "logo.bin"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x00, 0x47]));
+    const step = { description: "The logo is mentioned, not shown.", file: "assets/logo.bin" };
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+    assert.equal(displayed.kind, "unavailable");
+    assert.equal(displayed.diagnostic, BINARY_NOT_DISPLAYABLE);
+
+    const built = buildStepChatContext(tour, step, displayed);
+    // No code, no substitute bytes: only the target and the same diagnostic.
+    assert.deepEqual(built, {
+      available: false,
+      path: "assets/logo.bin",
+      diagnostic: BINARY_NOT_DISPLAYABLE,
+      description: "The logo is mentioned, not shown."
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an oversized target is one diagnostic, never a truncated context", () => {
+  const { root, tour } = readCaseRoot();
+  try {
+    writeFileSync(path.join(root, "src", "bundle.js"),
+      Buffer.alloc(STEP_CONTEXT_MAX_BYTES + 1, 0x61));
+    const step = { description: "The bundle is too large to send.", file: "src/bundle.js", line: 1 };
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+    assert.equal(displayed.kind, "unavailable");
+
+    const built = buildStepChatContext(tour, step, displayed);
+    assert.equal(built.available, false);
+    assert.ok(!("code" in built));
+    assert.match((built as { diagnostic?: string }).diagnostic ?? "", /context too large/);
+    assert.equal((built as { diagnostic?: string }).diagnostic, displayed.diagnostic);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a missing current file is file not found for the reader and the agent", () => {
+  const { root, tour } = readCaseRoot();
+  try {
+    writeFileSync(path.join(root, "src", "present.ts"), "const present = true;\n");
+    const step = { description: "The file is mentioned, not shown.", file: "src/gone.ts", line: 1 };
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+    assert.equal(displayed.diagnostic, FILE_NOT_FOUND);
+    assert.equal(displayed.source, undefined);
+
+    assert.deepEqual(buildStepChatContext(tour, step, displayed), {
+      available: false,
+      path: "src/gone.ts",
+      diagnostic: FILE_NOT_FOUND,
+      description: "The file is mentioned, not shown."
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the display and the sent text carry the one replacement character", () => {
+  const { root, tour } = readCaseRoot();
+  try {
+    writeFileSync(path.join(root, "src", "latin1.ts"),
+      Buffer.from([0x61, 0x0a, 0xff, 0x0a, 0x62]));
+    const step = { description: "The file carries a stray byte.", file: "src/latin1.ts", line: 2 };
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+    const built = buildStepChatContext(tour, step, displayed);
+    assert.equal(displayed.source, "a\n\uFFFD\nb");
+    assert.ok(built.available && !("diff" in built));
+
+    const replacement = /\uFFFD/g;
+    assert.equal((displayed.text || "").match(replacement)?.length, 1);
+    assert.equal(built.code.match(replacement)?.length, 1);
+    assert.match(built.code, /^    2  \uFFFD$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("embedded contents gets the ordinary window and anchors of a file", () => {
+  const { root, tour } = readCaseRoot();
+  try {
+    const text = ["const first = 1;", "const second = 2;", "const third = 3;"].join("\n");
+    writeFileSync(path.join(root, "src", "snippet.ts"), text);
+    const contentsStep = {
+      description: "The snippet is embedded.", file: "src/snippet.ts", contents: text, line: 2
+    };
+    const fileStep = { description: "The snippet is embedded.", file: "src/snippet.ts", line: 2 };
+
+    const embeddedDisplayed = resolveReadonlyStepContext(root, tour, contentsStep);
+    const fileDisplayed = resolveReadonlyStepContext(root, tour, fileStep);
+    assert.equal(embeddedDisplayed.provenance, "embedded content");
+    assert.equal(embeddedDisplayed.source, fileDisplayed.source);
+    assert.equal(embeddedDisplayed.text, fileDisplayed.text);
+
+    // Same window, same anchors: only the provenance differs.
+    assert.deepEqual(
+      buildStepChatContext(tour, contentsStep, embeddedDisplayed),
+      buildStepChatContext(tour, fileStep, fileDisplayed)
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an action only VS Code runs is a note, with no code sent", () => {
+  const { root, tour } = readCaseRoot();
+  try {
+    const uriStep = { description: "Opens the document.", uri: "https://example.com/doc" };
+    const displayed = resolveReadonlyStepContext(root, tour, uriStep);
+    assert.equal(displayed.kind, "none");
+    assert.equal(displayed.note, VSCODE_ONLY_NOTE);
+    assert.equal(displayed.source, undefined);
+    assert.equal(displayed.text, undefined);
+
+    assert.deepEqual(buildStepChatContext(tour, uriStep, displayed), {
+      available: false,
+      path: "https://example.com/doc",
+      description: "Opens the document."
+    });
+
+    const viewStep = { description: "Focuses a view.", view: "explorer" };
+    const viewDisplayed = resolveReadonlyStepContext(root, tour, viewStep);
+    assert.equal(viewDisplayed.note, VSCODE_ONLY_NOTE);
+    assert.deepEqual(buildStepChatContext(tour, viewStep, viewDisplayed), {
+      available: false,
+      description: "Focuses a view."
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a restored path answers through the real ACP responder", { timeout: 60_000 }, async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-acp-"));
   try {
@@ -265,6 +417,45 @@ test("the agent is told the diagnostic of the context it receives", {
     // knows the whole file was sent because the anchor matched nothing.
     assert.match(JSON.stringify(prompt?.params),
       /The anchor was not found; the whole file is sent\./);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the agent is told why a target cannot be displayed", {
+  timeout: 60_000
+}, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-notice-"));
+  try {
+    const log = path.join(directory, "agent.log");
+    const responder = createAcpStepChatResponder({
+      name: "Copilot",
+      entry: { command: process.execPath, args: [fakeAgent, log], cwd: directory }
+    });
+    await responder.answer({
+      question: "Que contient ce fichier ?",
+      context: {
+        available: false,
+        path: "assets/logo.bin",
+        description: "The logo is mentioned, not shown.",
+        diagnostic: BINARY_NOT_DISPLAYABLE
+      },
+      history: [],
+      workspaceRoot: directory
+    });
+    await responder.dispose();
+
+    const prompt = readFileSync(log, "utf8")
+      .split("\n")
+      .filter(line => line.trim())
+      .map(line => JSON.parse(line) as { method?: string; params?: unknown })
+      .find(entry => entry.method === "session/prompt");
+    // The reader's diagnostic reaches the agent even when no code is sent,
+    // next to the instruction not to substitute another file.
+    assert.match(JSON.stringify(prompt?.params),
+      /Context notice: binary file not displayable/);
+    assert.match(JSON.stringify(prompt?.params),
+      /do not guess or read another file as a stand-in/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -404,7 +404,10 @@ class TermDomSurface {
       `.context-notice { margin: 0; color: ${palette.muted}; }`,
       // The command a terminal authentication method declared: the reader
       // copies it from here — the reader's own terminal never runs it.
-      `.connection-notice { margin: 0; color: ${palette.warning}; white-space: pre-wrap; }`
+      `.connection-notice { margin: 0; color: ${palette.warning}; white-space: pre-wrap; }`,
+      // The discreet note of a Step whose action only VS Code can run: the
+      // target is ignored here, never replaced by another file (#388).
+      `.step-note { margin: 0; color: ${palette.muted}; }`
     ].join("\n");
     document.head.appendChild(css);
 
@@ -639,6 +642,14 @@ class TermDomSurface {
     this.article.innerHTML = label + '<div class="role role-agent">▌ codetour</div>' +
       "<h1>" + escapeHtml(view.stepTitle) + "</h1>" +
       view.descriptionHtml;
+    // An action the terminal cannot run is a discreet note next to the
+    // description: the Step stays readable and no other target is shown.
+    if (view.note) {
+      const note = document.createElement("p");
+      note.className = "step-note";
+      note.textContent = view.note;
+      this.article.appendChild(note);
+    }
     const source = view.source;
     if (source) {
       const section = document.createElement("section");
