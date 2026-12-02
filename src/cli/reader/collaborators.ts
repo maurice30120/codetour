@@ -58,17 +58,12 @@ export interface ConversationResponder {
    */
   notice?(): string | undefined;
   /**
-   * The agent selector's work: probes the profiles still unverified, once —
-   * exactly what opening the VS Code selector asks, so both hosts fall
-   * through the same candidates (ADR 0033).
+   * Resolves once the profiles' availability and announced models are
+   * established — the Agent Probe settling, and the extra probe opening the
+   * selector asks for. Both pickers await it, so they list what is really
+   * there instead of what a probe in flight has not established yet.
    */
-  prepareAgents?(): Promise<void>;
-  /**
-   * The model picker's work: makes the answering Agent Profile's models known
-   * — its probe's announcement, or a session handshake — without prompting
-   * the agent for an answer.
-   */
-  prepareModels?(): Promise<void>;
+  settle?(): Promise<void>;
   /**
    * The model selector the answering agent announces right now, with the
    * model it confirms: undefined when it announces no model at all, which is

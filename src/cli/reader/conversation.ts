@@ -67,9 +67,10 @@ export class TourStepConversation {
 
   /**
    * The model selector the answering agent announces right now, with the model
-   * it confirms: undefined until a session announces one, so the model picker
-   * never lists values no agent offered (ADR 0033, ticket #266). It travels
-   * through the store, the conversation's owner, exactly like the identity.
+   * it confirms: undefined until the answering Agent Profile announces one, so
+   * the model picker never lists values no agent offered (ADR 0033, ticket
+   * #266). It travels through the store, the conversation's owner, exactly
+   * like the identity.
    */
   get announcedModel(): AcpModelSelector | undefined {
     return this.store.model();
@@ -92,16 +93,13 @@ export class TourStepConversation {
     return this.options.responder?.selectAgent?.(name);
   }
 
-  prepareModels(): Promise<void> | undefined {
-    return this.options.responder?.prepareModels?.();
-  }
-
   /**
-   * Opens the agent selector's work: the profiles still unverified are probed
-   * once, so the reader picks among the same candidates VS Code lists.
+   * Settles the agent state the pickers list: the profiles' availability and
+   * the models the answering one announces. Undefined when the responder has
+   * nothing to settle (an injected fake).
    */
-  prepareAgents(): Promise<void> | undefined {
-    return this.options.responder?.prepareAgents?.();
+  settle(): Promise<void> | undefined {
+    return this.options.responder?.settle?.();
   }
 
   /**

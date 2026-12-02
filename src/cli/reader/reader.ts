@@ -470,7 +470,7 @@ class TerminalReader implements TourReader {
         // Opening the selector verifies the profiles the initial probe left
         // unverified, once: the choice is made among the same candidates as
         // in VS Code (ADR 0033).
-        void this.conversation.prepareAgents()?.then(
+        void this.conversation.settle()?.then(
           () => this.notify(),
           () => this.notify()
         );
@@ -743,8 +743,9 @@ class TerminalReader implements TourReader {
 
   /**
    * Opens the model picker on the model the agent confirms (ticket #266).
-   * Nothing is started here: the list is what an open session announced, and
-   * before any session the overlay says so rather than inventing values.
+   * Nothing is started here: the list is what the answering Agent Profile
+   * announced, and while nothing is announced the overlay waits for the probe
+   * to settle and says so rather than inventing values.
    */
   private openModelPicker(): void {
     const announced = this.conversation.announcedModel;
@@ -754,7 +755,7 @@ class TerminalReader implements TourReader {
     const picker = { kind: "model" as const, selected: Math.max(0, effective), notice: undefined as string | undefined };
     this.picker = picker;
     if (announced || this.conversation.agentIdentity?.effective) return;
-    const preparation = this.conversation.prepareModels();
+    const preparation = this.conversation.settle();
     if (!preparation) return;
     picker.notice = "connecting to the agent…";
     void preparation.then(

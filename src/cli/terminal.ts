@@ -115,13 +115,10 @@ export function composeConversationResponder(
     // No installed Agent Profile is not the same as a slow probe: only a
     // settled probe that selected nothing leaves the reader without an agent.
     unavailable: () => controller.state().unavailable,
-    // Opening the selector verifies the profiles the initial probe left
-    // unverified, once — the same step the VS Code selector asks for.
-    prepareAgents: () => controller.probeUnverified(),
-    // The model picker needs the answering profile's announcement, which the
-    // probe carries: waiting for it is what makes the values appear without
-    // starting a session just to ask (ADR 0033, aligned with VS Code).
-    prepareModels: () => controller.probeUnverified(),
+    // The pickers list what the probe established: awaiting it (and the extra
+    // probe opening the selector asks for) is what makes the values appear,
+    // without starting a session just to ask (ADR 0033, as in VS Code).
+    settle: () => controller.probeUnverified(),
     notice: () => notice,
     // The model picker lists what the answering agent announces — the probe's
     // values first, then its session's — and the model it confirms: a request
