@@ -469,13 +469,13 @@ test("a prompt carries the tour step context and receives the complete answer", 
       const blocks = (prompt.params as { prompt: { type: string; text: string }[] })
         .prompt;
       assert.equal(blocks.length, 2);
+      // The Step Context comes first, the question last, as a distinct
+      // demand (ADR 0042).
       assert.equal(blocks[0].type, "text");
-      assert.match(blocks[0].text, /second constant/);
-
-      const contextBlock = blocks[1].text;
-      assert.match(contextBlock, /src\/anchor\.js/);
-      assert.match(contextBlock, /Two constants/);
-      assert.match(contextBlock, /const second = 2;/);
+      assert.match(blocks[0].text, /src\/anchor\.js/);
+      assert.match(blocks[0].text, /Two constants/);
+      assert.match(blocks[0].text, /const second = 2;/);
+      assert.match(blocks[1].text, /second constant/);
 
       // Ask must still be selected and verified before the first prompt.
       assert.ok(

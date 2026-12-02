@@ -54,6 +54,9 @@ const ASK_MODE_ID = "ask";
 const ASK_MODE_NAME = "ask";
 const CLIENT_NAME = "codetour";
 
+/** The bound on an optional `session/close` request before the child is released anyway. */
+const CLOSE_REQUEST_TIMEOUT_MS = 2_000;
+
 /** A previous question of the step's conversation, with its answer. */
 export interface TourStepExchange {
   question: string;
@@ -145,13 +148,14 @@ export interface AskSession {
    */
   setModel(value: string): Promise<AcpModelSelector | undefined>;
   /**
-   * Sends the reader's question with the context of its Tour Step and the
-   * step's previous exchanges, and resolves once the agent's answer is
-   * complete.
+   * Sends the reader's question, with the context of its Tour Step and the
+   * step's previous exchanges when the message opens the session. A later
+   * message of the same session carries only its question: the ACP session
+   * already holds the conversation (ADR 0042).
    */
   prompt(
     question: string,
-    context: TourStepContext,
+    context?: TourStepContext,
     events?: AskSessionEvents,
     history?: readonly TourStepExchange[]
   ): Promise<PromptOutcome>;
@@ -232,34 +236,33 @@ function decidePermission(
 
 function buildPromptBlocks(
   question: string,
-  context: TourStepContext,
+  context: TourStepContext | undefined,
   history: readonly TourStepExchange[]
 ): acp.ContentBlock[] {
-  const contextLines = ["Tour step context the question is about:"];
-  if (context.codeUnavailable) {
-    if (context.filePath) {
-      contextLines.push(`File: ${context.filePath} (target not currently displayed)`);
+  const blocks: acp.ContentBlock[] = [];
+  if (context) {
+    const contextLines = ["Tour step context the question is about:"];
+    if (context.codeUnavailable) {
+      if (context.filePath) {
+        contextLines.push(`File: ${context.filePath} (target not currently displayed)`);
+      }
+      if (context.codeNotice) {
+        contextLines.push(`Context notice: ${context.codeNotice}`);
+      }
+      contextLines.push(
+        "No code is currently displayed for this tour step; do not guess or read another file as a stand-in."
+      );
+      contextLines.push(`Description: ${context.description}`);
+    } else {
+      contextLines.push(`File: ${context.filePath}`);
+      contextLines.push(`Description: ${context.description}`);
+      if (context.codeNotice) {
+        contextLines.push(`Context notice: ${context.codeNotice}`);
+      }
+      contextLines.push("Code:", "```", context.code, "```");
     }
-    if (context.codeNotice) {
-      contextLines.push(`Context notice: ${context.codeNotice}`);
-    }
-    contextLines.push(
-      "No code is currently displayed for this tour step; do not guess or read another file as a stand-in."
-    );
-    contextLines.push(`Description: ${context.description}`);
-  } else {
-    contextLines.push(`File: ${context.filePath}`);
-    contextLines.push(`Description: ${context.description}`);
-    if (context.codeNotice) {
-      contextLines.push(`Context notice: ${context.codeNotice}`);
-    }
-    contextLines.push("Code:", "```", context.code, "```");
+    blocks.push({ type: "text", text: contextLines.join("\n") });
   }
-  const contextText = contextLines.join("\n");
-  const blocks: acp.ContentBlock[] = [
-    { type: "text", text: question },
-    { type: "text", text: contextText }
-  ];
   if (history.length > 0) {
     blocks.push({
       type: "text",
@@ -272,6 +275,9 @@ function buildPromptBlocks(
       ].join("\n")
     });
   }
+  // The question always comes last, as a distinct demand after the context
+  // the message opens the session with (ADR 0042).
+  blocks.push({ type: "text", text: question });
   return blocks;
 }
 
@@ -307,6 +313,9 @@ export function openAskSession(
     let currentModeId: string | null = null;
     let configOptions: acp.SessionConfigOption[] = [];
     let closed = false;
+    // `session/close` is optional in ACP v1: it is sent only to an agent whose
+    // handshake advertised it (ADR 0042).
+    let closeNegotiated = false;
 
     const app = acp
       .client({ name: CLIENT_NAME })
@@ -576,6 +585,20 @@ export function openAskSession(
         if (turn) {
           sessionObject.cancel();
         }
+        if (closeNegotiated) {
+          // Closing the session frees the agent's own resources; a refusal or
+          // a silent agent never blocks the release of the child process.
+          await Promise.race([
+            connection.agent
+              .request(acp.methods.agent.session.close, { sessionId })
+              .catch(() => undefined),
+            new Promise<void>(resolve =>
+              setTimeout(resolve, CLOSE_REQUEST_TIMEOUT_MS)
+            )
+          ]);
+        }
+        // No `session/load` and no `session/resume`: the conversation is
+        // rebuilt by the CodeTour side (ADR 0042).
         connection.close();
         await options.transport.dispose();
       }
@@ -590,12 +613,14 @@ export function openAskSession(
           // session too, not only to the probe.
           clientCapabilities: clientCapabilities()
         })
-        .then(() =>
-          connection.agent.request(acp.methods.agent.session.new, {
+        .then(response => {
+          closeNegotiated =
+            response.agentCapabilities?.sessionCapabilities?.close != null;
+          return connection.agent.request(acp.methods.agent.session.new, {
             cwd: options.cwd,
             mcpServers: []
-          })
-        )
+          });
+        })
     )
       .then(newSession => {
         sessionId = newSession.sessionId;

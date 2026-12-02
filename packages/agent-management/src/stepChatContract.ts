@@ -137,7 +137,12 @@ export interface StepChatAnswerEvents {
 /** What the responder receives for a question. */
 export interface StepChatRequest {
   question: string;
-  context: StepChatContext;
+  /**
+   * The Step Context the question is grounded in, sent with the message that
+   * opens a session (ADR 0042). A later message of the same session carries
+   * neither context nor history: the ACP session already holds them.
+   */
+  context?: StepChatContext;
   history: StepChatHistoryEntry[];
   /** The workspace root the tour lives in; the agent session's cwd. */
   workspaceRoot: string;
