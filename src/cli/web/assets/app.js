@@ -164,7 +164,10 @@
   byId("conversation-send").addEventListener("click", function () {
     var field = byId("conversation-question");
     if (!field.value.trim()) return;
-    command("/api/ask", { question: field.value }).then(function () { field.value = ""; }).catch(function () {});
+    command("/api/ask", { question: field.value, tourId: state.tour.id, stepIndex: state.step.index }).then(function (response) {
+      if (!response.ok) throw new Error("The active step may have changed. Please try again.");
+      field.value = "";
+    }).catch(function (error) { text("connection-notice", error.message); });
   });
   byId("conversation-stop").addEventListener("click", function () { command("/api/stop", {}).catch(function () {}); });
   byId("conversation-clear").addEventListener("click", function () { command("/api/clear", {}).catch(function () {}); });

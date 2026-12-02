@@ -443,11 +443,21 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
   try {
     const session = await openBrowserSession(server.url);
     const stream = openStateStream(session);
-    await stream.next();
+    let beforeQuestion = await stream.next();
+    while (!beforeQuestion.conversation.agents.settled) beforeQuestion = await stream.next();
+    assert.equal(beforeQuestion.conversation.models?.model, "smart");
+    assert.ok(beforeQuestion.conversation.models?.options.some(option => option.value === "fast"));
+    assert.doesNotMatch(readFileSync(log, "utf8"), /"method":"session\/prompt"/);
     await post(session, "/api/ask", { question: "Why?" });
     let answer: WebReaderState;
     do { answer = await stream.next(); } while (!answer.conversation.exchanges[0] || answer.conversation.responding);
     assert.match(answer.conversation.exchanges[0].answer, /Tour answer/);
+    const before = readFileSync(log, "utf8").split('"method":"session/new"').length;
+    await post(session, "/api/agent", { name: "Fake" });
+    await post(session, "/api/ask", { question: "Follow up?" });
+    do { answer = await stream.next(); } while (answer.conversation.exchanges.length < 2 || answer.conversation.responding);
+    const after = readFileSync(log, "utf8").split('"method":"session/new"').length;
+    assert.equal(after, before, "selecting the same agent keeps its session");
     const model = JSON.parse((await post(session, "/api/model", { value: "fast" })).body);
     assert.equal(model.conversation.models.model, "fast");
     await post(session, "/api/step", { index: 1 });
@@ -509,4 +519,42 @@ test("a question uses the code displayed even if the worktree changes", async ()
     assert.doesNotMatch(received.context.code, /changed/);
     assert.match(await received.reference!.readFile(path.join(workspace.root, "src", "a.ts")), /gamma/);
   } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});
+
+test("a question for an old Step is rejected after navigation", async () => {
+  await withReader(async ({ session, workspace }) => {
+    await post(session, "/api/step", { index: 1 });
+    const stale = await post(session, "/api/ask", {
+      question: "Why?", tourId: workspace.project.id, stepIndex: 0
+    });
+    assert.equal(stale.status, 409);
+  });
+});
+
+test("quit waits for a probe already in flight and refuses later commands", async () => {
+  const workspace = fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({ agents: [], settled: true, unavailable: false }),
+    onStateChanged: () => () => {}, open: async () => {}, probeUnverified: async () => {},
+    refresh: async () => { entered(); await pending; }, connect: async () => ({ kind: "ignored" }),
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => { throw new Error("unexpected session"); }
+  };
+  const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
+  try {
+    const session = await openBrowserSession(server.url);
+    const retry = post(session, "/api/retry", {});
+    await started;
+    await post(session, "/api/quit", {});
+    assert.equal((await post(session, "/api/retry", {})).status, 503);
+    let stopped = false;
+    void server.stopped.then(() => { stopped = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopped, false);
+    release(); await retry; await server.stopped;
+  } finally { release(); await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });

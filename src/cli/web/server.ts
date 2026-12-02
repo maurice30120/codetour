@@ -150,6 +150,12 @@ function pageContentSecurityPolicy(nonce: string): string {
  */
 class WebReader {
   private readonly server: Server;
+  private closing = false;
+  private readonly operations = new Set<Promise<unknown>>();
+  private async track<T>(operation: Promise<T>): Promise<T> {
+    this.operations.add(operation);
+    try { return await operation; } finally { this.operations.delete(operation); }
+  }
   private readonly controller: AgentController;
   private readonly probing: Promise<void>;
   private readonly conversations: StepConversations;
@@ -220,12 +226,20 @@ class WebReader {
 
   close(): Promise<void> {
     if (!this.closed) {
+      this.closing = true;
       this.closed = this.shutdown();
     }
     return this.closed;
   }
 
   state(): WebReaderState {
+    let models = this.conversations.models();
+    if (!models && this.controller.state().agents.some(agent => agent.selected)) {
+      // A lazy handle exposes the probe's model list without starting a process.
+      const handle = this.controller.openSession();
+      models = handle.models();
+      void handle.close();
+    }
     const state: WebReaderState = {
       tours: this.options.tours.map(tour => ({
         id: tour.id,
@@ -241,7 +255,7 @@ class WebReader {
       conversation: {
         ...this.conversations.view(this.key()),
         agents: this.controller.state(),
-        models: this.conversations.models(),
+        models,
         notice: this.notice
       },
       provenance: this.stepProvenance ??
@@ -253,7 +267,10 @@ class WebReader {
 
   /** Serializes state changes so two tabs never interleave two renders. */
   private enqueue(action: () => Promise<void>): Promise<void> {
-    const next = this.pending.then(action);
+    const next = this.pending.then(() => {
+      if (this.closing) throw new WebRequestError(503, "Reader is stopping.");
+      return action();
+    });
     this.pending = next.catch(() => undefined);
     return next;
   }
@@ -329,6 +346,7 @@ class WebReader {
 
   private async shutdown(): Promise<void> {
     await this.probing;
+    await Promise.allSettled([...this.operations]);
     await this.conversations.dispose();
     await this.controller.dispose();
     for (const client of this.clients) client.end();
@@ -347,6 +365,7 @@ class WebReader {
    * session cookie must carry the token the URL handed the browser.
    */
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (this.closing) throw new WebRequestError(503, "Reader is stopping.");
     if (request.headers.host !== LOOPBACK + ":" + this.port) {
       throw new WebRequestError(403, "Wrong Host.");
     }
@@ -372,6 +391,7 @@ class WebReader {
         throw new WebRequestError(403, "Wrong Origin.");
       }
       const body = await readJsonBody(request);
+      if (this.closing) throw new WebRequestError(503, "Reader is stopping.");
       if (url.pathname === "/api/tour") {
         await this.enqueue(() => this.chooseTour(body.id));
         this.sendJson(response, 200, this.state());
@@ -385,11 +405,16 @@ class WebReader {
       if (url.pathname === "/api/ask") {
         if (typeof body.question !== "string" || !body.question.trim() || !this.tour.steps[this.stepIndex])
           throw new WebRequestError(400, "A question and active Step are required.");
+        const question = body.question;
+        await this.enqueue(async () => {
+        if ((body.tourId !== undefined && body.tourId !== this.tour.id) ||
+            (body.stepIndex !== undefined && body.stepIndex !== this.stepIndex))
+          throw new WebRequestError(409, "The active Step changed. Please ask again.");
         const key = this.key();
         const step = this.tour.steps[this.stepIndex];
         const displayed = this.displayedContext;
         if (!displayed) throw new WebRequestError(409, "Step is not ready.");
-        void this.conversations.ask(key, body.question, {
+        void this.conversations.ask(key, question, {
           workspaceRoot: this.options.root,
           context: () => {
             const context = buildStepChatContext(step, displayed);
@@ -398,6 +423,7 @@ class WebReader {
               : context;
           }
         }, () => this.broadcast()).then(() => this.broadcast());
+        });
         this.sendJson(response, 202, this.state());
         return;
       }
@@ -410,32 +436,35 @@ class WebReader {
         this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/agents") {
-        await this.probing;
-        await this.controller.probeUnverified();
+        await this.track(this.probing.then(() => this.controller.probeUnverified()));
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/agent") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
         if (!this.conversations.hasAnswerInFlight()) {
-          this.controller.chooseAgent(body.name); this.conversations.agentChanged();
+          const before = this.controller.state().agents.find(agent => agent.selected)?.name;
+          this.controller.chooseAgent(body.name);
+          const after = this.controller.state().agents.find(agent => agent.selected)?.name;
+          if (before !== after) this.conversations.agentChanged();
         }
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/model") {
         if (typeof body.value !== "string") throw new WebRequestError(400, "Model required.");
-        if (!this.conversations.hasAnswerInFlight()) await this.conversations.selectModel(body.value);
+        if (!this.conversations.hasAnswerInFlight()) await this.track(this.conversations.selectModel(body.value));
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/connect") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
-        await this.probing;
+        const name = body.name;
         this.notice = undefined;
-        const result = await this.controller.connect(body.name, plan => { this.notice = terminalCommand(plan); });
+        const result = await this.track(this.probing.then(() =>
+          this.controller.connect(name, plan => { this.notice = terminalCommand(plan); })) );
         if (result.kind === "failed") this.notice = result.message;
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/retry") {
-        await this.controller.refresh(); this.notice = undefined;
+        await this.track(this.controller.refresh()); this.notice = undefined;
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/quit") {
