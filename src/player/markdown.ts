@@ -14,6 +14,13 @@ const markdown = new MarkdownIt({
   linkify: true
 });
 
+// Markdown-it rejects SVG data URLs by default. The description renderer
+// emits sanitized, self-contained SVGs for Mermaid, and the HTML sanitizer
+// still controls which tags and attributes can reach the reader.
+const validateMarkdownLink = markdown.validateLink.bind(markdown);
+markdown.validateLink = url =>
+  /^data:image\/svg\+xml;base64,[a-z0-9+/=]+$/i.test(url) || validateMarkdownLink(url);
+
 /**
  * Converts CodeTour Markdown to HTML for extension-owned surfaces.
  *
