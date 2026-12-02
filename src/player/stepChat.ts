@@ -1,5 +1,5 @@
 import { Uri, window, workspace } from "vscode";
-import { ActiveTour } from "../store";
+import { ActiveTour, CodeTourStep } from "../store";
 import { FS_SCHEME } from "../constants";
 import { getStepFileUri } from "../utils";
 import {
@@ -15,6 +15,7 @@ import {
   StepConversations,
   type StepConversationView
 } from "../agent/stepConversations";
+import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
 import { getStepDiff, getStepDiffPath } from "./diff";
 import {
   renderMarkdownToHtml,
@@ -337,6 +338,9 @@ export interface StepChatExchangeView {
   interrupted?: boolean;
   // The agent that produced this answer, when the responder named one.
   agent?: StepChatAgentIdentity;
+  // What degraded while this exchange's Step Context was built (ADR 0043):
+  // shown next to the question, exactly as the agent was told.
+  contextDiagnostic?: string;
 }
 
 /** The conversation of a step, with its response-in-progress state. */
@@ -441,7 +445,8 @@ function paint(
       failed: exchange.failed || undefined,
       pending: exchange.pending || undefined,
       interrupted: exchange.interrupted || undefined,
-      agent: exchange.agent
+      agent: exchange.agent,
+      contextDiagnostic: exchange.contextDiagnostic
     })),
     responding: view.responding,
     agent,
@@ -557,8 +562,8 @@ export async function resolveStepContext(
     return {
       available: true,
       path: step.file,
-      code: editor.document.getText(),
-      description
+      description,
+      ...stepWindowOf(step, step.file, editor.document.getText())
     };
   }
 
@@ -581,8 +586,8 @@ export async function resolveStepContext(
     return {
       available: true,
       path: file,
-      code: editor.document.getText(),
-      description
+      description,
+      ...stepWindowOf(step, file, editor.document.getText())
     };
   }
 
@@ -598,6 +603,29 @@ export async function resolveStepContext(
 
 async function readDisplayedSide(uri: Uri): Promise<string> {
   return (await workspace.openTextDocument(uri)).getText();
+}
+
+/**
+ * The code sent for a step: the shared Context Window of the whole displayed
+ * source (ADR 0043) — the unsaved buffer here, never the file on disk — with
+ * the diagnostic a degraded anchor produced. VS Code no longer sends the
+ * whole document: one policy builds the window for every reader.
+ */
+function stepWindowOf(
+  step: CodeTourStep,
+  path: string | undefined,
+  source: string
+): { code: string; diagnostic?: string } {
+  const window = stepContextWindow({
+    path,
+    source,
+    lineCount: sourceLineCount(source),
+    anchors: step
+  });
+  return {
+    code: window.text,
+    ...(window.diagnostic ? { diagnostic: window.diagnostic } : {})
+  };
 }
 
 /**

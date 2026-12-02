@@ -36,6 +36,11 @@ export interface StepConversationExchange {
   // The agent that produced this answer: the identity the session handshake
   // confirmed, or the preselection when no session could be opened.
   agent?: StepChatAgentIdentity;
+  // What degraded while this question's Step Context was built — an anchor
+  // that matched nothing, a line out of bounds. The reader displays it next
+  // to the question it grounded, exactly as the prompt reports it to the
+  // agent (ADR 0043).
+  contextDiagnostic?: string;
   // True while the responder is still answering this question.
   pending: boolean;
   // True when the reader stopped this answer: its late completion must
@@ -61,6 +66,7 @@ interface StoredExchange {
   thought: string;
   tools: Map<string, StepChatToolUse>;
   agent?: StepChatAgentIdentity;
+  contextDiagnostic?: string;
   pending: boolean;
   interrupted: boolean;
   failed: boolean;
@@ -98,6 +104,7 @@ export class StepConversations {
         activity: exchange.activity,
         toolUses: [...exchange.tools.values()],
         agent: exchange.agent,
+        contextDiagnostic: exchange.contextDiagnostic,
         pending: exchange.pending,
         interrupted: exchange.interrupted,
         failed: exchange.failed
@@ -220,6 +227,11 @@ export class StepConversations {
       if (exchange.interrupted) {
         return this.view(conversation);
       }
+      // A resolution that had to degrade is part of what the question was
+      // grounded in: it stays with the exchange, displayed like the agent
+      // was told (ADR 0043). A diff context carries no diagnostic yet.
+      exchange.contextDiagnostic =
+        context.available && !("diff" in context) ? context.diagnostic : undefined;
       const answer = await this.responder.answer(
         {
           question: text,

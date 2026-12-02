@@ -381,7 +381,8 @@ function toTourStepContext(context: StepChatContext): TourStepContext {
     return {
       filePath: context.path ?? "",
       description: context.description,
-      code: context.code
+      code: context.code,
+      codeNotice: context.diagnostic
     };
   }
   return {

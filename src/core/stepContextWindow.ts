@@ -1,0 +1,239 @@
+/**
+ * The Step Context Window: the one construction of the code a Tour Step
+ * Conversation sends to the agent (ADR 0043).
+ *
+ * Every reading surface — the VS Code panel, the terminal reader, and later
+ * the web reader — displays its own text and delegates the window to this
+ * module, so no host can build a different context for the same step. The
+ * host supplies the text it displays: the unsaved buffer in VS Code, the Git
+ * snapshot or the embedded content in the terminal.
+ *
+ * The window is one hundred lines centred on the Tour Anchor, with the lines
+ * missing at one edge of the file carried to the other. A file without an
+ * anchor, a file shorter than the window, and an explicit selection larger
+ * than the window are sent whole. Every line is numbered with its 1-based
+ * line number, under a `path:start-end` header that carries the file's total
+ * line count. A resolution that had to degrade — an invalid or unmatched
+ * anchor pattern, an ambiguous one, a line or selection out of bounds — still
+ * sends code and reports what happened in a diagnostic, which the reader
+ * displays and the prompt carries to the agent. Size is never reduced
+ * silently, and no other version of the code is ever substituted.
+ */
+
+/** The number of lines a Step Context Window spans, when the file allows it. */
+export const CONTEXT_WINDOW_LINES = 100;
+
+/** An explicit selection of the displayed file, 1-based and inclusive. */
+export interface StepContextSelection {
+  start: { line: number };
+  end: { line: number };
+}
+
+/**
+ * The Tour Anchor a step declares: a single line, an explicit selection that
+ * wins over the line, or a pattern used when the step declares neither. A
+ * `CodeTourStep` satisfies this shape, so a host passes the step it displays
+ * without restating its anchors.
+ */
+export interface StepContextAnchors {
+  line?: number;
+  selection?: StepContextSelection;
+  pattern?: string;
+}
+
+/**
+ * What the host displays for the step: the anchors the Tour declares, the
+ * whole displayed source, the path it shows, and the file's total line count.
+ */
+export interface StepContextWindowInput {
+  /** The displayed path; absent for embedded content without a declared file. */
+  path?: string;
+  /** The whole displayed source text, unsaved edits included. */
+  source: string;
+  /** The file's total line count, as the reader displays it. */
+  lineCount: number;
+  /** The step's declared anchors; absent for a step that declares none. */
+  anchors?: StepContextAnchors;
+}
+
+/** The code to send for a step, and what had to degrade to send it. */
+export interface StepContextWindow {
+  /** The numbered lines under their header: what the agent receives. */
+  text: string;
+  /** The degraded resolution the reader displays and the prompt reports. */
+  diagnostic?: string;
+}
+
+/**
+ * The total line count of a displayed source: a final newline terminates the
+ * last line instead of starting an empty one. An empty file displays one
+ * empty line, exactly as an editor does.
+ */
+export function sourceLineCount(source: string): number {
+  if (!source) return 1;
+  const lines = source.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines.length;
+}
+
+interface ResolvedAnchor {
+  /** First displayed line, 1-based. */
+  start: number;
+  /** Last displayed line, 1-based and inclusive. */
+  end: number;
+  diagnostic?: string;
+}
+
+export function stepContextWindow(
+  input: StepContextWindowInput
+): StepContextWindow {
+  const total = Math.max(input.lineCount, 0);
+  const lines = input.source.split(/\r?\n/).slice(0, total);
+  const anchor = resolveAnchor(input, total);
+  const range = windowAround(anchor.start, anchor.end, total);
+  return {
+    text: render(lines, range.start, range.end, total, input.path),
+    diagnostic: anchor.diagnostic
+  };
+}
+
+/** The anchor a host's step declares, resolved against the displayed file. */
+function resolveAnchor(
+  input: StepContextWindowInput,
+  total: number
+): ResolvedAnchor {
+  const anchors = input.anchors;
+  if (anchors?.selection) {
+    return resolveSelection(anchors.selection, total);
+  }
+  if (anchors?.line !== undefined) {
+    return resolveLine(anchors.line, total);
+  }
+  if (anchors?.pattern !== undefined) {
+    return resolvePattern(anchors.pattern, input.source, total);
+  }
+  // No anchor at all: the step is an explanation of the whole file.
+  return { start: 1, end: total };
+}
+
+function resolveSelection(
+  selection: StepContextSelection,
+  total: number
+): ResolvedAnchor {
+  const start = clampLine(selection.start.line, total);
+  const end = Math.max(clampLine(selection.end.line, total), start);
+  if (start !== selection.start.line || end !== selection.end.line) {
+    return {
+      start,
+      end,
+      diagnostic: `The selected lines ${selection.start.line}-${selection.end.line} ` +
+        `extend outside the file's ${total} lines; lines ${start}-${end} are used.`
+    };
+  }
+  return { start, end };
+}
+
+function resolveLine(line: number, total: number): ResolvedAnchor {
+  const resolved = clampLine(line, total);
+  if (resolved === line) {
+    return { start: resolved, end: resolved };
+  }
+  return {
+    start: resolved,
+    end: resolved,
+    diagnostic: line < 1
+      ? `The anchor line ${line} is before the file's first line; line 1 is used.`
+      : `The anchor line ${line} is beyond the file's ${total} lines; line ${total} is used.`
+  };
+}
+
+function resolvePattern(
+  pattern: string,
+  source: string,
+  total: number
+): ResolvedAnchor {
+  let regex: RegExp;
+  try {
+    regex = new RegExp(pattern, "gm");
+  } catch {
+    return wholeFileWith(total, "The anchor pattern is invalid; the whole file is sent.");
+  }
+  const matchedLines = new Set<number>();
+  let firstLine: number | undefined;
+  let match = regex.exec(source);
+  while (match) {
+    const line = source.slice(0, match.index).split("\n").length;
+    matchedLines.add(line);
+    firstLine ??= line;
+    // A zero-length match would otherwise never advance the scan.
+    if (match[0] === "") regex.lastIndex += 1;
+    match = regex.exec(source);
+  }
+  if (firstLine === undefined) {
+    return wholeFileWith(total, "The anchor was not found; the whole file is sent.");
+  }
+  const anchorLine = clampLine(firstLine, total);
+  return {
+    start: anchorLine,
+    end: anchorLine,
+    diagnostic: matchedLines.size > 1
+      ? `The anchor pattern matches ${matchedLines.size} lines; ` +
+        `the first match (line ${firstLine}) is used.`
+      : undefined
+  };
+}
+
+function wholeFileWith(total: number, diagnostic: string): ResolvedAnchor {
+  return { start: 1, end: total, diagnostic };
+}
+
+/** Clamps a declared 1-based line into the displayed file. */
+function clampLine(line: number, total: number): number {
+  return Math.min(Math.max(line, 1), Math.max(total, 1));
+}
+
+/**
+ * The lines to send around an anchor: a hundred centred on it, the shortfall
+ * carried to the other edge when the file ends first. A span as large as the
+ * window is sent whole.
+ */
+function windowAround(
+  start: number,
+  end: number,
+  total: number
+): { start: number; end: number } {
+  const span = end - start + 1;
+  if (span >= CONTEXT_WINDOW_LINES) {
+    return { start, end };
+  }
+  const extra = CONTEXT_WINDOW_LINES - span;
+  const before = Math.ceil(extra / 2);
+  let windowStart = start - before;
+  let windowEnd = end + extra - before;
+  if (windowStart < 1) {
+    windowEnd += 1 - windowStart;
+    windowStart = 1;
+  }
+  if (windowEnd > total) {
+    windowStart -= windowEnd - total;
+    windowEnd = total;
+  }
+  return { start: Math.max(windowStart, 1), end: windowEnd };
+}
+
+/** The header and the numbered window the agent receives. */
+function render(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  total: number,
+  path: string | undefined
+): string {
+  const header = `${path ? path + ":" : ""}${start}-${end} ` +
+    `(total ${total} line${total === 1 ? "" : "s"})`;
+  const rows = [header];
+  for (let line = start; line <= end && line <= lines.length; line++) {
+    rows.push(`${String(line).padStart(5, " ")}  ${lines[line - 1]}`);
+  }
+  return rows.join("\n");
+}

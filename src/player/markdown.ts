@@ -84,6 +84,9 @@ export interface TourStepChatExchange {
   interrupted?: boolean;
   // The agent that produced this answer, when the responder named one.
   agent?: StepChatAgentIdentity;
+  // What degraded while this question's Step Context was built (ADR 0043):
+  // the reader reads the same diagnostic the agent was told.
+  contextDiagnostic?: string;
 }
 
 /**
@@ -296,6 +299,18 @@ function renderForbiddenToolsHtml(exchange: TourStepChatExchange): string {
   return `<details class="step-chat-forbidden"${exchange.pending ? " open" : ""}><summary>${summary}</summary><ul>${items}</ul></details>`;
 }
 
+/**
+ * The diagnostic of the Step Context a question was grounded in, when the
+ * resolution had to degrade: the anchor that matched nothing, the line that
+ * was clamped. The reader reads exactly what the prompt reported to the
+ * agent, and the whole file was still sent (ADR 0043).
+ */
+function renderContextNoticeHtml(exchange: TourStepChatExchange): string {
+  return exchange.contextDiagnostic
+    ? `<p class="step-chat-context-notice">${escapeHtml(exchange.contextDiagnostic)}</p>`
+    : "";
+}
+
 /** The answer caption naming the agent that produced it, when it is known. */
 function renderAgentCaptionHtml(exchange: TourStepChatExchange): string {
   return exchange.agent
@@ -315,7 +330,7 @@ function renderStepChatLogHtml(
           exchange.failed ? " step-chat-error" : ""
         }${exchange.pending ? " step-chat-pending" : ""}${
           exchange.interrupted ? " step-chat-interrupted" : ""
-        }">${renderAgentCaptionHtml(exchange)}${renderForbiddenToolsHtml(exchange)}${exchange.activityHtml ? `<details class="step-chat-activity"${exchange.pending ? " open" : ""}><summary>Model activity</summary>${exchange.activityHtml}</details>` : ""}${exchange.answerHtml}${renderFailureActionsHtml(
+        }">${renderContextNoticeHtml(exchange)}${renderAgentCaptionHtml(exchange)}${renderForbiddenToolsHtml(exchange)}${exchange.activityHtml ? `<details class="step-chat-activity"${exchange.pending ? " open" : ""}><summary>Model activity</summary>${exchange.activityHtml}</details>` : ""}${exchange.answerHtml}${renderFailureActionsHtml(
           exchange,
           locked
         )}</li>`
@@ -374,6 +389,7 @@ const READING_STYLES = `
     .step-chat-failure:disabled { opacity: .55; cursor: default; }
     .step-chat-failure:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
     .step-chat-unavailable { margin: 0 0 1em; padding: 0 .75em; color: var(--vscode-descriptionForeground); }
+    .step-chat-context-notice { margin: 0 0 .5em; color: var(--vscode-descriptionForeground); font-size: 13px; }
     .step-chat-unavailable[hidden] { display: none; }
     .step-chat-activity { margin-bottom: 1em; color: var(--vscode-descriptionForeground); }
     .step-chat-activity summary { cursor: pointer; }
@@ -708,8 +724,12 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
                   return '<li>' + escapeHtml(parts.join(" · ")) + '</li>';
                 }).join("")
               + '</ul></details>';
+          const contextNoticeHtml = exchange.contextDiagnostic
+            ? '<p class="step-chat-context-notice">' + escapeHtml(exchange.contextDiagnostic) + '</p>'
+            : '';
           return '<li class="step-chat-question">' + escapeHtml(exchange.question) + "</li>" +
           '<li class="step-chat-answer' + (exchange.failed ? " step-chat-error" : "") + (exchange.pending ? " step-chat-pending" : "") + (exchange.interrupted ? " step-chat-interrupted" : "") + '">'
+          + contextNoticeHtml
           + agentCaptionHtml
           + forbiddenHtml
           + (exchange.activityHtml ? '<details class="step-chat-activity"' + (exchange.pending ? ' open' : '') + '><summary>Model activity</summary>' + exchange.activityHtml + '</details>' : '')

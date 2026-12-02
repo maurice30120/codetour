@@ -66,8 +66,14 @@ export interface TourStepContext {
   filePath: string;
   /** The step's explanation. */
   description: string;
-  /** The code exactly as displayed for this step. */
+  /** The code sent for this step: its Step Context Window. */
   code: string;
+  /**
+   * What degraded while the Step Context was built — an anchor that matched
+   * nothing, a line that was clamped. The agent is told before the code, so
+   * it knows why it receives the whole file or another range (ADR 0043).
+   */
+  codeNotice?: string;
   /**
    * True when the step's code target is not currently displayed: the agent
    * is told so and must not guess or read another file as a stand-in.
@@ -238,6 +244,9 @@ function buildPromptBlocks(
   } else {
     contextLines.push(`File: ${context.filePath}`);
     contextLines.push(`Description: ${context.description}`);
+    if (context.codeNotice) {
+      contextLines.push(`Context notice: ${context.codeNotice}`);
+    }
     contextLines.push("Code:", "```", context.code, "```");
   }
   const contextText = contextLines.join("\n");
