@@ -497,7 +497,7 @@ test("an agent-handled connection is run by the package, never in a terminal", a
   }
 });
 
-test("a profile the reader cannot connect is ignored, and so is a request while an answer streams", async () => {
+test("a profile the reader cannot connect is ignored", async () => {
   const agent = agentWorkspace();
   const controller = createAgentController({
     workspaceRoot: agent.workspace,
@@ -514,6 +514,59 @@ test("a profile the reader cannot connect is ignored, and so is a request while 
   } finally {
     await controller.dispose();
     await agent.cleanup();
+  }
+});
+
+test("a request that arrives while an answer streams is ignored", async () => {
+  const agent = agentWorkspace();
+  const other = agentWorkspace();
+  const controller = createAgentController({
+    workspaceRoot: agent.workspace,
+    profiles: [
+      // Copilot asks to be connected from a terminal; Vibe answers meanwhile
+      // and keeps its first answer open until the reader stops it.
+      fakeProfile("Copilot", 0, agent, "auth-terminal"),
+      fakeProfile("Vibe", 1, other, "slow")
+    ]
+  });
+  try {
+    await controller.open();
+    assert.equal(controller.state().agents[1].selected, true, "Vibe answers");
+
+    const session = controller.openSession();
+    const chunks: string[] = [];
+    const pending = session.prompt(
+      { text: "Longue réponse ?", context: stepContext },
+      { onTextChunk: chunk => chunks.push(chunk) }
+    );
+    await waitFor(() => (chunks.length > 0 ? true : undefined), "the first streamed chunk");
+
+    // Neither a sign in nor a change of agent is applied mid-answer: the one
+    // answer in flight is never spliced with another profile.
+    const presented: AgentTerminalConnection[] = [];
+    assert.deepEqual(
+      await controller.connect("Copilot", plan => presented.push(plan)),
+      { kind: "ignored" }
+    );
+    controller.chooseAgent("Copilot");
+    assert.deepEqual(presented, [], "a refused sign in opens no terminal plan");
+    assert.equal(session.identity()?.agent, "Vibe");
+    assert.deepEqual(
+      controller.state().agents.map(profile => [profile.name, profile.selected]),
+      [["Copilot", false], ["Vibe", true]]
+    );
+
+    session.cancel();
+    await assert.rejects(pending, /interrupted/);
+
+    // Once the answer is over, the very same request is applied: the plan
+    // reaches the host and the profile alone is probed again.
+    assert.equal((await controller.connect("Copilot", plan => presented.push(plan))).kind, "terminal");
+    assert.equal(presented.length, 1);
+  } finally {
+    await controller.dispose();
+    await agent.cleanup();
+    await other.cleanup();
   }
 });
 
