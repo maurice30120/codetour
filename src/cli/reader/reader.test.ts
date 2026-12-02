@@ -5,7 +5,7 @@ import type {
   StepChatAgentIdentity,
   StepChatAnswerEvents,
   StepChatRequest
-} from "../../agent/stepChatContract";
+} from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
 import type { ConversationResponder, CommitFileReader, DescriptionRenderer, StepContextResolver } from "./collaborators";

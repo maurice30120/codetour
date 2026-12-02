@@ -1,4 +1,4 @@
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type { StepChatAgentIdentity } from "codetour-agent-management";
 import type { StepConversationExchange } from "../../agent/stepConversations";
 import type { TerminalLayout } from "../terminalLayout";
 

@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeTour, CodeTourStep } from "../../store";
-import type { StepChatAgentIdentity, StepChatRequest } from "../../agent/stepChatContract";
+import type { StepChatAgentIdentity, StepChatRequest } from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
 import type {

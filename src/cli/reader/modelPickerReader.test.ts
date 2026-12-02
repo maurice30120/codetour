@@ -2,8 +2,10 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeTour } from "../../store";
 import { loadTour } from "../../store/tourSchema";
-import type { AcpModelSelector } from "../../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type {
+  AcpModelSelector,
+  StepChatAgentIdentity
+} from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
 import type { ConversationResponder } from "./collaborators";

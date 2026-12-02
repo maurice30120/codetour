@@ -4,13 +4,13 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import type { AcpAgentEntry } from "./acpAgentProcess";
-import { AgentSelection, type AgentProfile } from "./agentCatalogue";
-import { createFallbackStepChatResponder } from "./fallbackStepChatAgent";
+import type { AcpAgentEntry } from "../src/acpAgentProcess";
+import { AgentSelection, type AgentProfile } from "../src/agentCatalogue";
+import { createFallbackStepChatResponder } from "../src/fallbackStepChatAgent";
 import {
   StepChatAgentUnavailableError,
   type StepChatRequest
-} from "./stepChatContract";
+} from "../src/stepChatContract";
 
 /**
  * The ordered responder is the seam that decides which Agent Profile answers a
@@ -19,7 +19,7 @@ import {
  * and — after the first answer settled — who was never tried again.
  */
 
-const fakeAgentScript = path.join(__dirname, "fakeAcpAgent.js");
+const fakeAgentScript = path.join(__dirname, "..", "src", "fakeAcpAgent.js");
 
 interface AgentWorkspace {
   workspace: string;

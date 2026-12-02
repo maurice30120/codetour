@@ -3,8 +3,11 @@ import * as assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { commandExists, type AcpAgentProfile } from "../agent/agentCatalogue";
-import { createAcpStepChatResponder } from "../agent/stepChatAgent";
+import {
+  commandExists,
+  createAcpStepChatResponder,
+  type AcpAgentProfile
+} from "codetour-agent-management";
 import { resolveReadonlyStepContext } from "./stepContext";
 import {
   buildStepChatContext,
@@ -12,7 +15,12 @@ import {
   openTerminalChat
 } from "./stepChatSupport";
 
-const fakeAgent = path.join(__dirname, "../agent/fakeAcpAgent.js");
+// The fake ACP agent is the package's test helper: its build compiles it next
+// to the package entry point, so the test launches the built script.
+const fakeAgent = path.join(
+  path.dirname(require.resolve("codetour-agent-management")),
+  "fakeAcpAgent.js"
+);
 
 function profile(name: string, command: string): AcpAgentProfile {
   return { name, entry: { command, cwd: process.cwd() } };

@@ -4,8 +4,7 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { AgentSelection } from "./agent/agentCatalogue";
-import { probeAgentProfile } from "./agent/agentProbe";
+import { AgentSelection, probeAgentProfile } from "codetour-agent-management";
 import { initializeApi } from "./api";
 import { canonicalWorkspacePath } from "./core/workspacePath";
 import { initializeGitApi } from "./git";

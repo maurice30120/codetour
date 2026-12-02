@@ -4,13 +4,14 @@ import { FS_SCHEME } from "../constants";
 import { getStepFileUri } from "../utils";
 import {
   AgentSelection,
+  authenticateAgentProfile,
+  createFallbackStepChatResponder,
   isSelectable,
-  type AgentAvailability
-} from "../agent/agentCatalogue";
-import type { AcpModelValue } from "../agent/acpModelOptions";
-import { signInPlan, type AgentSignInPlan } from "../agent/agentAuth";
-import { authenticateAgentProfile } from "../agent/agentProbe";
-import { createFallbackStepChatResponder } from "../agent/fallbackStepChatAgent";
+  signInPlan,
+  type AcpModelValue,
+  type AgentAvailability,
+  type AgentSignInPlan
+} from "codetour-agent-management";
 import {
   StepConversations,
   type StepConversationView
@@ -69,17 +70,17 @@ import {
  * the step context capture, which reads the displayed buffers.
  */
 
-import type {
-  StepChatAgentIdentity,
-  StepChatAnswerEvents,
-  StepChatContext,
-  StepChatDiffSide,
-  StepChatHistoryEntry,
-  StepChatRequest,
-  StepChatResponder,
-  StepChatToolUse
-} from "../agent/stepChatContract";
-import { StepChatAgentUnavailableError } from "../agent/stepChatContract";
+import {
+  StepChatAgentUnavailableError,
+  type StepChatAgentIdentity,
+  type StepChatAnswerEvents,
+  type StepChatContext,
+  type StepChatDiffSide,
+  type StepChatHistoryEntry,
+  type StepChatRequest,
+  type StepChatResponder,
+  type StepChatToolUse
+} from "codetour-agent-management";
 
 export type {
   StepChatAgentIdentity,

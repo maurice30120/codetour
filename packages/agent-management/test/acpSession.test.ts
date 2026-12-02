@@ -6,9 +6,9 @@ import * as path from "node:path";
 
 import * as acp from "@agentclientprotocol/sdk";
 
-import type { AcpAgentEntry } from "./acpAgentProcess";
-import { spawnAcpAgent } from "./acpAgentProcess";
-import { openAskSession } from "./acpSession";
+import type { AcpAgentEntry } from "../src/acpAgentProcess";
+import { spawnAcpAgent } from "../src/acpAgentProcess";
+import { openAskSession } from "../src/acpSession";
 
 /**
  * Session-layer tests drive a deterministic fake ACP agent at the real
@@ -26,7 +26,7 @@ interface FakeAgentLogRecord {
   content?: string;
 }
 
-const fakeAgentScript = path.join(__dirname, "fakeAcpAgent.js");
+const fakeAgentScript = path.join(__dirname, "..", "src", "fakeAcpAgent.js");
 
 function fakeAgentEntry(logPath: string, behavior?: string): AcpAgentEntry {
   return {

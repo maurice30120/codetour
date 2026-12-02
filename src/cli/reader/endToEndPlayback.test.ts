@@ -6,8 +6,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { CodeTour } from "../../store";
 import { loadTour } from "../../store/tourSchema";
-import type { AcpModelSelector } from "../../agent/acpModelOptions";
-import type { StepChatAgentIdentity, StepChatRequest } from "../../agent/stepChatContract";
+import type {
+  AcpModelSelector,
+  StepChatAgentIdentity,
+  StepChatRequest
+} from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
 import type { ConversationResponder } from "./collaborators";
