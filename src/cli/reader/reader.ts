@@ -1,6 +1,8 @@
 import type { OpenInVsCodeInvoker } from "../openInVscode";
-import type { AcpModelValue } from "../../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type {
+  AcpModelValue,
+  StepChatAgentIdentity
+} from "codetour-agent-management";
 import { resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
 import { renderTerminalDescription, TerminalStepRenderError } from "../terminalContent";
 import { railWindow, terminalLayout, type TerminalLayout } from "../terminalLayout";

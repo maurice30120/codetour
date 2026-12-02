@@ -18,7 +18,7 @@ import {
   PI_READONLY_TOOLS,
   piAcpEntry,
   piReadonlyLauncher
-} from "./piReadonlyLauncher";
+} from "../src/piReadonlyLauncher";
 
 /**
  * The Pi launcher (ADR 0034) is tested without Pi: the script it writes, the

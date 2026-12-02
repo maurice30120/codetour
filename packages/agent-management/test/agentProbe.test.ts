@@ -6,13 +6,13 @@ import * as path from "node:path";
 
 import * as acp from "@agentclientprotocol/sdk";
 
-import type { AgentProfile } from "./agentCatalogue";
-import { spawnAcpAgent } from "./acpAgentProcess";
+import type { AgentProfile } from "../src/agentCatalogue";
+import { spawnAcpAgent } from "../src/acpAgentProcess";
 import {
   AGENT_PROBE_TIMEOUT_MS,
   authenticateAgentProfile,
   probeAgentProfile
-} from "./agentProbe";
+} from "../src/agentProbe";
 
 /**
  * The Agent Probe is tested at its real boundary: a deterministic fake ACP
@@ -20,7 +20,7 @@ import {
  * an absent executable covers the profile the platform does not have.
  */
 
-const fakeAgentScript = path.join(__dirname, "fakeAcpAgent.js");
+const fakeAgentScript = path.join(__dirname, "..", "src", "fakeAcpAgent.js");
 
 interface FakeAgentLogRecord {
   method: string;

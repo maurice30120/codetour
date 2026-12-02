@@ -29,12 +29,12 @@ const originalLoad = (nodeModule as unknown as { _load: unknown })._load as (
 
 const { registerPlayerModule } = require("../player");
 const { setStepChatAgentSelection, setStepChatResponder } = require("./stepChat");
-const { createAcpStepChatResponder } = require("../agent/stepChatAgent");
+const { createAcpStepChatResponder } = require("codetour-agent-management");
 
+// The fake ACP agent is the package's test helper: its build compiles it next
+// to the package entry point, so the test launches the built script.
 const fakeAgentScript = path.join(
-  __dirname,
-  "..",
-  "agent",
+  path.dirname(require.resolve("codetour-agent-management")),
   "fakeAcpAgent.js"
 );
 
@@ -940,7 +940,7 @@ test("thinking activity reaches the chat before the answer", async () => {
 });
 
 
-const { createFallbackStepChatResponder } = require("../agent/fallbackStepChatAgent");
+const { createFallbackStepChatResponder } = require("codetour-agent-management");
 
 for (const failingBehavior of ["no-ask-mode", "prompt-fails", "silent-start"]) {
   test(`ACP fallback skips ${failingBehavior} and keeps the working session`, async () => {
@@ -1228,7 +1228,7 @@ test("a fresh question starts after cancelling an ACP agent that never acknowled
   }
 });
 
-const { AgentSelection } = require("../agent/agentCatalogue");
+const { AgentSelection } = require("codetour-agent-management");
 
 /**
  * Registers the panel's Agent Selection over two catalogue profiles, each
@@ -1506,7 +1506,7 @@ function announcedModels(currentValue: string, values: string[]) {
 
 test("the Model control follows the agent that answered after an initial fall-through", async () => {
   resetChatState();
-  const { AgentSelection } = require("../agent/agentCatalogue");
+  const { AgentSelection } = require("codetour-agent-management");
   const vibe = createAgentWorkspace();
   // Copilot is preselected — it is available, rank 0 — but its launch fails,
   // so Vibe answers the first question. The Model control must list Vibe's
