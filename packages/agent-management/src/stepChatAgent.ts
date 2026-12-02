@@ -386,6 +386,9 @@ function toTourStepContext(context: StepChatContext): TourStepContext {
     description: context.description,
     code: "",
     codeUnavailable: true,
-    codeNotice: context.reason
+    // A target that cannot be displayed still says why — a missing
+    // comparison and its commits included: the agent reads the same
+    // diagnostic the reader shows instead of guessing.
+    codeNotice: context.diagnostic
   };
 }

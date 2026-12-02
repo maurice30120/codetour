@@ -315,7 +315,10 @@ class TermDomSurface {
       `.diff-hunk { color: ${palette.diffHunk}; background-color: ${palette.element}; }`,
       // What a degraded Step Context Window had to do to ground a question:
       // the reader reads the same notice the agent was told (ADR 0043).
-      `.context-notice { margin: 0; color: ${palette.muted}; }`
+      `.context-notice { margin: 0; color: ${palette.muted}; }`,
+      // The discreet note of a Step whose action only VS Code can run: the
+      // target is ignored here, never replaced by another file (#388).
+      `.step-note { margin: 0; color: ${palette.muted}; }`
     ].join("\n");
     document.head.appendChild(css);
 
@@ -550,6 +553,14 @@ class TermDomSurface {
     this.article.innerHTML = label + '<div class="role role-agent">▌ codetour</div>' +
       "<h1>" + escapeHtml(view.stepTitle) + "</h1>" +
       view.descriptionHtml;
+    // An action the terminal cannot run is a discreet note next to the
+    // description: the Step stays readable and no other target is shown.
+    if (view.note) {
+      const note = document.createElement("p");
+      note.className = "step-note";
+      note.textContent = view.note;
+      this.article.appendChild(note);
+    }
     const source = view.source;
     if (source) {
       const section = document.createElement("section");

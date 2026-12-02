@@ -70,10 +70,11 @@ export interface TourStepContext {
   code: string;
   /**
    * What degraded while the Step Context was built — an anchor that matched
-   * nothing, a line that was clamped — or, for an unavailable context, what
-   * is missing: an inaccessible commit, an invalid diff reference. The agent
-   * is told it before the code, so it knows why it receives the whole file,
-   * another range, or no code at all (ADR 0043).
+   * nothing, a line that was clamped — or why a target cannot be displayed
+   * at all: binary, over the size limit, missing, an inaccessible commit or
+   * an invalid diff reference. The agent is told before the code, or
+   * instead of it, so it knows why it receives the whole file, another
+   * range, or no code (ADR 0043).
    */
   codeNotice?: string;
   /**
@@ -239,12 +240,12 @@ function buildPromptBlocks(
     if (context.filePath) {
       contextLines.push(`File: ${context.filePath} (target not currently displayed)`);
     }
-    contextLines.push(
-      "No code is currently displayed for this tour step; do not guess or read another file as a stand-in."
-    );
     if (context.codeNotice) {
       contextLines.push(`Context notice: ${context.codeNotice}`);
     }
+    contextLines.push(
+      "No code is currently displayed for this tour step; do not guess or read another file as a stand-in."
+    );
     contextLines.push(`Description: ${context.description}`);
   } else {
     contextLines.push(`File: ${context.filePath}`);

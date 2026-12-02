@@ -3,14 +3,10 @@ import { ActiveTour, CodeTour, CodeTourStep } from "../store";
 import { FS_SCHEME, FS_SCHEME_CONTENT } from "../constants";
 import { getStepFileUri } from "../utils";
 import {
-  AgentSelection,
-  authenticateAgentProfile,
-  createFallbackStepChatResponder,
-  isSelectable,
-  signInPlan,
   type AcpModelValue,
-  type AgentAvailability,
-  type AgentSignInPlan
+  type AgentController,
+  type AgentSession,
+  type AgentTerminalConnection
 } from "codetour-agent-management";
 import {
   StepConversations,
@@ -23,6 +19,7 @@ import {
   type StepContextDiffSide
 } from "../core/stepContextDiff";
 import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
+import { classifyStepContextTarget } from "../core/stepContextTarget";
 import { getStepDiff, getStepDiffPath } from "./diff";
 import {
   renderMarkdownToHtml,
@@ -70,10 +67,13 @@ import {
  *   still in progress.
  *
  * The conversation lifecycle — store, blocking, history, interruption and
- * failures — lives in the shared StepConversations module above the
- * responder seam, common to every playback surface. This file only paints
- * the stored exchanges as sanitized HTML: the webview's own knowledge is
- * the step context capture, which reads the displayed buffers.
+ * failures — lives in the shared StepConversations module above the responder
+ * seam, common to every playback surface, and the agent orchestration itself —
+ * selection, probe, fallback, models, connection plan and sessions — lives in
+ * the Agent Controller of `codetour-agent-management`. This file paints the
+ * stored exchanges as sanitized HTML, holds the panel's one controller,
+ * presents the terminal command an agent declares and captures the step
+ * context of the displayed buffers: the only VS Code-specific parts.
  */
 
 import {
@@ -104,115 +104,101 @@ export { StepChatAgentUnavailableError };
 const conversations = new StepConversations();
 
 /**
- * The reading panel's Agent Selection and the responder over it. Both live
- * as long as the panel: nothing probed survives the webview (ADR 0033).
+ * The reading panel's Agent Controller and the conversation it opened. Both
+ * live as long as the panel: nothing probed survives the webview (ADR 0033),
+ * and a second reading surface would own a second instance (ADR 0044).
  */
-let agents:
-  | {
-      selection: AgentSelection;
-      responder: StepChatResponder;
-      workspaceRoot: string;
-      // Reposts the painted conversation whenever the panel's agents change.
-      onSettled?: () => void;
-    }
-  | undefined;
-/** True while a responder was injected instead of the catalogued one. */
+let controller: AgentController | undefined;
+let session: AgentSession | undefined;
+/** The workspace root the panel was opened for: the connection terminal's cwd. */
+let workspaceRoot = "";
+/** True while a responder was injected instead of the catalogue's one. */
 let injectedResponder = false;
 
 /**
- * The Agent Selection the panel opens, composed by the extension at
- * activation with the catalogued Agent Probe. Without one — the deterministic
- * tests, or a host composing none — the panel starts no probe at all.
+ * Composes the Agent Controller the panel opens. The extension registers the
+ * package's own composition at activation; without one — the deterministic
+ * tests — the panel starts no Agent Controller at all.
  */
-let createSelection: (() => AgentSelection) | undefined;
+let createController: ((workspaceRoot: string) => AgentController) | undefined;
 
-/** Composes (or removes) the Agent Selection the reading panel opens. */
-export function setStepChatAgentSelection(
-  create?: () => AgentSelection
+/** Composes (or removes) the Agent Controller the reading panel opens. */
+export function setStepChatAgentController(
+  create?: (workspaceRoot: string) => AgentController
 ): void {
-  createSelection = create;
+  createController = create;
 }
 
 /**
  * Injects (or removes) the responder answering step chat questions. While one
- * is injected the panel starts no Agent Probe of its own.
+ * is injected the panel opens no Agent Controller of its own.
  */
 export function setStepChatResponder(next?: StepChatResponder): void {
   injectedResponder = next !== undefined;
-  agents?.selection.dispose();
-  agents = undefined;
+  closeStepChatAgents();
   conversations.setResponder(next);
 }
 
 /**
- * The responder answering a question with the panel's current Agent
- * Selection: the catalogue alone decides which profile is launched.
+ * Adapts the panel's conversation onto the responder seam the shared store
+ * consumes: the store owns the history, the blocking and the interruption,
+ * while the session owns the agent, its selection and its release.
  */
-function composeResponder(selection: AgentSelection): StepChatResponder {
-  return createFallbackStepChatResponder(
-    cwd => selection.candidates(cwd),
-    {
-      // A question asked while the initial probe runs waits for it: it is
-      // never sent to an Agent Profile the panel has not verified.
-      whenReady: () => selection.whenInitialProbeSettled(),
-      onConversationStarted: () => selection.hasConversationStarted(),
-      // The profile whose session proved effective is the one the panel
-      // names: an initial fall-through completes its slide here, while an
-      // explicit choice stays the reader's.
-      onAgentAnswered: name => selection.recordAnswer(name),
-      // A conversation failure degrades only the profile that failed: no
-      // probe runs, the other cached states stay, and the selector shows the
-      // state the reader would otherwise never see.
-      onProfileFailed: (name, reason) => {
-        selection.degrade(name, reason);
-        agents?.onSettled?.();
-      },
-      // Model identifiers belong to one agent: the reader's model choice is
-      // remembered per Agent Profile and replayed on each session it opens.
-      modelFor: name => ({
-        modelFor: () => selection.modelFor(name),
-        remember: value => selection.chooseModel(name, value),
-        recordEffective: (value, offered) => {
-          selection.recordEffective(name, value, offered);
-          // The agent is the only source of truth for the model displayed: a
-          // confirmed value repaints the panel, even one the agent changed by
-          // itself between two questions.
-          agents?.onSettled?.();
+function stepChatResponder(current: AgentSession): StepChatResponder {
+  return {
+    answer: (request, events) =>
+      current.prompt(
+        {
+          text: request.question,
+          context: request.context,
+          history: request.history,
+          workspaceRoot: request.workspaceRoot
+        },
+        {
+          onTextChunk: chunk => events?.onAnswerDelta?.(chunk),
+          onThoughtChunk: chunk => events?.onThoughtDelta?.(chunk),
+          onActivity: line => events?.onActivity?.(line),
+          onToolUse: tool => events?.onToolUse?.(tool)
         }
-      })
-    }
-  );
+      ),
+    cancel: () => current.cancel(),
+    identity: () => current.identity(),
+    dispose: () => current.close()
+  };
 }
 
 /**
- * Opens the reading panel's Agent Selection: the catalogue, the availability
- * the initial Agent Probe establishes and the agent answering by default.
+ * Opens the reading panel's Agent Controller: its catalogue, the availability
+ * the initial Agent Probe establishes and the session the panel talks to.
  *
  * The probe runs sequentially in rank order and stops at the first available
- * profile; `onSettled` reports that it settled, so the reader sees the probed
- * states and the preselected agent instead of provisional ones. The same
- * callback repaints the panel whenever the panel's agents change afterwards.
+ * profile; `onSettled` reports every change of the controller's state, so the
+ * reader sees the probed states and the preselected agent instead of
+ * provisional ones, and every later change of the panel's agents repaints it.
  */
 export function openStepChatAgents(
-  workspaceRoot: string,
+  root: string,
   onSettled?: () => void
 ): void {
   closeStepChatAgents();
-  if (injectedResponder || !createSelection) return;
-  const selection = createSelection();
-  const responder = composeResponder(selection);
-  agents = { selection, responder, workspaceRoot, onSettled };
-  conversations.setResponder(responder);
-  void selection
-    .probeInitial(workspaceRoot)
-    .then(() => onSettled?.(), () => onSettled?.());
+  if (injectedResponder || !createController) return;
+  const created = createController(root);
+  const opened = created.openSession();
+  controller = created;
+  session = opened;
+  workspaceRoot = root;
+  created.onStateChanged(() => onSettled?.());
+  conversations.setResponder(stepChatResponder(opened));
+  void created.open();
 }
 
-/** Closes the reading panel's Agent Selection: its cache does not outlive it. */
+/** Closes the reading panel's Agent Controller: nothing it probed outlives it. */
 export function closeStepChatAgents(): void {
-  const current = agents;
-  agents = undefined;
-  current?.selection.dispose();
+  const current = controller;
+  controller = undefined;
+  session = undefined;
+  workspaceRoot = "";
+  void current?.dispose();
 }
 
 /**
@@ -220,10 +206,7 @@ export function closeStepChatAgents(): void {
  * retry after installing or connecting something.
  */
 export async function refreshStepChatAgents(): Promise<void> {
-  const current = agents;
-  if (!current) return;
-  await current.selection.refresh(current.workspaceRoot);
-  current.onSettled?.();
+  await controller?.refresh();
 }
 
 /**
@@ -231,44 +214,28 @@ export async function refreshStepChatAgents(): Promise<void> {
  * selector asks for. Nothing already established is probed again.
  */
 export async function probeStepChatUnverifiedAgents(): Promise<void> {
-  const current = agents;
-  if (!current) return;
-  await current.selection.probeUnverified(current.workspaceRoot);
-  current.onSettled?.();
+  await controller?.probeUnverified();
 }
 
 /**
  * Connects the Agent Profile the reader asked to sign in to, and re-probes it
  * alone.
  *
- * The agent's own terminal authentication command runs in a VS Code terminal
- * when its method declares one; otherwise the ACP method the agent handles
- * itself is called on a throwaway transport. Nothing is authenticated that the
- * reader did not ask for — no probe, no switch and no failure triggers this —
- * and only the profile the reader connected is probed again: every other
- * state stays cached, and the step history and the chosen agent are untouched.
+ * The controller decides the plan: an agent that handles authentication itself
+ * is connected by the package, while the terminal command an agent declares is
+ * only reported here — the reader sees it in a VS Code terminal of their own,
+ * and CodeTour types nothing into it. Nothing is authenticated that the reader
+ * did not ask for, and only the profile the reader connected is probed again.
  */
 export async function signInStepChatAgent(name: string): Promise<void> {
-  const current = agents;
-  if (!current || conversations.hasAnswerInFlight()) return;
-  const profile = current.selection.profile(name);
-  const plan = signInPlan(current.selection.authMethods(name));
-  if (!profile || !plan) return;
-
-  if (plan.kind === "terminal") {
-    openAuthTerminal(plan, current.workspaceRoot);
-  } else {
-    try {
-      await authenticateAgentProfile(profile, current.workspaceRoot, plan.methodId);
-    } catch {
-      // The reader's action failed: say so instead of pretending anything was
-      // connected, and let the re-probe keep showing the real state.
-      void window.showWarningMessage(`Could not sign in to ${profile.name}.`);
-    }
+  const current = controller;
+  if (!current) return;
+  const result = await current.connect(name, plan => openAuthTerminal(plan, workspaceRoot));
+  if (result.kind === "failed") {
+    // The reader's action failed: say so instead of pretending anything was
+    // connected, and let the re-probe keep showing the real state.
+    void window.showWarningMessage(result.message);
   }
-
-  await current.selection.probeProfile(name, current.workspaceRoot);
-  current.onSettled?.();
 }
 
 /**
@@ -277,8 +244,8 @@ export async function signInStepChatAgent(name: string): Promise<void> {
  * CodeTour types nothing into it.
  */
 function openAuthTerminal(
-  plan: Extract<AgentSignInPlan, { kind: "terminal" }>,
-  workspaceRoot: string
+  plan: AgentTerminalConnection,
+  root: string
 ): void {
   window
     .createTerminal({
@@ -286,30 +253,19 @@ function openAuthTerminal(
       shellPath: plan.command,
       shellArgs: plan.args,
       env: plan.env,
-      cwd: workspaceRoot || undefined
+      cwd: root || undefined
     })
     .show();
 }
 
 /**
- * Makes the reader's chosen Agent Profile answer this panel: the current
- * responder's session is released and a fresh responder is composed over the
- * same selection and the same conversation store, so the step history stays
- * and the next question opens a new session. A profile the reader cannot pick
- * and a choice made while an answer streams are both ignored.
+ * Makes the reader's chosen Agent Profile answer this panel: the conversation
+ * releases the current agent and the next question opens a new session, so the
+ * step history stays. A profile the reader cannot pick and a choice made while
+ * an answer streams are both ignored.
  */
 export function chooseStepChatAgent(name: string): void {
-  const current = agents;
-  if (!current || conversations.hasAnswerInFlight()) return;
-  const before = current.selection.selectedProfile()?.profile.name;
-  current.selection.select(name);
-  if (current.selection.selectedProfile()?.profile.name === before) return;
-  const responder = composeResponder(current.selection);
-  agents = { ...current, responder };
-  // Replacing the responder releases the previous agent's session; the
-  // conversations it answered stay in the shared store.
-  conversations.setResponder(responder);
-  current.onSettled?.();
+  controller?.chooseAgent(name);
 }
 
 /**
@@ -319,10 +275,7 @@ export function chooseStepChatAgent(name: string): void {
  * answer streams is ignored, exactly like a change of agent.
  */
 export async function chooseStepChatModel(value: string): Promise<void> {
-  const current = agents;
-  if (!current || conversations.hasAnswerInFlight()) return;
-  await current.responder.selectModel?.(value);
-  current.onSettled?.();
+  await controller?.chooseModel(value);
 }
 
 function conversationKey(tourId: string, step: number): string {
@@ -360,7 +313,7 @@ export interface StepChatConversationView {
   // handshake, preselected before it.
   agent?: StepChatAgentIdentity;
   // The Agent Catalogue with each profile's probed availability; absent when
-  // no selection owns the panel (an injected responder).
+  // no Agent Controller owns the panel (an injected responder).
   agents?: TourAgentAvailability[];
   // True when the initial probe settled and no profile can answer: the
   // composer is disabled and the panel explains it.
@@ -368,7 +321,7 @@ export interface StepChatConversationView {
   // The model values the selected Agent Profile announces, and the one the
   // Model control shows: the model the agent confirmed, else the reader's
   // remembered choice, else the value the probe's session announced. Absent
-  // when no Agent Selection owns the panel, empty when the agent announces no
+  // when no Agent Controller owns the panel, empty when the agent announces no
   // model.
   modelOptions?: AcpModelValue[];
   model?: string;
@@ -394,37 +347,21 @@ function paintAgents(): {
   agents?: TourAgentAvailability[];
   unavailable?: boolean;
 } {
-  const selection = agents?.selection;
-  if (!selection) {
+  if (!controller) {
     return {};
   }
+  const state = controller.state();
   return {
-    agents: selection.profiles().map(view => ({
-      name: view.profile.name,
-      state: view.availability.state,
-      detail: availabilityDetail(view.availability),
-      selected: view.selected,
-      selectable: isSelectable(view.availability),
-      signIn:
-        view.availability.state === "auth-required" &&
-        signInPlan(view.availability.authMethods) !== undefined
+    agents: state.agents.map(agent => ({
+      name: agent.name,
+      state: agent.state,
+      detail: agent.detail,
+      selected: agent.selected,
+      selectable: agent.selectable,
+      signIn: agent.signIn
     })),
-    unavailable:
-      selection.initialProbeSettled() && selection.selectedProfile() === undefined
+    unavailable: state.unavailable
   };
-}
-
-/** The extra fact a profile's state carries, when it carries one. */
-function availabilityDetail(
-  availability: AgentAvailability
-): string | undefined {
-  if (availability.state === "auth-required") {
-    const names = availability.authMethods.map(method => method.name);
-    return names.length ? names.join(", ") : undefined;
-  }
-  return availability.state === "connection-error"
-    ? availability.reason
-    : undefined;
 }
 
 /** Forgets every step conversation; called when the reading webview closes. */
@@ -458,7 +395,7 @@ function paint(
     responding: view.responding,
     agent,
     ...paintAgents(),
-    ...paintModel(agent)
+    ...paintModel()
   };
 }
 
@@ -468,31 +405,20 @@ function paint(
  * session confirmed one, the reader's remembered choice — or, before the
  * reader chose anything, the value the probe's session announced.
  *
- * The agent that answers is the effective one once a session handshake
- * confirmed it: an initial fall-through may have answered with a profile
- * other than the preselected one, and its values are the only ones a choice
- * can reach.
+ * The session computes it over the effective agent, so an initial
+ * fall-through lists the values of the profile that really answered.
  */
-function paintModel(agent: StepChatAgentIdentity | undefined): {
+function paintModel(): {
   modelOptions?: AcpModelValue[];
   model?: string;
 } {
-  const selection = agents?.selection;
-  if (!selection) {
-    return {};
-  }
-  const name = agent?.effective
-    ? agent.agent
-    : selection.selectedProfile()?.profile.name;
-  if (name === undefined) {
+  const models = session?.models();
+  if (!models) {
     return {};
   }
   return {
-    modelOptions: [...selection.modelOptions(name)],
-    model:
-      agent?.model ??
-      selection.modelFor(name) ??
-      selection.announcedModel(name)
+    modelOptions: [...models.options],
+    model: models.model
   };
 }
 
@@ -538,7 +464,7 @@ export async function resolveStepContext(
         available: false,
         path: getStepDiffPath(step),
         description,
-        reason: comparisonUnavailable(comparison, resolution.reason),
+        diagnostic: comparisonUnavailable(comparison, resolution.reason),
         comparison
       };
     }
@@ -564,7 +490,7 @@ export async function resolveStepContext(
           available: false,
           path: getStepDiffPath(step),
           description,
-          reason: comparisonUnavailable(comparison, messageOf(error)),
+          diagnostic: comparisonUnavailable(comparison, messageOf(error)),
           comparison
         };
       }
@@ -583,12 +509,7 @@ export async function resolveStepContext(
     if (!editor) {
       return { available: false, path: step.file, description };
     }
-    return {
-      available: true,
-      path: step.file,
-      description,
-      ...stepWindowOf(step, step.file, editor.document.getText())
-    };
+    return displayedStepContext(step, description, editor.document.getText());
   }
 
   const file = step.file || step.uri;
@@ -603,16 +524,14 @@ export async function resolveStepContext(
     const editor = window.visibleTextEditors.find(
       editor => editor.document.uri.toString() === uri.toString()
     );
-    if (!editor) {
-      return { available: false, path: file, description };
-    }
-
-    return {
-      available: true,
-      path: file,
+    // No displayed buffer for the target: the shared classification reports
+    // it as absent, with the diagnostic the reader shows — never another
+    // editor's code as a stand-in.
+    return displayedStepContext(
+      step,
       description,
-      ...stepWindowOf(step, file, editor.document.getText())
-    };
+      editor?.document.getText()
+    );
   }
 
   // A directory-anchored step presents no code: the declared directory is
@@ -647,6 +566,39 @@ async function displayedSide(uri: Uri): Promise<StepContextDiffSide> {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The Step Context of a target the reader displays, classified once by the
+ * shared policy (ADR 0043, #388). A binary, oversized or absent target is
+ * reported with the diagnostic the reader shows and no code at all, exactly
+ * like the terminal; a readable one sends the Context Window of the whole
+ * displayed text — the unsaved buffer here, never the file on disk.
+ */
+function displayedStepContext(
+  step: CodeTourStep,
+  description: string,
+  displayed: string | undefined
+): StepChatContext {
+  const target = classifyStepContextTarget(
+    step,
+    displayed === undefined ? undefined : { read: () => displayed }
+  );
+  if (target.kind === "code") {
+    return {
+      available: true,
+      path: step.file || step.uri,
+      description,
+      ...stepWindowOf(step, step.file || step.uri, target.text ?? "")
+    };
+  }
+  const declared = step.file || step.uri;
+  return {
+    available: false,
+    ...(declared ? { path: declared } : {}),
+    ...(target.diagnostic ? { diagnostic: target.diagnostic } : {}),
+    description
+  };
 }
 
 /**

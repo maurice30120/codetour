@@ -227,12 +227,13 @@ export class StepConversations {
       if (exchange.interrupted) {
         return this.view(conversation);
       }
-      // What degraded — or, for an unavailable context, what is missing —
-      // is part of what the question was grounded in: it stays with the
-      // exchange, displayed like the agent was told (ADR 0043).
-      exchange.contextDiagnostic = context.available
-        ? ("diff" in context ? undefined : context.diagnostic)
-        : context.reason;
+      // A resolution that had to degrade, or a target that cannot be shown
+      // at all — an unavailable comparison included — is part of what the
+      // question was grounded in: it stays with the exchange, displayed
+      // like the agent was told (ADR 0043). A displayed comparison is
+      // complete by construction, so it carries no diagnostic.
+      exchange.contextDiagnostic =
+        "diff" in context ? undefined : context.diagnostic;
       const answer = await this.responder.answer(
         {
           question: text,

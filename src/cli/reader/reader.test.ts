@@ -11,6 +11,7 @@ import type { NarrationEngine } from "../narration/SystemSpeech";
 import type { ConversationResponder, DescriptionRenderer, StepContextResolver } from "./collaborators";
 import { createReader, type TourReader } from "./reader";
 import type { ReaderViewModel } from "./viewModel";
+import { VSCODE_ONLY_NOTE } from "../../core/stepContextTarget";
 
 /**
  * The reading interface of the terminal Tour reader (spec #93). Every test
@@ -269,6 +270,33 @@ test("a Step without a target context paints no source section", async () => {
   descriptions.commit(0, "<p>rendered</p>");
   await opening;
   assert.equal(reader.getState().source, undefined);
+});
+
+test("an action only VS Code runs becomes a note, with no source section", async () => {
+  const { reader, descriptions } = harness(
+    [{ description: "Hello", view: "explorer" }],
+    { context: () => ({ kind: "none", note: VSCODE_ONLY_NOTE }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  const state = reader.getState();
+  // The Step stays readable: its description, its conversation and the
+  // discreet note; no code panel and no invented target.
+  assert.equal(state.note, VSCODE_ONLY_NOTE);
+  assert.equal(state.source, undefined);
+  assert.equal(state.descriptionHtml, "<p>rendered</p>");
+  assert.equal(state.conversation.hasResponder, false);
+});
+
+test("a code Step carries no VS Code-only note", async () => {
+  const { reader, descriptions } = harness([{ description: "Hello", file: "src/a.ts" }], {
+    context: () => ({ kind: "code", label: "src/a.ts", text: "one\ntwo" })
+  });
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  assert.equal(reader.getState().note, undefined);
 });
 
 test("navigation moves the target at the keypress and displays it when the render commits", async () => {
@@ -1531,7 +1559,7 @@ test("an unavailable comparison keeps the description and tells the agent what i
     available: false,
     path: "src/a.ts",
     description: "Hello",
-    reason,
+    diagnostic: reason,
     comparison: { baseFile: "src/a.ts", baseRef, file: "src/a.ts", ref: headRef }
   });
   // The reader reads the same notice next to its question.

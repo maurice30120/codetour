@@ -57,10 +57,12 @@ export type StepChatContext =
       // such and never silently replaced by another file.
       available: false;
       path?: string;
-      // Why the context is missing — an inaccessible commit, an invalid
-      // diff reference, a failed read: displayed by the reader and
-      // reported to the agent, never silently dropped.
-      reason?: string;
+      // Why the target cannot be shown — a binary file, a context over the
+      // size limit, a missing file, an inaccessible commit, an invalid diff
+      // reference — displayed by the reader and reported to the agent,
+      // exactly as the available variant reports a degraded anchor. Absent
+      // when nothing needs explaining.
+      diagnostic?: string;
       // The comparison a diff step could not resolve, so the agent still
       // learns which commits and paths the reader was missing.
       comparison?: StepChatComparisonIdentity;

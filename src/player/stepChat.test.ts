@@ -24,7 +24,11 @@ const originalLoad = (nodeModule as unknown as { _load: unknown })._load as (
 };
 
 const { registerPlayerModule } = require("../player");
-const { setStepChatAgentSelection, setStepChatResponder } = require("./stepChat");
+const {
+  setStepChatAgentController,
+  setStepChatResponder
+} = require("./stepChat");
+const { createAgentController } = require("codetour-agent-management");
 
 const tour = {
   id: "file:///workspace/.tours/chat.tour",
@@ -371,7 +375,7 @@ test("a panel whose probed catalogue has no usable agent explains it and disable
   const selection = new AgentSelection({
     probe: async () => ({ availability: { state: "not-installed" } })
   });
-  setStepChatAgentSelection(() => selection);
+  setStepChatAgentController(() => createAgentController({ selection }));
   try {
     registerPlayerModule(host.extensionContext);
     await startTour();
@@ -417,7 +421,7 @@ test("a panel whose probed catalogue has no usable agent explains it and disable
     assert.match(update.exchanges[0].answerHtml, /No ACP agent available/);
     assert.equal(update.unavailable, true);
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -879,7 +883,7 @@ function unlaunchableCatalogue(workspaceRoot: string, configOptions: unknown[] =
 
 function registerUnlaunchableAgents(workspaceRoot: string, configOptions: unknown[] = []) {
   const agents = unlaunchableCatalogue(workspaceRoot, configOptions);
-  setStepChatAgentSelection(() => agents.selection);
+  setStepChatAgentController(() => createAgentController({ selection: agents.selection }));
   return agents;
 }
 
@@ -937,7 +941,7 @@ function signInCatalogue(
         : { availability: { state: "auth-required" as const, authMethods }, authMethods };
     }
   });
-  setStepChatAgentSelection(() => selection);
+  setStepChatAgentController(() => createAgentController({ selection }));
   return { selection, calls };
 }
 
@@ -967,7 +971,7 @@ test("choosing an agent repaints the panel and changes who answers without askin
     assert.deepEqual(chosen.exchanges, [], "the choice asks nothing");
     assert.deepEqual(agents.calls, ["Copilot"], "the choice probes nothing");
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1011,7 +1015,7 @@ test("the panel re-probes on request and probes only the unverified profiles whe
       "the refresh re-establishes the catalogue from the probe"
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1085,7 +1089,7 @@ test("signing in runs the command the agent declares and re-probes only that pro
     assert.deepEqual(after.exchanges, before.exchanges);
     assert.equal(after.agent?.agent, "Copilot");
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1115,7 +1119,7 @@ test("a profile with no usable authentication method connects nothing", async ()
     assert.equal(host.terminals().length, terminalsOpened);
     assert.deepEqual(agents.calls, ["Copilot", "Vibe"]);
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1151,7 +1155,7 @@ test("the ACP fallback of a sign in opens no terminal, reports its failure and r
       "a failed connection leaves the real state on display"
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1204,7 +1208,7 @@ test("a failed exchange offers Retry and Change agent, and retrying keeps the sa
       [["Copilot", false], ["Vibe", true]]
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1240,7 +1244,7 @@ test("choosing a model remembers it per agent, repaints the panel and asks nothi
     assert.equal(agents.selection.modelFor("Vibe"), undefined);
     assert.equal(lastChatUpdate().model, undefined);
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
