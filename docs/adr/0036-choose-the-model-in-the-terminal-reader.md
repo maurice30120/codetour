@@ -1,6 +1,6 @@
 # ADR 0036 — Choose the model in the terminal reader, among the values the agent announces
 
-Date: 2026-11-20 · Status: accepted · Spec: #246 · Ticket: #266 · Amends: ADR 0033
+Date: 2026-11-20 · Status: accepted · Spec: #246 · Ticket: #266 · Amends: ADR 0033 · Updated by spec #383 (ticket #389)
 
 ## Context
 
@@ -67,7 +67,45 @@ before submitting any queued question. Choices are available while no answer
 is in flight.
 
 This updates the earlier restriction on Agent Profile selection and session
-startup. The terminal still lists only models the active session announces.
+startup. The terminal still lists only models the answering agent announces.
+
+## Update — the terminal probes, and remembers, like VS Code (spec #383)
+
+Spec #383 gives the terminal reader the same Agent Controller as the VS Code
+panel and applies the selection policy from ADR 0033. The two restrictions
+above came from a reader that never ran the Agent Probe:
+
+- **The terminal probes.** Availability is what the bounded Agent Probe
+  establishes — `not installed`, `unverified`, `authentication required`,
+  `available` or a connection error — not the executable being present on
+  `PATH`. One catalogue, one probe, one ranked automatic selection, one
+  fallback and one refresh now run in both hosts; opening the terminal's agent
+  selector verifies the profiles the initial probe left unverified, exactly as
+  opening the VS Code selector does. `CODETOUR_ACP_PROVIDER` /
+  `CODETOUR_ACP_COMMAND` keep priority in front of the catalogue.
+- **The terminal remembers the agent and the model for the life of the
+  reader.** A model choice is no longer scoped to the open session: it is
+  remembered per Agent Profile and replayed on that profile's next session,
+  which is what a reader who lost a transport sees, and an explicit agent
+  choice stays after the first answer. The Consequences paragraph below, which
+  declared the opposite, is superseded.
+- **`m` no longer opens a session to discover the models.** The probe's
+  session announces them before any conversation, and the conversation's own
+  session afterwards, so the picker lists the same values the VS Code Model
+  control lists without an agent process started just to ask. The
+  `agentCatalogue.modelOptions()` projection this ADR rejected is the source
+  now, precisely because the terminal probes.
+- **A connection is a plan, displayed.** Picking an Agent Profile that
+  announces a connection method asks the controller to connect it. An
+  agent-handled method is run by the package; a terminal method's plan is
+  painted in the conversation panel with the exact command to copy, and
+  nothing in the terminal ever runs it.
+
+What the reader displays is unchanged: the picker lists only the values the
+answering agent announces, a value the agent did not adopt stays a visible
+`model: <label> refused` segment beside the Agent Profile, an agent that
+announces no model still says so, and the picker's keys and their behaviour
+are untouched.
 
 ## What this amends in ADR 0033
 
@@ -114,7 +152,9 @@ nothing here replaces the environment escape hatches. Everything else in ADR
   with a fake responder. Nothing new is verified on a real terminal, and the
   real Copilot run that selects `gpt-6-luna` and answers a question about the
   Step stays manual (ticket #266).
-- **The terminal keeps no model memory across sessions.** A dead transport
+- **The terminal kept no model memory across sessions** — superseded by the
+  spec #383 update above, which remembers it per Agent Profile. A dead
+  transport
   relaunches the Agent Profile with the agent's own default model, and a new
   reading starts from that default again: nothing of the previous choice
   survives, unlike the panel, which remembers it per Agent Profile (ADR 0033).

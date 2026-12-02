@@ -1,13 +1,9 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-  commandExists,
-  createAcpStepChatResponder,
-  type AcpAgentProfile
-} from "codetour-agent-management";
+import { createAcpStepChatResponder } from "codetour-agent-management";
 import {
   BINARY_NOT_DISPLAYABLE,
   FILE_NOT_FOUND,
@@ -17,8 +13,9 @@ import {
 import { resolveReadonlyStepContext } from "./stepContext";
 import {
   buildStepChatContext,
+  createTerminalAgentController,
   NO_AGENT_INSTALLED_MESSAGE,
-  openTerminalChat
+  terminalAgentProfiles
 } from "./stepChatSupport";
 
 // The fake ACP agent is the package's test helper: its build compiles it next
@@ -28,88 +25,92 @@ const fakeAgent = path.join(
   "fakeAcpAgent.js"
 );
 
-function profile(name: string, command: string): AcpAgentProfile {
-  return { name, entry: { command, cwd: process.cwd() } };
-}
-
-test("only the installed Agent Profiles reach the session's responder", async () => {
-  const profiles = [profile("Vibe", "vibe-acp"), profile("Copilot", "copilot")];
-  let disposed = 0;
-  let received: AcpAgentProfile[] = [];
-  const session = openTerminalChat(process.cwd(), {
-    profiles,
-    exists: command => command === "copilot",
-    createResponder: candidates => {
-      received = candidates;
-      return {
-        answer: () => "answer",
-        dispose: async () => {
-          disposed += 1;
-        }
-      };
-    }
-  });
-  // The missing profile never becomes a candidate of the failover policy.
-  assert.deepEqual(received.map(candidate => candidate.name), ["Copilot"]);
-  assert.equal(session.profile?.name, "Copilot");
-  assert.equal(await session.responder?.answer({
-    question: "q", context: { available: false, description: "" }, history: [],
-    workspaceRoot: process.cwd()
-  }), "answer");
-  await session.dispose();
-  assert.equal(disposed, 1);
-
-  const none = openTerminalChat(process.cwd(), {
-    profiles, exists: () => false
-  });
-  assert.equal(none.responder, undefined);
-  await none.dispose();
-});
-
-test("the session's responder failovers between the installed Agent Profiles by default", async () => {
-  // The default responder is the terminal's ordered failover, over the
-  // installed candidates in the catalogue's rank order.
-  const session = openTerminalChat(process.cwd(), {
-    profiles: [profile("Vibe", "vibe-acp")],
-    exists: () => true,
-    createResponder: undefined
-  });
-  assert.ok(session.responder);
-  assert.equal(session.profile?.name, "Vibe");
-  await session.dispose();
-});
-
-test("an explicit ACP command overrides the installed Agent Profiles", () => {
-  let received: AcpAgentProfile[] = [];
-  const session = openTerminalChat(process.cwd(), {
-    env: { CODETOUR_ACP_COMMAND: "/opt/agent", CODETOUR_ACP_ARGS: "--stdio --flag" },
-    exists: () => true,
-    createResponder: profiles => {
-      received = profiles;
-      return { answer: () => "ok" };
-    }
-  });
-  assert.deepEqual(received.map(candidate => candidate.entry.command), ["/opt/agent"]);
-  assert.equal(session.profile?.name, "custom");
-  assert.equal(session.profile?.entry.command, "/opt/agent");
-  assert.deepEqual(session.profile?.entry.args, ["--stdio", "--flag"]);
-});
-
-test("a command is found only when it is an executable on PATH", {
-  skip: process.platform === "win32"
-}, () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-path-"));
+test("the terminal's controller probes the catalogue instead of trusting PATH", { timeout: 60_000 }, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-probe-"));
   try {
-    const executable = path.join(directory, "codetour-agent");
-    writeFileSync(executable, "#!/bin/sh\nexit 0\n");
-    chmodSync(executable, 0o755);
-    assert.equal(commandExists("codetour-agent", { PATH: directory }), true);
-    assert.equal(commandExists("codetour-agent", { PATH: "/nonexistent" }), false);
-    assert.equal(commandExists(executable, { PATH: "" }), true);
-    assert.equal(commandExists("codetour-missing-agent", { PATH: directory }), false);
+    // Copilot answers the Agent Probe; Vibe's command is not on this machine.
+    // Availability is established by speaking ACP, not by the executable
+    // being present: the catalogue is the same one VS Code probes.
+    const controller = createTerminalAgentController(directory, {
+      profiles: [
+        { name: "Vibe", rank: 1, entry: cwd => ({ command: path.join(directory, "absent-vibe"), cwd }) },
+        {
+          name: "Copilot",
+          rank: 0,
+          entry: cwd => ({
+            command: process.execPath,
+            args: [fakeAgent, path.join(directory, "agent.log")],
+            cwd
+          })
+        }
+      ]
+    });
+    try {
+      await controller.open();
+      const state = controller.state();
+      assert.equal(state.settled, true, "the initial probe settled");
+      assert.equal(state.unavailable, false);
+      assert.deepEqual(
+        state.agents.map(agent => [agent.name, agent.state, agent.selected]),
+        [["Copilot", "available", true], ["Vibe", "not-installed", false]]
+      );
+      // The probe really spoke ACP to the answering profile.
+      const probed = readFileSync(path.join(directory, "agent.log"), "utf8");
+      assert.match(probed, /"method":"initialize"/);
+      assert.match(probed, /"method":"session\/new"/);
+    } finally {
+      await controller.dispose();
+    }
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+});
+
+test("an explicit ACP command replaces the catalogue behind the controller", { timeout: 60_000 }, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-acp-env-"));
+  const log = path.join(directory, "agent.log");
+  const env = {
+    CODETOUR_ACP_COMMAND: process.execPath,
+    CODETOUR_ACP_ARGS: [fakeAgent, log].join(" ")
+  };
+  try {
+    // `CODETOUR_ACP_COMMAND` (and its args) is the one explicit Agent Profile:
+    // a reader who names an agent keeps it, whatever the catalogue says.
+    const profiles = terminalAgentProfiles(env);
+    assert.deepEqual(profiles.map(profile => [profile.name, profile.rank]), [["custom", 0]]);
+    assert.deepEqual(profiles[0].entry(directory), {
+      command: process.execPath,
+      args: [fakeAgent, log],
+      cwd: directory
+    });
+
+    // And the controller the terminal composes runs that command for real.
+    const controller = createTerminalAgentController(directory, { env });
+    try {
+      await controller.open();
+      assert.deepEqual(
+        controller.state().agents.map(agent => [agent.name, agent.state, agent.selected]),
+        [["custom", "available", true]]
+      );
+    } finally {
+      await controller.dispose();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("CODETOUR_ACP_PROVIDER restricts the catalogue by name, as it always did", () => {
+  // The filter is the same case-insensitive substring match as before.
+  const profiles = terminalAgentProfiles({ CODETOUR_ACP_PROVIDER: "codex" });
+  assert.deepEqual(profiles.map(profile => profile.name), ["Codex"]);
+  // An unmatched filter leaves nothing to run, exactly like the old list.
+  assert.deepEqual(terminalAgentProfiles({ CODETOUR_ACP_PROVIDER: "nowhere" }), []);
+  // Without it, the whole versioned catalogue is the terminal's catalogue.
+  assert.deepEqual(
+    terminalAgentProfiles({}).map(profile => profile.name),
+    ["Copilot", "Vibe", "Pi", "Codex", "Claude Code"]
+  );
 });
 
 const BASE_REF = "a".repeat(40);
@@ -529,90 +530,4 @@ test("the no-agent explanation spells the catalogue in its rank order", () => {
     NO_AGENT_INSTALLED_MESSAGE,
     "No ACP agent is installed (Copilot, Vibe, Pi, Codex or Claude Code)."
   );
-});
-
-/** The model option the fake agent announces, as the reader's picker lists it (ADR 0033). */
-const announcedModelOptions = {
-  optionId: "model",
-  value: "smart",
-  values: [
-    { value: "fast", name: "Fast" },
-    { value: "balanced", name: "Balanced" },
-    { value: "smart", name: "Smart" }
-  ]
-};
-
-test("the terminal's responder announces the models its agent offers and applies the choice", {
-  timeout: 60_000
-}, async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-model-"));
-  try {
-    const session = openTerminalChat(directory, {
-      profiles: [{
-        name: "Copilot",
-        entry: {
-          command: process.execPath,
-          args: [fakeAgent, path.join(directory, "agent.log"), "model-option"],
-          cwd: directory
-        }
-      }],
-      exists: () => true
-    });
-    const responder = session.responder;
-    assert.ok(responder);
-    // No session yet: the agent announced nothing, and the picker must not
-    // invent a list before the handshake.
-    assert.equal(responder.model?.(), undefined);
-    await responder.answer({
-      question: "Which model?",
-      context: { available: true, path: "a.ts", code: "const a = 1;", description: "Step" },
-      history: [],
-      workspaceRoot: directory
-    });
-    // The open session announced its model option, groups flattened: exactly
-    // the values ticket #266 lists in the terminal.
-    assert.deepEqual(responder.model?.(), announcedModelOptions);
-    // The reader's choice reaches the agent, and its confirmation is what the
-    // responder reports back.
-    await responder.selectModel?.("fast");
-    assert.equal(responder.model?.()?.value, "fast");
-    assert.deepEqual(responder.identity?.(), { agent: "Copilot", model: "fast", effective: true });
-    await session.dispose();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a refused model keeps the agent's own value on the terminal's responder", {
-  timeout: 60_000
-}, async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-model-refused-"));
-  try {
-    const session = openTerminalChat(directory, {
-      profiles: [{
-        name: "Copilot",
-        entry: {
-          command: process.execPath,
-          args: [fakeAgent, path.join(directory, "agent.log"), "model-refused"],
-          cwd: directory
-        }
-      }],
-      exists: () => true
-    });
-    const responder = session.responder;
-    assert.ok(responder);
-    await responder.answer({
-      question: "Which model?",
-      context: { available: true, path: "a.ts", code: "const a = 1;", description: "Step" },
-      history: [],
-      workspaceRoot: directory
-    });
-    await responder.selectModel?.("fast");
-    // The agent kept its own model: the reader's readback sees no adoption,
-    // which is what turns a refusal into its visible warning.
-    assert.equal(responder.model?.()?.value, "smart");
-    await session.dispose();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
 });

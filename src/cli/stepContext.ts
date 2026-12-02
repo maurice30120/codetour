@@ -10,6 +10,7 @@ import {
   type StepContextDiffSide
 } from "../core/stepContextDiff";
 import type { CodeTour, CodeTourStep } from "../store";
+import { resolveStepAnchor, sourceLineCount } from "../core/stepContextWindow";
 import {
   classifyStepContextTarget,
   type StepContextTargetContent,
@@ -25,6 +26,7 @@ export interface ReadonlyStepContext {
   // The whole displayed source, when there is one: the Step Context Window
   // a question is built from never depends on the display's narrowing.
   source?: string;
+  anchorLine?: number;
   diagnostic?: string;
   // The comparison a diff step declares, with the commits and paths it
   // displays and sends — set whether the diff resolved or not, so the agent
@@ -166,26 +168,17 @@ function targetPath(root: string, step: CodeTourStep): string | undefined {
   return undefined;
 }
 
-function contextForCode(source: string, step: CodeTourStep): string {
-  const lines = source.split(/\r?\n/);
-  if (!lines.length) return source;
-  let line = step.line;
-  if (step.selection) line = step.selection.start.line;
-  if (line === undefined && step.pattern) {
-    try {
-      const match = new RegExp(step.pattern, "m").exec(source);
-      if (match) line = source.slice(0, match.index).split("\n").length;
-    } catch {
-      // Keep the file readable even with an invalid or unmatched pattern.
-    }
-  }
-  if (line === undefined) return source;
-  const start = Math.max(0, line - 1 - CONTEXT_LINES);
-  const end = Math.min(lines.length,
-    (step.selection ? step.selection.end.line : line) + CONTEXT_LINES);
-  return lines.slice(start, end)
-    .map((text, index) => String(start + index + 1).padStart(5, " ") + "  " + text)
+function contextForCode(source: string, step: CodeTourStep) {
+  const total = sourceLineCount(source, step);
+  const { range, diagnostic } = resolveStepAnchor(source, step, total);
+  if (!range) return { text: source, diagnostic };
+
+  const start = Math.max(0, range.start - 1 - CONTEXT_LINES);
+  const end = Math.min(total, range.end + CONTEXT_LINES);
+  const text = source.split(/\r?\n/).slice(start, end)
+    .map((line, index) => String(start + index + 1).padStart(5, " ") + "  " + line)
     .join("\n");
+  return { text, anchorLine: range.start, diagnostic };
 }
 
 /**
@@ -284,7 +277,7 @@ function toReadonlyStepContext(
       return {
         kind: "code",
         label: resolution.label,
-        text: contextForCode(resolution.text ?? "", step),
+        ...contextForCode(resolution.text ?? "", step),
         source: resolution.text,
         ...(resolution.provenance ? { provenance: resolution.provenance } : {})
       };

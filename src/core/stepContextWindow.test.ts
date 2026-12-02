@@ -149,6 +149,11 @@ test("the header counts the file's lines as the host reports them, not the final
   });
   assert.equal(rows(window.text)[0], "src/file.ts:1-20 (total 20 lines)");
   assert.equal(rows(window.text).length, 21);
+  const trailingAnchor = { line: 21 };
+  const anchored = stepContextWindow({ source: text, anchors: trailingAnchor,
+    lineCount: sourceLineCount(text, trailingAnchor) });
+  assert.equal(anchored.diagnostic, undefined);
+  assert.equal(rows(anchored.text).pop(), "   21  ");
 });
 
 test("a path-less context (embedded content) keeps the header's range and total", () => {

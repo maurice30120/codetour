@@ -23,6 +23,8 @@ import {
 } from "vscode";
 import { clearMermaidRenderCache } from "codetour-description-renderer";
 import { CONTENT_URI, SMALL_ICON_URL } from "../constants";
+import { classifyStepContextTarget } from "../core/stepContextTarget";
+import { resolveStepAnchor } from "../core/stepContextWindow";
 import { CodeTour, CodeTourStep, store } from "../store";
 import { initializeStorage } from "../store/storage";
 import {
@@ -251,7 +253,9 @@ async function renderCurrentStep() {
     : await getStepFileUri(step, workspaceRoot, currentTour.ref);
   let unavailableFile = false;
   let document: TextDocument | undefined;
-  let line = step.line
+  let anchorStartLine: number | undefined;
+  let anchorDiagnostic: string | undefined;
+  let line = step.line !== undefined
     ? step.line - 1
     : step.selection
     ? step.selection.end.line - 1
@@ -292,30 +296,35 @@ async function renderCurrentStep() {
   }
   if (version !== renderVersion || !store.activeTour || !controller) return;
 
-  if (step.file && !unavailableFile && line === undefined) {
-    const stepPattern = step.pattern || getActiveStepMarker();
-    if (stepPattern) {
-      try {
-        document = document || await workspace.openTextDocument(uri);
-        const match = document.getText().match(new RegExp(stepPattern, "m"));
-        if (match) {
-          line = document.positionAt(match.index!).line;
-        }
-      } catch (error) {
-        if (!isWebviewPlayback()) {
-          throw error;
-        }
-        if (version !== renderVersion || !store.activeTour) {
-          return;
-        }
-        // In webview mode a missing pattern host keeps the step readable in
-        // the panel instead of breaking the render.
-        markUnavailableFile();
+  const hasCodeAnchor = step.file !== undefined || step.uri !== undefined || step.contents !== undefined;
+  const marker = step.file && line === undefined && step.pattern === undefined
+    ? getActiveStepMarker()
+    : undefined;
+  if (hasCodeAnchor && !unavailableFile && (line !== undefined || step.pattern !== undefined || marker)) {
+    try {
+      document = document || await workspace.openTextDocument(uri);
+    } catch (error) {
+      if (!isWebviewPlayback()) {
+        throw error;
+      }
+      if (version !== renderVersion || !store.activeTour) return;
+      markUnavailableFile();
+    }
+    if (version !== renderVersion || !store.activeTour) return;
+    if (document && !unavailableFile) {
+      const source = document.getText();
+      const target = classifyStepContextTarget(step, { read: () => source });
+      if (diff || target.kind === "code") {
+        const anchor = resolveStepAnchor(source, marker ? { pattern: marker } : step);
+        anchorStartLine = anchor.range && anchor.range.start - 1;
+        line = anchor.range && anchor.range.end - 1;
+        if (!marker && !diff) anchorDiagnostic = anchor.diagnostic;
+      } else {
+        anchorDiagnostic = target.diagnostic;
       }
     }
   }
 
-  const hasCodeAnchor = step.file !== undefined || step.uri !== undefined || step.contents !== undefined;
   const hasSourceAnchor = line !== undefined && hasCodeAnchor && !unavailableFile;
   if (line === undefined) {
     // The step doesn't have a discoverable line number and so
@@ -335,9 +344,9 @@ async function renderCurrentStep() {
     // to the 0-based positions that
     // VS Code's editor uses.
     selection = new Selection(
-      step.selection.start.line - 1,
+      anchorStartLine ?? step.selection.start.line - 1,
       step.selection.start.character - 1,
-      step.selection.end.line - 1,
+      line,
       step.selection.end.character - 1
     );
   } else {
@@ -389,6 +398,9 @@ async function renderCurrentStep() {
     }
   }
   if (version !== renderVersion || !store.activeTour) return;
+  if (!unavailableFile && anchorDiagnostic) {
+    void window.showWarningMessage(`CodeTour: ${anchorDiagnostic}`);
+  }
 
   if (isWebviewPlayback()) {
     // The description lives only in the expanded view; code keeps its logo.
@@ -409,7 +421,7 @@ async function renderCurrentStep() {
       workspace.getConfiguration("codetour", uri).get("commentPosition", "above") === "above"
     ) {
       document = document || await workspace.openTextDocument(uri);
-      const startLine = step.selection ? step.selection.start.line - 1 : line!;
+      const startLine = anchorStartLine ?? line;
       const commentLine = getCommentLineAbove(startLine, document);
       commentRange = new Range(commentLine, 0, commentLine, 0);
     }

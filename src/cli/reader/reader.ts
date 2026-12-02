@@ -268,7 +268,9 @@ class TerminalReader implements TourReader {
         agent,
         suggestions,
         exchanges,
-        responding
+        responding,
+        connectionNotice: this.conversation.connectionNotice,
+        hasInstalledAgent: this.conversation.agentNames.length > 0
       },
       composer: this.composer(conversation, suggestions),
       picker: this.pickerView(agent),
@@ -279,7 +281,7 @@ class TerminalReader implements TourReader {
         speechWarning: narrationState.warning,
         canOpenInVsCode: this.openInVsCode !== undefined,
         canSelectModel: this.conversation.canSelectModel && !this.conversation.hasAnswerInFlight,
-        canSelectAgent: this.conversation.agentNames.length > 0 && !this.conversation.hasAnswerInFlight,
+        canSelectAgent: this.canOpenAgentPicker,
         openWarning: this.openWarning,
         modelWarning: this.modelWarning?.message,
         agent,
@@ -358,9 +360,15 @@ class TerminalReader implements TourReader {
       pageRows: Math.max(1, this.stepViewportRows),
       canOpenInVsCode: this.openInVsCode !== undefined,
       canSelectModel: this.conversation.canSelectModel && !this.conversation.hasAnswerInFlight,
-      canSelectAgent: this.conversation.agentNames.length > 0 && !this.conversation.hasAnswerInFlight,
-      pickerOpen: this.picker !== undefined
+      canSelectAgent: this.canOpenAgentPicker,
+      pickerOpen: this.picker !== undefined,
+      canRefreshAgents: this.picker?.kind === "agent" && this.conversation.canRefreshAgents
     }, event);
+  }
+
+  private get canOpenAgentPicker(): boolean {
+    return !this.conversation.hasAnswerInFlight &&
+      (this.conversation.agentNames.length > 0 || this.conversation.canRefreshAgents);
   }
 
   resize(columns: number, rows: number): ReaderViewModel {
@@ -464,9 +472,19 @@ class TerminalReader implements TourReader {
           kind: "agent",
           selected: Math.max(0, this.conversation.agentNames.indexOf(this.conversation.agentIdentity?.agent ?? ""))
         };
+        // Opening the selector verifies the profiles the initial probe left
+        // unverified, once: the choice is made among the same candidates as
+        // in VS Code (ADR 0033).
+        void this.conversation.settle()?.then(
+          () => this.notify(),
+          () => this.notify()
+        );
         break;
       case "picker-move":
         this.movePicker(action.delta);
+        break;
+      case "refresh-agents":
+        void this.conversation.refreshAgents()?.then(() => this.notify(), () => this.notify());
         break;
       case "picker-accept":
         this.acceptPicker();
@@ -557,7 +575,8 @@ class TerminalReader implements TourReader {
       // session never stops on the Step the reader reached (ADR 0043).
       const context = this.resolveStepContext(this.root, this.tour, step);
       const anchor = step.file || step.uri || step.directory || step.view || "";
-      const target = anchor ? anchor + (step.line ? ":" + step.line : "") : "";
+      const line = context.anchorLine ?? step.line;
+      const target = anchor ? anchor + (line ? ":" + line : "") : "";
       this.painted = {
         tourTitle: this.tour.title,
         stepCount: { index: this.current, count: this.tour.steps.length },
@@ -569,7 +588,7 @@ class TerminalReader implements TourReader {
         stepTitle: step.title || "Step " + (this.current + 1),
         descriptionHtml,
         source: this.sourceSection(context),
-        note: context.note
+        note: context.kind === "code" ? context.diagnostic : context.note
       };
       // The scroller is the Step box: every Step paints from the top, unless
       // this is the resize render that owns a scroll restoration (ADR 0022).
@@ -671,7 +690,7 @@ class TerminalReader implements TourReader {
       : responding
         ? "answer streaming · q stop"
         : !hasResponder
-          ? "no agent on PATH"
+          ? this.conversation.agentNames.length ? "no agent ready · h agents" : "no agent on PATH"
           : suggestions.length
             ? "a ask · 1-" + Math.min(4, suggestions.length) + " suggestion"
             : "a ask";
@@ -709,7 +728,9 @@ class TerminalReader implements TourReader {
         items: names.map(name => ({ label: name, effective: Boolean(agent?.effective && name === agent.agent) })),
         selected: this.pickerIndex(names.length),
         notice: undefined,
-        hint: " ↑/↓ move · enter choose · esc cancel"
+        hint: this.conversation.canRefreshAgents
+          ? " ↑/↓ move · enter choose · r refresh · esc cancel"
+          : " ↑/↓ move · enter choose · esc cancel"
       };
     }
     const announced = this.conversation.announcedModel;
@@ -732,8 +753,9 @@ class TerminalReader implements TourReader {
 
   /**
    * Opens the model picker on the model the agent confirms (ticket #266).
-   * Nothing is started here: the list is what an open session announced, and
-   * before any session the overlay says so rather than inventing values.
+   * Nothing is started here: the list is what the answering Agent Profile
+   * announced, and while nothing is announced the overlay waits for the probe
+   * to settle and says so rather than inventing values.
    */
   private openModelPicker(): void {
     const announced = this.conversation.announcedModel;
@@ -743,7 +765,7 @@ class TerminalReader implements TourReader {
     const picker = { kind: "model" as const, selected: Math.max(0, effective), notice: undefined as string | undefined };
     this.picker = picker;
     if (announced || this.conversation.agentIdentity?.effective) return;
-    const preparation = this.conversation.prepareModels();
+    const preparation = this.conversation.settle();
     if (!preparation) return;
     picker.notice = "connecting to the agent…";
     void preparation.then(
@@ -786,13 +808,20 @@ class TerminalReader implements TourReader {
       const name = names[this.pickerIndex(names.length)];
       this.picker = undefined;
       this.modelWarning = undefined;
-      if (name) void this.conversation.selectAgent(name)?.catch((error: unknown) => {
-        this.modelWarning = {
-          message: "agent: " + (error instanceof Error ? error.message : String(error)),
-          confirmed: this.conversation.announcedModel?.value
-        };
-        this.notify();
-      });
+      if (name) {
+        // The request connects a profile that needs it: re-read the port once
+        // it settled, so a command the reader must run is painted.
+        void Promise.resolve(this.conversation.selectAgent(name)).then(
+          () => this.notify(),
+          (error: unknown) => {
+            this.modelWarning = {
+              message: "agent: " + (error instanceof Error ? error.message : String(error)),
+              confirmed: this.conversation.announcedModel?.value
+            };
+            this.notify();
+          }
+        );
+      }
       return;
     }
     const values = this.announcedModels();

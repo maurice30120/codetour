@@ -40,6 +40,7 @@ export interface ReaderKeyState {
    * key until it closes (ticket #266).
    */
   pickerOpen: boolean;
+  canRefreshAgents?: boolean;
 }
 
 export type ReaderKeyAction =
@@ -53,6 +54,7 @@ export type ReaderKeyAction =
   | { type: "open-in-vscode" }
   | { type: "open-model-picker" }
   | { type: "open-agent-picker" }
+  | { type: "refresh-agents" }
   | { type: "picker-move"; delta: number }
   | { type: "picker-accept" }
   | { type: "picker-cancel" }
@@ -75,6 +77,7 @@ export function translateKey(state: ReaderKeyState, event: ReaderKeyEvent): Read
   // unhandled — Ctrl+C must still reach the terminal.
   if (state.pickerOpen) {
     if (event.ctrl || event.meta || event.alt) return { type: "unhandled" };
+    if (event.key === "r" && state.canRefreshAgents) return { type: "refresh-agents" };
     if (event.key === "ArrowDown" || event.key === "j") {
       return { type: "picker-move", delta: 1 };
     }

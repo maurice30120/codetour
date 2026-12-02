@@ -8,6 +8,7 @@ import type {
 } from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
+import { resolveReadonlyStepContext } from "../stepContext";
 import type { ConversationResponder, DescriptionRenderer, StepContextResolver } from "./collaborators";
 import { createReader, type TourReader } from "./reader";
 import type { ReaderViewModel } from "./viewModel";
@@ -915,27 +916,26 @@ test("Enter submits the trimmed question, exits ask mode and dispatches it", asy
   assert.equal(done.conversation.exchanges[0].answer, "Fake answer");
 });
 
-test("a degraded Step Context leaves its diagnostic on the exchange the reader paints", async () => {
+test("an unresolved anchor is shown before a question and the agent gets the same diagnostic", async () => {
   const responder = new FakeResponder();
+  const diagnostic = "The anchor was not found; the whole file is sent.";
   const { reader, descriptions } = harness(
-    [{ title: "Only", description: "Hello", file: "src/a.ts", pattern: "nowhere" }],
-    { responder, context: () => ({ kind: "code", label: "src/a.ts", text: "line" }) }
+    [{ title: "Only", description: "Hello", file: "src/a.ts", contents: "line", pattern: "nowhere" }],
+    { responder, context: resolveReadonlyStepContext }
   );
   const opening = reader.open();
   descriptions.commit(0, "<p>only</p>");
   await opening;
+  assert.equal(reader.getState().note, diagnostic);
+  assert.deepEqual(reader.getState().source?.lines, ["line"]);
+  assert.equal(responder.requests.length, 0);
 
   await reader.ask("why?");
 
-  // The anchor matched nothing, so the whole file was sent: the exchange the
-  // reader paints carries the same diagnostic the prompt reports (ADR 0043).
-  assert.equal(
-    reader.getState().conversation.exchanges[0].contextDiagnostic,
-    "The anchor was not found; the whole file is sent."
-  );
+  assert.equal(reader.getState().conversation.exchanges[0].contextDiagnostic, diagnostic);
   const context = responder.requests[0].context;
   assert.ok(context.available && !("diff" in context));
-  assert.equal(context.diagnostic, "The anchor was not found; the whole file is sent.");
+  assert.equal(context.diagnostic, diagnostic);
 });
 
 test("suggestion keys ask the matching suggestion when it exists", async () => {

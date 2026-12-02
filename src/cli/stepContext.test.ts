@@ -177,6 +177,21 @@ test("a step without a target presents no code", () => {
   assert.deepEqual(context, { kind: "none" });
 });
 
+test("the terminal preview and prompt clamp the same anchor past the end of a file", () => {
+  const tour: CodeTour = { id: "t", title: "T", steps: [] };
+  const step = { description: "The anchor is past the end.",
+    contents: Array.from({ length: 140 }, (_, index) => `Line ${index + 1}`).join("\n"),
+    line: 200 };
+  const displayed = resolveReadonlyStepContext(process.cwd(), tour, step);
+  assert.equal(displayed.text?.split("\n").length, 6);
+  assert.match(displayed.text ?? "", /140  Line 140$/);
+  assert.match(displayed.diagnostic ?? "", /line 140 is used/);
+  const prompt = buildStepChatContext(step, displayed);
+  assert.ok(prompt.available && "code" in prompt);
+  assert.equal(prompt.diagnostic, displayed.diagnostic);
+  assert.match(prompt.code ?? "", /41-140 \(total 140 lines\)/);
+});
+
 test("embedded contents is a file with the same anchors and embedded-content provenance", () => {
   const context = resolveReadonlyStepContext(process.cwd(),
     { id: "t", title: "T", steps: [] }, {

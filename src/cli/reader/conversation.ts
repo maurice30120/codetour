@@ -36,8 +36,23 @@ export class TourStepConversation {
     }
   }
 
+  /**
+   * Whether an Agent Profile can answer questions. A wired responder whose
+   * probe settled with nothing installed leaves the reader without one: the
+   * panel then explains itself instead of offering a conversation nobody
+   * serves (spec #93).
+   */
   get hasResponder(): boolean {
-    return this.options.responder !== undefined;
+    return this.options.responder !== undefined && !this.options.responder.unavailable?.();
+  }
+
+  /**
+   * The connection the reader must run itself, with the exact command to
+   * copy: the plan a terminal method declared, or the failure of the reader's
+   * own request. Undefined when there is nothing to do.
+   */
+  get connectionNotice(): string | undefined {
+    return this.options.responder?.notice?.();
   }
 
   /**
@@ -51,9 +66,10 @@ export class TourStepConversation {
 
   /**
    * The model selector the answering agent announces right now, with the model
-   * it confirms: undefined until a session announces one, so the model picker
-   * never lists values no agent offered (ADR 0033, ticket #266). It travels
-   * through the store, the conversation's owner, exactly like the identity.
+   * it confirms: undefined until the answering Agent Profile announces one, so
+   * the model picker never lists values no agent offered (ADR 0033, ticket
+   * #266). It travels through the store, the conversation's owner, exactly
+   * like the identity.
    */
   get announcedModel(): AcpModelSelector | undefined {
     return this.store.model();
@@ -68,6 +84,14 @@ export class TourStepConversation {
     return this.options.responder?.agentNames ?? [];
   }
 
+  get canRefreshAgents(): boolean {
+    return this.options.responder?.refreshAgents !== undefined;
+  }
+
+  refreshAgents(): Promise<void> | undefined {
+    return this.options.responder?.refreshAgents?.();
+  }
+
   get hasAnswerInFlight(): boolean {
     return this.store.hasAnswerInFlight();
   }
@@ -76,8 +100,13 @@ export class TourStepConversation {
     return this.options.responder?.selectAgent?.(name);
   }
 
-  prepareModels(): Promise<void> | undefined {
-    return this.options.responder?.prepareModels?.();
+  /**
+   * Settles the agent state the pickers list: the profiles' availability and
+   * the models the answering one announces. Undefined when the responder has
+   * nothing to settle (an injected fake).
+   */
+  settle(): Promise<void> | undefined {
+    return this.options.responder?.settle?.();
   }
 
   /**

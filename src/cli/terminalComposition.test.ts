@@ -1,26 +1,25 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AcpModelSelector } from "codetour-agent-management";
-import type { StepChatResponder } from "codetour-agent-management";
+import type { AgentProfile } from "codetour-agent-management";
 import type { CodeTour } from "../store";
 import { loadTour } from "../store/tourSchema";
 import { NarrationController } from "./narration/NarrationController";
 import type { NarrationEngine } from "./narration/SystemSpeech";
 import type { ConversationResponder } from "./reader/collaborators";
 import { createReader, type TourReader } from "./reader/reader";
-import { openTerminalChat, type TerminalChatSession } from "./stepChatSupport";
-import { composeConversationResponder } from "./terminal";
+import { composeConversationResponder, composeTerminalReader } from "./terminal";
+import { createTerminalAgentController } from "./stepChatSupport";
 
 /**
- * The composition root's adaptation of the terminal's Step Chat responder to
- * the reader's `ConversationResponder` port (spec #93, ticket #266 review):
- * the model picker must exist exactly when the answering agent accepts a model
- * change, a decision taken here — in the composition the CLI entry point
- * performs — and nowhere else. Faked at the transport seam: no agent process,
- * no PTY.
+ * The composition root's adaptation of the Agent Controller to the reader's
+ * `ConversationResponder` port (spec #93, spec #383): the terminal drives the
+ * same controller as the VS Code panel, so the picker, the status line and the
+ * model display read the controller's state and its events, and a terminal
+ * connection plan is displayed rather than run. Faked at the transport seam:
+ * the deterministic fake ACP agent, no PTY.
  */
 
 const tour: CodeTour = loadTour(
@@ -31,15 +30,12 @@ const tour: CodeTour = loadTour(
   "file:///repo/.tours/composition.tour"
 );
 
-/** The selector an open session announces. */
-const selector: AcpModelSelector = {
-  optionId: "model",
-  value: "smart",
-  values: [
-    { value: "fast", name: "Fast" },
-    { value: "smart", name: "Smart" }
-  ]
-};
+// The fake ACP agent is the package's test helper: its build compiles it next
+// to the package entry point, so the test launches the built script.
+const fakeAgent = path.join(
+  path.dirname(require.resolve("codetour-agent-management")),
+  "fakeAcpAgent.js"
+);
 
 /** The engine fake the narration controller composes over, like the reader suite's. */
 class MuteSpeechEngine implements NarrationEngine {
@@ -48,19 +44,39 @@ class MuteSpeechEngine implements NarrationEngine {
   async speak(): Promise<void> {}
 }
 
-function chatSession(responder?: StepChatResponder): TerminalChatSession {
+/** The `CODETOUR_ACP_COMMAND` escape hatch pointed at the fake agent, as a reader would set it. */
+function fakeAgentEnv(logPath: string, behavior?: string): NodeJS.ProcessEnv {
   return {
-    profile: { name: "Copilot", entry: { command: "copilot", cwd: "/repo" } },
-    responder,
-    dispose: async () => undefined
+    ...process.env,
+    CODETOUR_ACP_COMMAND: process.execPath,
+    CODETOUR_ACP_ARGS: [fakeAgent, logPath, ...(behavior ? [behavior] : [])].join(" ")
+  };
+}
+
+/** One Agent Profile launched as the fake agent in the workspace under test. */
+function fakeProfile(
+  name: string,
+  rank: number,
+  root: string,
+  logPath: string,
+  behavior?: string
+): AgentProfile {
+  return {
+    name,
+    rank,
+    entry: cwd => ({
+      command: process.execPath,
+      args: [fakeAgent, logPath, ...(behavior ? [behavior] : [])],
+      cwd
+    })
   };
 }
 
 /** A reader over the port the composition produced, as the entry point builds it. */
-function readerOver(responder: ConversationResponder | undefined): TourReader {
+function readerOver(responder: ConversationResponder | undefined, root: string): TourReader {
   return createReader({
     tour,
-    root: "/repo",
+    root,
     speech: new NarrationController({ engine: new MuteSpeechEngine() }),
     descriptionRenderer: async () => "<p>rendered</p>",
     resolveStepContext: () => ({ kind: "none" }),
@@ -68,102 +84,283 @@ function readerOver(responder: ConversationResponder | undefined): TourReader {
   });
 }
 
-test("the composed responder exposes a model change when the answering agent accepts one", async () => {
-  const requested: string[] = [];
-  const port = composeConversationResponder(chatSession({
-    answer: () => "Fake answer",
-    identity: () => ({ agent: "Copilot", model: "smart", effective: true }),
-    model: () => selector,
-    selectModel: value => {
-      requested.push(value);
-    }
-  }));
-  assert.ok(port, "a session with a responder is adapted");
-  assert.deepEqual(port.model?.(), selector, "the announced selector travels unchanged");
-  await port.selectModel?.("fast");
-  assert.deepEqual(requested, ["fast"], "the request reaches the transport");
-  // The reader's `m` key and its hint exist exactly then (ticket #266).
-  const reader = readerOver(port);
-  await reader.open();
-  assert.ok(reader.wouldConsume({ key: "m" }), "the composed reader serves the picker");
-  assert.ok(reader.getState().status.hints.includes("m model"),
-    "and advertises the key: " + reader.getState().status.hints);
-  reader.pressKey({ key: "m" });
-  assert.equal(reader.getState().picker?.items.length, 2,
-    "the picker lists the announced models");
-  await reader.close();
-});
+/** The reader the whole composition root builds for one workspace. */
+function composedReader(root: string, env: NodeJS.ProcessEnv): TourReader {
+  return composeTerminalReader({ tour, root, columns: 120, rows: 30, env });
+}
 
-test("the reader can pick an installed agent and its model before sending a question", async () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-reader-agents-"));
-  const firstLog = path.join(root, "copilot.log");
-  const selectedLog = path.join(root, "pi.log");
-  const fakeAgent = path.join(
-    path.dirname(require.resolve("codetour-agent-management")),
-    "fakeAcpAgent.js"
-  );
-  const chat = openTerminalChat(root, {
-    profiles: [["Copilot", firstLog], ["Pi", selectedLog]].map(([name, log]) => ({
-      name,
-      entry: { command: process.execPath, args: [fakeAgent, log, "model-option"], cwd: root }
-    }))
-  });
-  const reader = createReader({
-    tour,
-    root,
-    speech: new NarrationController({ engine: new MuteSpeechEngine() }),
-    descriptionRenderer: async () => "<p>rendered</p>",
-    resolveStepContext: () => ({ kind: "none" }),
-    responder: composeConversationResponder(chat)
-  });
+async function waitUntil<T>(check: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const value = check();
+    if (value !== undefined) {
+      return value;
+    }
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for " + what);
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+interface FakeAgentLogRecord {
+  method: string;
+  params?: Record<string, unknown>;
+  outcome?: string;
+}
+
+function logMethods(logPath: string): string[] {
+  try {
+    return readFileSync(logPath, "utf8")
+      .split("\n")
+      .filter(line => line.trim().length > 0)
+      .map(line => (JSON.parse(line) as FakeAgentLogRecord).method);
+  } catch {
+    return [];
+  }
+}
+
+test("the composed reader probes the CODETOUR_ACP_COMMAND agent and lists the models it announces", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-composition-"));
+  const logPath = path.join(root, "agent.log");
+  const reader = composedReader(root, fakeAgentEnv(logPath, "model-option"));
   try {
     await reader.open();
-    assert.match(reader.getState().status.hints, /h agent · m model/);
-    reader.pressKey({ key: "h" });
-    assert.deepEqual(reader.getState().picker?.items.map(item => item.label), ["Copilot", "Pi"]);
-    reader.pressKey({ key: "ArrowDown" });
-    reader.pressKey({ key: "Enter" });
-    assert.equal(reader.getState().conversation.agent?.agent, "Pi");
-    assert.equal(existsSync(selectedLog), false);
+    // The probe runs behind the first paint: once it settles the reader names
+    // the profile the catalogue selected, not the first command on PATH.
+    const identity = await waitUntil(
+      () => reader.getState().conversation.agent,
+      "the probed agent to be named"
+    );
+    assert.deepEqual(identity, { agent: "custom", effective: false });
 
+    // The picker lists exactly the values the agent announced, groups
+    // flattened, with the model the agent confirms highlighted (ADR 0036).
     reader.pressKey({ key: "m" });
-    const deadline = Date.now() + 5_000;
-    while (!reader.getState().picker?.items.length && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    assert.deepEqual(reader.getState().picker?.items.map(item => item.label), ["Fast", "Balanced", "Smart"]);
-    assert.doesNotMatch(readFileSync(selectedLog, "utf8"), /session\/prompt/);
+    const picker = reader.getState().picker;
+    assert.ok(picker, "the model picker is open");
+    assert.deepEqual(picker.items, [
+      { label: "Fast", effective: false },
+      { label: "Balanced", effective: false },
+      { label: "Smart", effective: true }
+    ]);
+
+    // The choice is a request: it reaches the agent's next session, which
+    // opens on the remembered value (ADR 0033).
     reader.pressKey({ key: "ArrowUp" });
     reader.pressKey({ key: "Enter" });
     await reader.ask("Why?");
-    const log = readFileSync(selectedLog, "utf8");
-    assert.ok(log.includes("session/set_config_option"));
-    assert.ok(log.indexOf("session/set_config_option") < log.indexOf("session/prompt"));
+    const methods = logMethods(logPath);
+    assert.ok(methods.includes("session/set_config_option"), methods.join(","));
+    assert.ok(
+      methods.indexOf("session/set_config_option") < methods.indexOf("session/prompt"),
+      "the remembered model is applied before the question: " + methods.join(",")
+    );
     assert.equal(reader.getState().conversation.agent?.model, "balanced");
-    assert.equal(existsSync(firstLog), false);
+    assert.equal(reader.getState().conversation.agent?.effective, true);
   } finally {
     await reader.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
-test("an agent that manages its own model leaves the composed reader without a picker", async () => {
-  const port = composeConversationResponder(chatSession({
-    answer: () => "Fake answer",
-    identity: () => ({ agent: "Copilot", effective: true })
-  }));
-  assert.ok(port, "the session is still adapted: questions keep working");
-  assert.equal(port.selectModel, undefined,
-    "no model request is invented for an agent that accepts none");
-  assert.equal(port.model?.(), undefined);
-  // Through the real composition the reader's guard is reachable: `m` stays
-  // terminal-owned and the hint is never shown.
-  const reader = readerOver(port);
-  await reader.open();
-  assert.ok(!reader.wouldConsume({ key: "m" }), "the terminal keeps the key");
-  assert.ok(!reader.getState().status.hints.includes("m model"),
-    "no hint for a key the reader does not take: " + reader.getState().status.hints);
-  await reader.close();
-  // No installed Agent Profile at all: no responder, and no port either.
-  assert.equal(composeConversationResponder(chatSession()), undefined);
+test("a refused model keeps the agent's own value and says so on the status line", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-refused-"));
+  const logPath = path.join(root, "agent.log");
+  const reader = composedReader(root, fakeAgentEnv(logPath, "model-refused"));
+  try {
+    await reader.open();
+    await waitUntil(() => reader.getState().conversation.agent, "the probed agent");
+    await reader.ask("Why?");
+
+    reader.pressKey({ key: "m" });
+    // The picker opens on the model the agent confirms (Smart), one row up is
+    // the value the agent will refuse.
+    reader.pressKey({ key: "ArrowUp" });
+    reader.pressKey({ key: "Enter" });
+    // The agent kept its own model; the reader is told, next to the profile.
+    const refused = await waitUntil(
+      () => reader.getState().status.rightSegments.find(segment => segment.includes("refused")),
+      "the refused model"
+    );
+    assert.equal(refused, "model: Balanced refused");
+    assert.ok(
+      reader.getState().status.rightSegments.includes("custom · smart (effective)"),
+      reader.getState().status.rightSegments.join(" · ")
+    );
+  } finally {
+    await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("an agent that announces no model says so instead of inventing values", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-agent-managed-"));
+  const logPath = path.join(root, "agent.log");
+  const reader = composedReader(root, fakeAgentEnv(logPath));
+  try {
+    await reader.open();
+    await waitUntil(() => reader.getState().conversation.agent, "the probed agent");
+    reader.pressKey({ key: "m" });
+    // Before a session handshake the reader says the agent has not announced
+    // its models yet; after one, that the agent manages them itself.
+    const before = await waitUntil(
+      () => {
+        const notice = reader.getState().picker?.notice;
+        return notice && notice !== "connecting to the agent…" ? notice : undefined;
+      },
+      "the picker to report the agent's model state"
+    );
+    assert.deepEqual(reader.getState().picker?.items, []);
+    assert.equal(before, "the agent has not announced its models yet");
+    reader.pressKey({ key: "Escape" });
+    await reader.ask("Why?");
+    reader.pressKey({ key: "m" });
+    assert.equal(reader.getState().picker?.notice, "agent-managed model");
+  } finally {
+    await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("the reader picks an installed agent and its model before sending a question", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-reader-agents-"));
+  const copilotLog = path.join(root, "copilot.log");
+  const piLog = path.join(root, "pi.log");
+  const controller = createTerminalAgentController(root, {
+    profiles: [
+      fakeProfile("Copilot", 0, root, copilotLog, "model-option"),
+      fakeProfile("Pi", 1, root, piLog, "model-option")
+    ]
+  });
+  const responder = composeConversationResponder(controller, controller.openSession());
+  const reader = readerOver(responder, root);
+  try {
+    await controller.open();
+    await reader.open();
+    assert.match(reader.getState().status.hints, /h agent · m model/);
+    reader.pressKey({ key: "h" });
+    // Only the profiles installed here are listed, in rank order: the probe
+    // classified both, so the not-installed ones never appear.
+    assert.deepEqual(reader.getState().picker?.items.map(item => item.label), ["Copilot", "Pi"]);
+    reader.pressKey({ key: "ArrowDown" });
+    reader.pressKey({ key: "Enter" });
+    assert.equal(reader.getState().conversation.agent?.agent, "Pi");
+
+    reader.pressKey({ key: "m" });
+    // Opening the selector probed Pi, which is where its models come from.
+    const models = await waitUntil(
+      () => {
+        const items = reader.getState().picker?.items;
+        return items?.length ? items : undefined;
+      },
+      "the models Pi announces"
+    );
+    assert.deepEqual(models.map(item => item.label), ["Fast", "Balanced", "Smart"]);
+    assert.doesNotMatch(readFileSync(piLog, "utf8"), /session\/prompt/);
+    reader.pressKey({ key: "ArrowUp" });
+    reader.pressKey({ key: "Enter" });
+    await reader.ask("Why?");
+    const log = readFileSync(piLog, "utf8");
+    assert.ok(log.includes("session/set_config_option"));
+    assert.ok(log.indexOf("session/set_config_option") < log.indexOf("session/prompt"));
+    assert.equal(reader.getState().conversation.agent?.model, "balanced");
+    // The profile the reader left never answered.
+    assert.doesNotMatch(readFileSync(copilotLog, "utf8"), /session\/prompt/);
+  } finally {
+    await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("no installed Agent Profile leaves the composed reader without an agent", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-no-agent-"));
+  const reader = composedReader(root, {
+    ...process.env,
+    CODETOUR_ACP_COMMAND: path.join(root, "codetour-absent-agent.js")
+  });
+  try {
+    await reader.open();
+    // Nothing was found by the probe: the reader paints its no-agent
+    // guidance instead of an idle conversation nobody serves (spec #93).
+    const state = await waitUntil(
+      () => (reader.getState().conversation.hasResponder ? undefined : reader.getState()),
+      "the settled probe to report no agent"
+    );
+    assert.equal(state.conversation.meta, "no agent");
+    assert.equal(state.composer.mode, "unavailable");
+    assert.equal(state.composer.hint, "no agent on PATH");
+    reader.pressKey({ key: "h" });
+    assert.deepEqual(reader.getState().picker?.items, []);
+    assert.match(reader.getState().picker?.hint ?? "", /r refresh/);
+  } finally {
+    await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("a terminal connection plan is displayed with its exact command and never run", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-connect-"));
+  const logPath = path.join(root, "agent.log");
+  // The command the agent declares would leave this marker if anything ran it.
+  const commandDir = path.join(root, "bin");
+  mkdirSync(commandDir, { recursive: true });
+  const marker = path.join(root, "terminal-command-ran");
+  writeFileSync(path.join(commandDir, "codetour-fake-login"), `#!/bin/sh\ntouch "${marker}"\n`, {
+    mode: 0o755
+  });
+  writeFileSync(path.join(commandDir, "codetour-fake-login.cmd"), `echo ran > "${marker}"\r\n`);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${commandDir}${path.delimiter}${previousPath ?? ""}`;
+  const reader = composedReader(root, fakeAgentEnv(logPath, "auth-terminal"));
+  try {
+    await reader.open();
+    // The profile is installed but needs a connection: the reader may pick it.
+    await waitUntil(
+      () => (reader.wouldConsume({ key: "h" }) ? true : undefined),
+      "the probed catalogue to list its profile"
+    );
+    reader.pressKey({ key: "h" });
+    reader.pressKey({ key: "Enter" });
+
+    const notice = await waitUntil(
+      () => reader.getState().conversation.connectionNotice,
+      "the connection plan"
+    );
+    // The exact command, ready to copy, and nothing else: the terminal never
+    // runs a plan (ADR 0033, decision of spec #383).
+    assert.equal(notice, process.platform === "win32"
+      ? "To connect Fake agent sign in, run in PowerShell: [Environment]::SetEnvironmentVariable('CODETOUR_FAKE_AUTH', '1'); & 'codetour-fake-login' '--connect'"
+      : "To connect Fake agent sign in, run: env CODETOUR_FAKE_AUTH=1 codetour-fake-login --connect");
+    assert.equal(reader.getState().conversation.hasInstalledAgent, true);
+    assert.equal(existsSync(marker), false, "the terminal must never run a connection command");
+    // The connection re-probes the profile alone, and only that profile.
+    await waitUntil(
+      () => (logMethods(logPath).filter(method => method === "session/new").length >= 2 ? true : undefined),
+      "the profile to be probed again"
+    );
+    const probes = logMethods(logPath).filter(method => method === "session/new").length;
+    reader.pressKey({ key: "h" });
+    reader.pressKey({ key: "r" });
+    await waitUntil(
+      () => (logMethods(logPath).filter(method => method === "session/new").length > probes ? true : undefined),
+      "the reader to refresh an already verified profile"
+    );
+  } finally {
+    process.env.PATH = previousPath;
+    await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });

@@ -150,6 +150,13 @@ export interface ReaderConversation {
   /** True while the displayed Step's answer is streaming: new asks on it are
    * blocked and `q`/Escape interrupt it (ADR 0027). */
   responding: boolean;
+  /**
+   * The connection the reader must run itself — the exact command a terminal
+   * authentication method declared, or why its own request failed. Undefined
+   * when there is nothing to do.
+   */
+  connectionNotice: string | undefined;
+  hasInstalledAgent?: boolean;
 }
 
 /** The status line: mode and key hints on the left, fixed-precedence segments right. */
@@ -248,9 +255,7 @@ export interface ReaderViewModel {
   /** The source/diff section; undefined for "none" and "directory" contexts. */
   source: ReaderSourceSection | undefined;
   /**
-   * The discreet note of a target this reader cannot act on — a non-file URI,
-   * a VS Code view or commands: those actions only exist in VS Code, so the
-   * Step shows the note instead of any code (ADR 0043, #388).
+   * A Tour Anchor diagnostic or a note about an action available only in VS Code.
    */
   note: string | undefined;
 

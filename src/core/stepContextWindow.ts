@@ -65,22 +65,26 @@ export interface StepContextWindow {
 }
 
 /**
- * The total line count of a displayed source: a final newline terminates the
- * last line instead of starting an empty one. An empty file displays one
- * empty line, exactly as an editor does.
+ * Count a final newline as a terminator. Keep the final empty editor line
+ * when an explicit line or selection points to it.
  */
-export function sourceLineCount(source: string): number {
-  if (!source) return 1;
+export function sourceLineCount(source: string, anchors?: StepContextAnchors): number {
   const lines = source.split(/\r?\n/);
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines.length;
+  const end = anchors?.selection?.end.line ?? anchors?.line;
+  return lines.length > 1 && lines[lines.length - 1] === "" && end !== lines.length
+    ? lines.length - 1
+    : lines.length;
 }
 
-interface ResolvedAnchor {
+interface AnchorRange {
   /** First displayed line, 1-based. */
   start: number;
   /** Last displayed line, 1-based and inclusive. */
   end: number;
+}
+
+interface ResolvedAnchor {
+  range?: AnchorRange;
   diagnostic?: string;
 }
 
@@ -89,8 +93,10 @@ export function stepContextWindow(
 ): StepContextWindow {
   const total = Math.max(input.lineCount, 0);
   const lines = input.source.split(/\r?\n/).slice(0, total);
-  const anchor = resolveAnchor(input, total);
-  const range = windowAround(anchor.start, anchor.end, total);
+  const anchor = resolveStepAnchor(input.source, input.anchors, total);
+  const range = anchor.range
+    ? windowAround(anchor.range.start, anchor.range.end, total)
+    : { start: 1, end: total };
   return {
     text: render(lines, range.start, range.end, total, input.path),
     diagnostic: anchor.diagnostic
@@ -98,11 +104,11 @@ export function stepContextWindow(
 }
 
 /** The anchor a host's step declares, resolved against the displayed file. */
-function resolveAnchor(
-  input: StepContextWindowInput,
-  total: number
+export function resolveStepAnchor(
+  source: string,
+  anchors: StepContextAnchors | undefined,
+  total = sourceLineCount(source, anchors)
 ): ResolvedAnchor {
-  const anchors = input.anchors;
   if (anchors?.selection) {
     return resolveSelection(anchors.selection, total);
   }
@@ -110,10 +116,9 @@ function resolveAnchor(
     return resolveLine(anchors.line, total);
   }
   if (anchors?.pattern !== undefined) {
-    return resolvePattern(anchors.pattern, input.source, total);
+    return resolvePattern(anchors.pattern, source, total);
   }
-  // No anchor at all: the step is an explanation of the whole file.
-  return { start: 1, end: total };
+  return {};
 }
 
 function resolveSelection(
@@ -124,23 +129,21 @@ function resolveSelection(
   const end = Math.max(clampLine(selection.end.line, total), start);
   if (start !== selection.start.line || end !== selection.end.line) {
     return {
-      start,
-      end,
+      range: { start, end },
       diagnostic: `The selected lines ${selection.start.line}-${selection.end.line} ` +
         `extend outside the file's ${total} lines; lines ${start}-${end} are used.`
     };
   }
-  return { start, end };
+  return { range: { start, end } };
 }
 
 function resolveLine(line: number, total: number): ResolvedAnchor {
   const resolved = clampLine(line, total);
   if (resolved === line) {
-    return { start: resolved, end: resolved };
+    return { range: { start: resolved, end: resolved } };
   }
   return {
-    start: resolved,
-    end: resolved,
+    range: { start: resolved, end: resolved },
     diagnostic: line < 1
       ? `The anchor line ${line} is before the file's first line; line 1 is used.`
       : `The anchor line ${line} is beyond the file's ${total} lines; line ${total} is used.`
@@ -156,35 +159,39 @@ function resolvePattern(
   try {
     regex = new RegExp(pattern, "gm");
   } catch {
-    return wholeFileWith(total, "The anchor pattern is invalid; the whole file is sent.");
+    return { diagnostic: "The anchor pattern is invalid; the whole file is sent." };
   }
-  const matchedLines = new Set<number>();
+  let line = 1;
+  let nextNewline = source.indexOf("\n");
+  let matchedLines = 0;
+  let lastMatchedLine = 0;
   let firstLine: number | undefined;
   let match = regex.exec(source);
   while (match) {
-    const line = source.slice(0, match.index).split("\n").length;
-    matchedLines.add(line);
+    while (nextNewline !== -1 && nextNewline < match.index) {
+      line++;
+      nextNewline = source.indexOf("\n", nextNewline + 1);
+    }
+    if (line !== lastMatchedLine) {
+      matchedLines++;
+      lastMatchedLine = line;
+    }
     firstLine ??= line;
     // A zero-length match would otherwise never advance the scan.
     if (match[0] === "") regex.lastIndex += 1;
     match = regex.exec(source);
   }
   if (firstLine === undefined) {
-    return wholeFileWith(total, "The anchor was not found; the whole file is sent.");
+    return { diagnostic: "The anchor was not found; the whole file is sent." };
   }
   const anchorLine = clampLine(firstLine, total);
   return {
-    start: anchorLine,
-    end: anchorLine,
-    diagnostic: matchedLines.size > 1
-      ? `The anchor pattern matches ${matchedLines.size} lines; ` +
+    range: { start: anchorLine, end: anchorLine },
+    diagnostic: matchedLines > 1
+      ? `The anchor pattern matches ${matchedLines} lines; ` +
         `the first match (line ${firstLine}) is used.`
       : undefined
   };
-}
-
-function wholeFileWith(total: number, diagnostic: string): ResolvedAnchor {
-  return { start: 1, end: total, diagnostic };
 }
 
 /** Clamps a declared 1-based line into the displayed file. */

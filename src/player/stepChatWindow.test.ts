@@ -166,7 +166,9 @@ test("the terminal and VS Code send byte-identical code for the same step and so
   }
 });
 
-test("the conversation view shows the diagnostic the agent received", async () => {
+test("an invalid pattern leaves the file visible and shows its diagnostic before the question", async () => {
+  const file = "src/invalid-pattern.ts";
+  const diagnostic = "The anchor pattern is invalid; the whole file is sent.";
   const received: RecordedContext[] = [];
   setStepChatResponder({
     answer: async (request: { context: RecordedContext }) => {
@@ -176,18 +178,21 @@ test("the conversation view shows the diagnostic the agent received", async () =
   });
   registerPlayerModule(host.extensionContext);
   try {
+    host.setFileContent(file, source(140));
     await host.vscode.commands.executeCommand("codetourIA.startTour", {
       ...tour,
       steps: [{
-        title: "Unmatched anchor",
-        description: "L'ancre ne correspond à aucune ligne.",
-        file: "src/short.ts",
-        pattern: "nowhere"
+        title: "Invalid anchor",
+        description: "Le motif de l'ancre est invalide.",
+        file,
+        pattern: "["
       }]
     });
-    host.setFileContent("src/short.ts", source(40));
     await host.vscode.commands.executeCommand("codetourIA.showStepDescription");
-    await host.waitFor(() => host.panelHtml().includes("Unmatched anchor"));
+    await host.waitFor(() => host.panelHtml().includes("Invalid anchor"));
+    assert.ok(host.visibleTextEditors.some(editor => editor.document.getText() === source(140)));
+    assert.ok(host.messages.some(message => message.includes(diagnostic)));
+    assert.equal(received.length, 0);
     const panel = host.livePanels("codetour.tour")[0]!;
     panel.receive({ type: "askQuestion", question: "Où est l'ancre ?" });
     await host.waitFor(() =>
@@ -197,15 +202,14 @@ test("the conversation view shows the diagnostic the agent received", async () =
 
     // The agent received the whole file, numbered, with the diagnostic...
     assert.equal(received.length, 1);
-    assert.equal(received[0].diagnostic,
-      "The anchor was not found; the whole file is sent.");
+    assert.equal(received[0].diagnostic, diagnostic);
+    assert.equal(received[0].code?.split("\n").length, 141);
     // ...and the reader reads the same diagnostic next to its question.
     const chat = (panel.postedMessages as {
       type?: string;
       exchanges?: { contextDiagnostic?: string }[];
     }[]).filter(message => message.type === "stepChat").pop();
-    assert.equal(chat?.exchanges?.[0].contextDiagnostic,
-      "The anchor was not found; the whole file is sent.");
+    assert.equal(chat?.exchanges?.[0].contextDiagnostic, diagnostic);
   } finally {
     setStepChatResponder(undefined);
     await host.vscode.commands.executeCommand("codetourIA.endTour");

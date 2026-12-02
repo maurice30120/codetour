@@ -615,7 +615,7 @@ function stepWindowOf(
   const window = stepContextWindow({
     path,
     source,
-    lineCount: sourceLineCount(source),
+    lineCount: sourceLineCount(source, step),
     anchors: step
   });
   return {
