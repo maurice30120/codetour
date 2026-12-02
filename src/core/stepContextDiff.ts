@@ -124,19 +124,14 @@ function changesBetween(before: string[], after: string[]): Change[] {
   ) {
     suffix++;
   }
-  const context = (line: string, offset: number): Change => ({
-    type: "context",
-    text: before[offset + line]
-  });
+  const context = (text: string): Change => ({ type: "context", text });
   return [
-    ...before.slice(0, prefix).map((_, index) => context(index, 0)),
+    ...before.slice(0, prefix).map(context),
     ...changedBlock(
       before.slice(prefix, before.length - suffix),
       after.slice(prefix, after.length - suffix)
     ),
-    ...before
-      .slice(before.length - suffix)
-      .map((_, index) => context(index, before.length - suffix))
+    ...before.slice(before.length - suffix).map(context)
   ];
 }
 
