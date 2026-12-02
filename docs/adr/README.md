@@ -48,6 +48,10 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0038 | 0057 | [Create Tours with a skill and a local CLI, and ship no MCP server](0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md) |
 | 0039 | 0058 | [Revise a Tour with a partial proposal guarded by a fingerprint](0039-revise-a-tour-with-a-partial-proposal-guarded-by-a-fingerprint.md) |
 | 0040 | — | [Install the standalone CLI per user from release archives](0040-install-the-standalone-cli-per-user-from-release-archives.md) |
+| 0042 | — | [Open one ACP session per Tour Step and reinject its history only when the session opens](0042-open-one-acp-session-per-tour-step-and-reinject-history-only-on-open.md) |
+| 0043 | — | [Build one Step Context for every reader, without ever substituting another version of the code](0043-build-one-step-context-for-every-reader-without-substituting-versions.md) |
+| 0044 | — | [Serve the web reader from the standalone CLI on loopback](0044-serve-the-web-reader-from-the-standalone-cli-on-loopback.md) |
+| 0044 | Verify Knowledge entries at MCP discovery and report invalid contracts for fixing |
 
 ## Retired former numbers
 
