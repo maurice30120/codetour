@@ -128,6 +128,8 @@ export interface StepConversationModels {
 
 export class StepConversations {
   private agents?: StepConversationAgents;
+  private lastIdentity?: StepChatAgentIdentity;
+  private lastModels?: StepConversationModels;
   private readonly conversations = new Map<string, StoredExchange[]>();
   private readonly provenance = new Map<string, string>();
   /** The Tour Step the reader displays: the conversation a session is bound to. */
@@ -204,12 +206,12 @@ export class StepConversations {
    * before the reader asked anything.
    */
   identity(): StepChatAgentIdentity | undefined {
-    return this.session?.identity();
+    return this.session?.identity() ?? this.lastIdentity;
   }
 
   /** The model control's values and selection of the open session, if any. */
   models(): StepConversationModels | undefined {
-    return this.session?.models();
+    return this.session?.models() ?? this.lastModels;
   }
 
   /** Whether the reader's agent stack accepts a model change at all. */
@@ -226,7 +228,11 @@ export class StepConversations {
     await this.agents?.selectModel?.(value);
     const session = this.session;
     if (session && session.models()?.model !== value) {
+      const identity = session.identity();
+      const models = session.models();
       this.release();
+      this.lastIdentity = identity;
+      this.lastModels = models;
     }
   }
 
@@ -498,6 +504,8 @@ export class StepConversations {
    * reader afterwards, and its late events are ignored.
    */
   private release(opening?: string): void {
+    this.lastIdentity = undefined;
+    this.lastModels = undefined;
     const session = this.session;
     this.session = undefined;
     this.sessionConversation = undefined;
