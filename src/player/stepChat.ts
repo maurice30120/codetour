@@ -112,8 +112,12 @@ let controller: AgentController | undefined;
 let session: AgentSession | undefined;
 /** The workspace root the panel was opened for: the connection terminal's cwd. */
 let workspaceRoot = "";
-/** True while a responder was injected instead of the catalogue's one. */
-let injectedResponder = false;
+/**
+ * The responder injected in place of the catalogue's one, when there is one:
+ * the deterministic transport of the tests, kept across the panel's close so a
+ * reopened panel asks the same agent stack again (ADR 0042).
+ */
+let injectedResponder: StepChatResponder | undefined;
 
 /**
  * Composes the Agent Controller the panel opens. The extension registers the
@@ -134,7 +138,7 @@ export function setStepChatAgentController(
  * is injected the panel opens no Agent Controller of its own.
  */
 export function setStepChatResponder(next?: StepChatResponder): void {
-  injectedResponder = next !== undefined;
+  injectedResponder = next;
   closeStepChatAgents();
   conversations.setAgents(
     next ? { openSession: () => responderSession(next) } : undefined
@@ -147,19 +151,24 @@ export function setStepChatResponder(next?: StepChatResponder): void {
  * deterministic transport of the tests (ADR 0042).
  */
 function responderSession(responder: StepChatResponder): AgentSession {
+  // The session's workspace: the one its opening message declared. A later
+  // message of the same session omits it, exactly as the Agent Controller's
+  // sessions fall back to their controller's root (ADR 0042).
+  let root = "";
   return {
     identity: () => responder.identity?.(),
     models: () => {
       const model = responder.model?.();
       return model ? { options: model.values, model: model.value } : undefined;
     },
-    prompt: async (message, events) =>
-      responder.answer(
+    prompt: async (message, events) => {
+      root = message.workspaceRoot ?? root;
+      return responder.answer(
         {
           question: message.text,
           context: message.context,
           history: [...(message.history ?? [])],
-          workspaceRoot: message.workspaceRoot ?? ""
+          workspaceRoot: root
         },
         {
           onAnswerDelta: chunk => events?.onTextChunk?.(chunk),
@@ -167,7 +176,8 @@ function responderSession(responder: StepChatResponder): AgentSession {
           onActivity: line => events?.onActivity?.(line),
           onToolUse: tool => events?.onToolUse?.(tool)
         }
-      ),
+      );
+    },
     cancel: () => responder.cancel?.(),
     close: async () => {
       await responder.dispose?.();
@@ -190,7 +200,7 @@ export function openStepChatAgents(
 ): void {
   // An injected responder is the tests' transport: opening the panel keeps
   // the injected agent stack instead of replacing it with a controller.
-  if (injectedResponder) return;
+  if (injectedResponder !== undefined) return;
   closeStepChatAgents();
   if (!createController) return;
   const created = createController(root);
@@ -215,7 +225,12 @@ export function closeStepChatAgents(): void {
   controller = undefined;
   session = undefined;
   workspaceRoot = "";
-  conversations.setAgents(undefined);
+  // An injected responder is the tests' transport, never the panel's
+  // controller: closing the panel releases the controller and keeps it, so a
+  // reopened panel asks the same agent stack (ADR 0042).
+  if (injectedResponder === undefined) {
+    conversations.setAgents(undefined);
+  }
   void current?.dispose();
 }
 
@@ -370,9 +385,12 @@ export function activateStepChatStep(tourId: string, step: number): void {
   conversations.activate(conversationKey(tourId, step));
 }
 
-/** The agent answering the open conversation, else the panel's preselection. */
+/**
+ * The agent answering the open conversation, else the panel's preselection:
+ * the controller's session, or the injected responder that stands in for it.
+ */
 function conversationAgent(): StepChatAgentIdentity | undefined {
-  return conversations.identity() ?? session?.identity();
+  return conversations.identity() ?? session?.identity() ?? injectedResponder?.identity?.();
 }
 
 /**

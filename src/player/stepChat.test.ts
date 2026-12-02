@@ -157,17 +157,17 @@ test("each step keeps its own conversation, feeding follow-ups and surviving ref
       lastChatUpdate().exchanges.length === 1
   );
 
-  // A follow-up on the same step carries the previous exchange, raw answer
-  // included, and its answer lands under the whole conversation.
+  // A follow-up on the same step is a bare message on the session the first
+  // question opened: neither the Step Context nor the previous exchange is
+  // sent again, and its answer lands under the whole conversation (ADR 0042).
   chatPanel().receive({ type: "askQuestion", question: "Et ensuite ?" });
   await host.waitFor(
     () =>
       lastChatUpdate().responding === false &&
       lastChatUpdate().exchanges.length === 2
   );
-  assert.deepEqual(received[1].history, [
-    { question: "Première question ?", answer: "Réponse 1." }
-  ]);
+  assert.equal(received[1].context, undefined, "a follow-up carries no Step Context");
+  assert.deepEqual(received[1].history, [], "a follow-up reinjects no exchange");
   assert.equal(lastChatUpdate().exchanges[1].question, "Et ensuite ?");
 
   // Another step starts an isolated conversation with its own target.
@@ -196,6 +196,21 @@ test("each step keeps its own conversation, feeding follow-ups and surviving ref
   assert.ok(html.indexOf("Première question ?") < html.indexOf("Réponse 1."));
   assert.ok(html.indexOf("Et ensuite ?") < html.indexOf("Réponse 2."));
   assert.ok(!html.includes("Autre fichier ?"));
+
+  // Coming back released the session the other step had opened: the next
+  // question reopens one on this step, grounded in the Step Context and in
+  // the exchanges that completed — the interrupted or failed ones never are.
+  chatPanel().receive({ type: "askQuestion", question: "On reprend ?" });
+  await host.waitFor(
+    () =>
+      lastChatUpdate().responding === false &&
+      lastChatUpdate().exchanges.length === 3
+  );
+  assert.equal(received[3].context?.path, "src/player.ts");
+  assert.deepEqual(received[3].history, [
+    { question: "Première question ?", answer: "Réponse 1." },
+    { question: "Et ensuite ?", answer: "Réponse 2." }
+  ]);
 
   setStepChatResponder(undefined);
   // Closing the reading webview ends the conversations.
@@ -672,12 +687,10 @@ test("the answer streams into the chat with a visible in-progress state and bloc
       )
   );
   assert.equal(received.length, 2);
-  assert.deepEqual(received[1].history, [
-    {
-      question: "Question en flux ?",
-      answer: "Premier morceau et le second <script>alert(1)</script>."
-    }
-  ]);
+  // The completed answer feeds no reinjection: the same session already holds
+  // it, so the follow-up is a bare question (ADR 0042).
+  assert.deepEqual(received[1].history, []);
+  assert.equal(received[1].question, "Maintenant ?");
 
   setStepChatResponder(undefined);
   chatPanel().dispose();
