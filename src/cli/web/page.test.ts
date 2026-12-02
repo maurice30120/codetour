@@ -35,6 +35,10 @@ test("the served page carries its style and script under one nonce and loads not
   assert.ok(page.includes("--codetour-background:" + palette.background));
   assert.ok(page.includes("--codetour-diffAddedBackground:" + palette.diffAddedBackground));
   assert.ok(WEB_READER_ASSETS["app.css"].includes("var(--codetour-text)"));
+  // The three zones stack on a narrow window instead of shrinking the code.
+  const style = WEB_READER_ASSETS["app.css"];
+  assert.match(style, /@media \(max-width:700px\)\{[^}]*main\{display:block\}/);
+  assert.match(style, /grid-template-columns:minmax\(180px,240px\)/);
 });
 
 interface FakeElement {

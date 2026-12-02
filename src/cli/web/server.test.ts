@@ -307,6 +307,41 @@ test("a Step description never reads outside the workspace", async () => {
   }
 });
 
+test("the reader renders Mermaid offline through the shared description renderer", async () => {
+  const workspace = fixture();
+  // A valid caption plus the supported flowchart kind: the description
+  // renderer rasterizes the diagram itself, so the page carries an inline
+  // SVG data URI and fetches nothing from a CDN (supervisor decision, ADR 0005).
+  const tour: CodeTour = {
+    id: "file:///diagram.tour",
+    title: "Diagram",
+    steps: [{
+      title: "Processing",
+      description: [
+        "**Diagram — Processing**",
+        "",
+        "```mermaid",
+        "flowchart LR",
+        " A --> B",
+        "```"
+      ].join("\n")
+    }]
+  };
+  const server = await startWebReader({ root: workspace.root, tours: [tour], tour });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    const state = await stream.next();
+    const html = state.step?.descriptionHtml ?? "";
+    assert.match(html, /data:image\/svg\+xml;base64,/);
+    assert.doesNotMatch(html, /```mermaid|language-mermaid/);
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
 test("Quit stops the reader and releases every open stream", async () => {
   await withReader(async ({ server, session }) => {
     const stream = openStateStream(session);
