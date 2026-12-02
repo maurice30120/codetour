@@ -76,6 +76,3 @@ export type StepContextResolver = (
   tour: CodeTour,
   step: CodeTourStep
 ) => ReadonlyStepContext;
-
-/** Reads one file as it exists at a commit, for grounding diff questions. */
-export type CommitFileReader = (ref: string, file: string) => string | undefined;

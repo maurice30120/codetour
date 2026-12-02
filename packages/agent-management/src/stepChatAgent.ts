@@ -358,22 +358,18 @@ function messageOf(error: unknown): string {
  */
 function toTourStepContext(context: StepChatContext): TourStepContext {
   if (context.available) {
-    // A diff step shows two snapshots: both sides are transmitted, each
-    // identified with its own path and Git commit, so the agent discusses
-    // the comparison the reader actually sees.
+    // A diff step displays a comparison: its complete unified diff travels,
+    // under the commits and paths it compares, so the agent discusses the
+    // comparison the reader actually sees (ADR 0043).
     if ("diff" in context) {
-      const { original, modified } = context.diff;
+      const { text, baseFile, baseRef, file, ref } = context.diff;
       return {
         filePath: context.path,
         description: context.description,
         code: [
-          `Original (${original.ref}) ${original.path}:`,
-          "```",
-          original.code,
-          "```",
-          `Modified (${modified.ref}) ${modified.path}:`,
-          "```",
-          modified.code,
+          `Comparison of ${baseFile} (${baseRef}) with ${file} (${ref}):`,
+          "```diff",
+          text,
           "```"
         ].join("\n")
       };
@@ -390,8 +386,9 @@ function toTourStepContext(context: StepChatContext): TourStepContext {
     description: context.description,
     code: "",
     codeUnavailable: true,
-    // A target that cannot be displayed still says why: the agent reads the
-    // same diagnostic the reader shows instead of guessing.
+    // A target that cannot be displayed still says why — a missing
+    // comparison and its commits included: the agent reads the same
+    // diagnostic the reader shows instead of guessing.
     codeNotice: context.diagnostic
   };
 }

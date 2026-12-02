@@ -8,7 +8,7 @@ import type {
 } from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
-import type { ConversationResponder, CommitFileReader, DescriptionRenderer, StepContextResolver } from "./collaborators";
+import type { ConversationResponder, DescriptionRenderer, StepContextResolver } from "./collaborators";
 import { createReader, type TourReader } from "./reader";
 import type { ReaderViewModel } from "./viewModel";
 import { VSCODE_ONLY_NOTE } from "../../core/stepContextTarget";
@@ -142,7 +142,6 @@ function harness(
     context?: StepContextResolver;
     columns?: number;
     rows?: number;
-    readCommitFile?: CommitFileReader;
     tour?: Partial<CodeTour>;
   } = {}
 ): Harness {
@@ -156,7 +155,6 @@ function harness(
     descriptionRenderer: descriptions.render,
     resolveStepContext: options.context ?? (() => ({ kind: "none" })),
     responder: options.responder,
-    readCommitFile: options.readCommitFile,
     columns: options.columns,
     rows: options.rows
   });
@@ -497,13 +495,25 @@ test("a failed initial render reports the diagnostic with nothing displayed", as
   assert.equal(state.finished, true);
 });
 
-test("a diff Step without a resolved diff fails the render with the terminal error", async () => {
+test("a diff Step whose comparison is unavailable keeps the reader on the Step", async () => {
+  // An unavailable comparison is a state of the Step, not the end of the
+  // session: the description and the conversation stay available while the
+  // code area says why there is no comparison (ADR 0043).
+  const reason = "The comparison of src/a.ts between " + "b".repeat(40) +
+    " and " + "a".repeat(40) + " is unavailable: Invalid persisted Git commit " +
+    "a".repeat(40) + ".";
   const { reader, descriptions } = harness(
     [
       { title: "First", description: "Hello" },
       { description: "Comparison", display: "diff", file: "src/a.ts" }
     ],
-    { context: () => ({ kind: "none" }) }
+    {
+      context: () => ({
+        kind: "unavailable",
+        label: "src/a.ts",
+        diagnostic: reason
+      })
+    }
   );
   const opening = reader.open();
   descriptions.commit(0, "<p>first</p>");
@@ -511,15 +521,13 @@ test("a diff Step without a resolved diff fails the render with the terminal err
   reader.navigateTo(1);
   descriptions.commit(1, "<p>comparison</p>");
   await flush();
-  const fatal = reader.getState().fatal;
-  assert.equal(
-    fatal?.message,
-    "CodeTour terminal stopped: Tour 'Reader', step 2 ('Untitled'), Git diff: " +
-      "persisted base/head snapshot or file comparison unavailable"
-  );
-  // The typed error's identity survives the boundary: the view model keeps
-  // the class name next to the message (spec #93).
-  assert.equal(fatal?.name, "TerminalStepRenderError");
+  const state = reader.getState();
+  assert.equal(state.fatal, undefined);
+  assert.equal(state.finished, false);
+  assert.equal(state.displayedStep, 1);
+  assert.equal(state.descriptionHtml, "<p>comparison</p>");
+  assert.equal(state.source?.kind, "unavailable");
+  assert.equal(state.source?.lines.join("\n"), reason);
 });
 
 test("a failed render keeps the typed error's identity in the view model", async () => {
@@ -1464,22 +1472,33 @@ test("without an agent the panel keeps its guidance and the Step's suggestions",
   assert.equal(after[0].answer, "This step's responder is not available. Tour reading stays usable.");
 });
 
-test("a diff Step question is grounded in both commit snapshots", async () => {
+test("a diff Step question carries the displayed diff, byte for byte", async () => {
   const baseRef = "b".repeat(40);
   const headRef = "a".repeat(40);
-  // A fake commit file reader standing in for `git show`: the grounding
-  // never runs Git in this suite.
-  const snapshots = new Map([
-    [baseRef + ":src/old.ts", "the original content"],
-    [headRef + ":src/a.ts", "the modified content"]
-  ]);
+  const displayed = [
+    "diff --git a/src/old.ts b/src/a.ts",
+    "rename from src/old.ts",
+    "rename to src/a.ts",
+    "--- a/src/old.ts",
+    "+++ b/src/a.ts",
+    "@@ -1 +1 @@",
+    "-the original content",
+    "+the modified content"
+  ].join("\n");
   const responder = new FakeResponder();
   const { reader, descriptions } = harness(
     [{ title: "Compare", description: "Hello", display: "diff", file: "src/a.ts", baseFile: "src/old.ts" }],
     {
       responder,
-      context: () => ({ kind: "diff", label: "src/a.ts (base ↔ head)", text: "+the diff" }),
-      readCommitFile: (ref, file) => snapshots.get(ref + ":" + file),
+      // The resolution the reader paints is the resolution the agent gets.
+      context: () => ({
+        kind: "diff",
+        label: "src/old.ts → src/a.ts (base ↔ head)",
+        text: displayed,
+        comparison: {
+          baseFile: "src/old.ts", baseRef, file: "src/a.ts", ref: headRef
+        }
+      }),
       tour: { baseRef, ref: headRef }
     }
   );
@@ -1487,18 +1506,64 @@ test("a diff Step question is grounded in both commit snapshots", async () => {
   descriptions.commit(0, "<p>compare</p>");
   await opening;
   await reader.ask("what changed?");
-  // The question carries both sides of the displayed diff, each identified
-  // with its own path and commit — never another file (ADR 0019).
+  // The question carries the complete unified diff, with the commits and
+  // paths it compares — never two whole files, never another file (ADR 0043).
   assert.deepEqual(responder.requests[0].context, {
     available: true,
-    path: "src/a.ts",
+    path: "src/old.ts → src/a.ts",
     diff: {
-      original: { path: "src/old.ts", ref: baseRef, code: "the original content" },
-      modified: { path: "src/a.ts", ref: headRef, code: "the modified content" }
+      text: displayed,
+      baseFile: "src/old.ts",
+      baseRef,
+      file: "src/a.ts",
+      ref: headRef
     },
     description: "Hello"
   });
   assert.equal(responder.requests[0].workspaceRoot, "/workspace");
+  // The bytes the reader painted are the bytes the agent received.
+  const painted = reader.getState().source?.lines.join("\n");
+  assert.equal(painted, displayed);
+});
+
+test("an unavailable comparison keeps the description and tells the agent what is missing", async () => {
+  const baseRef = "b".repeat(40);
+  const headRef = "a".repeat(40);
+  const reason = `The comparison of src/a.ts between ${baseRef} and ${headRef} ` +
+    `is unavailable: Invalid persisted Git commit ${headRef}.`;
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [{ title: "Compare", description: "Hello", display: "diff", file: "src/a.ts" }],
+    {
+      responder,
+      context: () => ({
+        kind: "unavailable",
+        label: "src/a.ts",
+        diagnostic: reason,
+        comparison: { baseFile: "src/a.ts", baseRef, file: "src/a.ts", ref: headRef }
+      }),
+      tour: { baseRef, ref: headRef }
+    }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>compare</p>");
+  await opening;
+  // The Step stays readable: no fatal render, the description is painted and
+  // the code area says why there is no comparison.
+  assert.equal(reader.getState().fatal, undefined);
+  assert.equal(reader.getState().descriptionHtml, "<p>compare</p>");
+  assert.equal(reader.getState().source?.kind, "unavailable");
+  assert.equal(reader.getState().source?.lines.join("\n"), reason);
+  await reader.ask("What changed?");
+  assert.deepEqual(responder.requests[0].context, {
+    available: false,
+    path: "src/a.ts",
+    description: "Hello",
+    diagnostic: reason,
+    comparison: { baseFile: "src/a.ts", baseRef, file: "src/a.ts", ref: headRef }
+  });
+  // The reader reads the same notice next to its question.
+  assert.equal(reader.getState().conversation.exchanges[0].contextDiagnostic, reason);
 });
 
 // --- The paint seam of the rendering adapter (spec #93, ticket #98) ---

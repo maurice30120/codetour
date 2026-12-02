@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   agentCatalogueLabel,
   catalogueProfiles,
@@ -8,8 +7,9 @@ import {
   type StepChatContext,
   type StepChatResponder
 } from "codetour-agent-management";
+import { comparisonPaths } from "../core/stepContextDiff";
 import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
-import type { CodeTour, CodeTourStep } from "../store";
+import type { CodeTourStep } from "../store";
 import type { ReadonlyStepContext } from "./stepContext";
 
 /**
@@ -101,14 +101,14 @@ function configuredProfiles(root: string, env: NodeJS.ProcessEnv): AcpAgentProfi
 
 /**
  * The Step context a question is grounded in: the code the reader sees, or
- * both snapshots of a diff Step. A target that cannot be read is reported as
+ * the comparison a diff Step displays. The displayed bytes and the sent
+ * bytes are one resolution — the diff the reader renders is the diff the
+ * agent receives — and a target that cannot be resolved is reported as
  * unavailable rather than replaced by another file.
  */
 export function buildStepChatContext(
-  tour: CodeTour,
   step: CodeTourStep,
-  context: ReadonlyStepContext,
-  readCommitFile: (ref: string, file: string) => string | undefined = () => undefined
+  context: ReadonlyStepContext
 ): StepChatContext {
   const description = step.description ?? "";
   const file = step.file || step.uri;
@@ -131,21 +131,27 @@ export function buildStepChatContext(
       ...(window.diagnostic ? { diagnostic: window.diagnostic } : {})
     };
   }
-  if (context.kind === "diff" && step.file && tour.baseRef && tour.ref) {
-    const basePath = step.baseFile || step.file;
-    const original = readCommitFile(tour.baseRef, basePath);
-    const modified = readCommitFile(tour.ref, step.file);
-    if (original !== undefined && modified !== undefined) {
-      return {
-        available: true,
-        path: step.file,
-        diff: {
-          original: { path: basePath, ref: tour.baseRef, code: original },
-          modified: { path: step.file, ref: tour.ref, code: modified }
-        },
-        description
-      };
-    }
+  if (context.kind === "diff" && context.comparison) {
+    // The complete unified diff the reader displays, with the commits and
+    // paths it compares: one resolution feeds both the display and the
+    // agent, so the two can never drift (ADR 0043).
+    return {
+      available: true,
+      path: comparisonPaths(context.comparison),
+      diff: { text: context.text ?? "", ...context.comparison },
+      description
+    };
+  }
+  if (context.comparison) {
+    // A diff Step whose comparison could not be resolved: the agent learns
+    // which commits and paths are missing, and no other file stands in.
+    return {
+      available: false,
+      path: file,
+      description,
+      diagnostic: context.diagnostic,
+      comparison: context.comparison
+    };
   }
   // The shared classification decided this target cannot be displayed —
   // binary, too large, absent, or an action only VS Code runs. The declared
@@ -160,17 +166,3 @@ export function buildStepChatContext(
   };
 }
 
-/** Reads one file as it exists at a commit, or undefined when it cannot. */
-export function commitFileReader(root: string): (ref: string, file: string) => string | undefined {
-  return (ref, file) => {
-    if (!/^[a-f0-9]{40}$/.test(ref)) return undefined;
-    try {
-      return execFileSync("git", ["show", ref + ":" + file.replace(/\\/g, "/")], {
-        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-        maxBuffer: 20 * 1024 * 1024
-      });
-    } catch {
-      return undefined;
-    }
-  };
-}

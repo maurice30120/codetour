@@ -2,6 +2,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  comparisonPaths,
+  comparisonUnavailable,
+  stepContextUnifiedDiff,
+  type StepContextComparison,
+  type StepContextDiffSide
+} from "../core/stepContextDiff";
 import type { CodeTour, CodeTourStep } from "../store";
 import {
   classifyStepContextTarget,
@@ -12,12 +19,17 @@ import {
 export interface ReadonlyStepContext {
   kind: "none" | "code" | "diff" | "directory" | "unavailable";
   label?: string;
-  // The text the reader renders: numbered and narrowed to the display.
+  // The text the reader renders: numbered and narrowed to the display, or
+  // the complete unified diff of a comparison.
   text?: string;
   // The whole displayed source, when there is one: the Step Context Window
   // a question is built from never depends on the display's narrowing.
   source?: string;
   diagnostic?: string;
+  // The comparison a diff step declares, with the commits and paths it
+  // displays and sends — set whether the diff resolved or not, so the agent
+  // always learns which comparison was missing.
+  comparison?: StepContextComparison;
   // The reader-side note of an action only VS Code can run, shown instead of
   // any code: the terminal ignores that target, it never substitutes one.
   note?: string;
@@ -51,40 +63,94 @@ function regularFileAtCommit(root: string, ref: string, file: string): boolean {
 }
 
 function verifyCommit(root: string, ref: string): void {
-  if (!COMMIT_SHA.test(ref) || git(root, ["cat-file", "-t", ref]).trim() !== "commit") {
-    throw new Error("Invalid persisted Git commit " + ref);
+  // An object Git cannot read is no more a commit than a malformed id: both
+  // leave the comparison unavailable rather than fabricating a side.
+  let kind = "";
+  if (COMMIT_SHA.test(ref)) {
+    try {
+      kind = git(root, ["cat-file", "-t", ref]).trim();
+    } catch {
+      kind = "";
+    }
+  }
+  if (kind !== "commit") {
+    throw new Error("Invalid persisted Git commit " + ref + ".");
   }
 }
 
-function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep): ReadonlyStepContext | undefined {
-  if (step.display !== "diff" || !step.file || step.uri ||
-    step.contents !== undefined || !tour.baseRef || !tour.ref ||
-    !COMMIT_SHA.test(tour.baseRef) || !COMMIT_SHA.test(tour.ref)) {
+/**
+ * The comparison a diff step declares, or undefined for a step that displays
+ * no pending comparison of its own (embedded content, a URI, no file).
+ */
+function comparisonOf(tour: CodeTour, step: CodeTourStep): StepContextComparison | undefined {
+  if (step.display !== "diff" || !step.file || step.uri || step.contents !== undefined) {
     return undefined;
   }
+  return {
+    baseFile: step.baseFile || step.file,
+    baseRef: tour.baseRef ?? "",
+    file: step.file,
+    ref: tour.ref ?? ""
+  };
+}
+
+/**
+ * The complete unified diff of the comparison a diff step displays, or the
+ * notice that it is unavailable. A file missing from the arrival commit is a
+ * deletion and one missing from the base commit a creation, but only once
+ * Git has confirmed the absence: a failed read is never either, and another
+ * version of the code is never substituted (ADR 0043).
+ */
+function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep): ReadonlyStepContext | undefined {
+  const comparison = comparisonOf(tour, step);
+  if (!comparison) return undefined;
   try {
-    verifyCommit(root, tour.baseRef);
-    verifyCommit(root, tour.ref);
-    const head = gitPath(root, step.file);
-    const base = gitPath(root, step.baseFile || step.file);
-    if (!regularFileAtCommit(root, tour.ref, head)) return undefined;
-    const baseExists = regularFileAtCommit(root, tour.baseRef, base);
-    if (step.baseFile && !baseExists) return undefined;
-    const args = ["diff", "--no-ext-diff", "--no-color", "--find-renames",
-      "--unified=5", tour.baseRef, tour.ref, "--", base];
-    if (head !== base) args.push(head);
-    const text = git(root, args);
+    if (!comparison.baseRef || !comparison.ref) {
+      throw new Error("the tour declares no base and arrival commit.");
+    }
+    verifyCommit(root, comparison.baseRef);
+    verifyCommit(root, comparison.ref);
+    const head = gitPath(root, comparison.file);
+    const base = gitPath(root, comparison.baseFile);
+    // ls-tree answers for the tree it walked: a missing path is an absence,
+    // an unreadable tree throws and stays an unavailable comparison.
+    const headPresent = regularFileAtCommit(root, comparison.ref, head);
+    const basePresent = regularFileAtCommit(root, comparison.baseRef, base);
+    if (step.baseFile && !basePresent) {
+      throw new Error("the declared base file " + comparison.baseFile +
+        " is not in " + comparison.baseRef + ".");
+    }
+    if (!basePresent && !headPresent) {
+      throw new Error("neither " + comparison.baseFile + " in " + comparison.baseRef +
+        " nor " + comparison.file + " in " + comparison.ref + " is a file.");
+    }
     return {
       kind: "diff",
-      label: (step.baseFile ? step.baseFile + " → " : "") + step.file +
-        " (" + tour.baseRef + " ↔ " + tour.ref + ")",
-      text
+      label: comparisonPaths(comparison) +
+        " (" + comparison.baseRef + " ↔ " + comparison.ref + ")",
+      text: stepContextUnifiedDiff(
+        comparison,
+        basePresent ? sideAt(root, comparison.baseRef, base) : { present: false },
+        headPresent ? sideAt(root, comparison.ref, head) : { present: false }
+      ),
+      comparison
     };
-  } catch {
-    // Match the existing VS Code fallback: an unresolved comparison is not
-    // fabricated as an added file and the normal target remains readable.
-    return undefined;
+  } catch (error) {
+    return {
+      kind: "unavailable",
+      label: comparisonPaths(comparison),
+      diagnostic: comparisonUnavailable(comparison, messageOf(error)),
+      comparison
+    };
   }
+}
+
+function sideAt(root: string, ref: string, file: string): StepContextDiffSide {
+  return { present: true, text: git(root, ["show", ref + ":" + file]) };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function targetPath(root: string, step: CodeTourStep): string | undefined {

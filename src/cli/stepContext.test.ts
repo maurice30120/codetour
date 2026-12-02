@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { buildStepChatContext } from "./stepChatSupport";
 import { resolveReadonlyStepContext } from "./stepContext";
 import type { CodeTour } from "../store";
 import {
@@ -16,6 +17,11 @@ import {
 function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 }
+
+const LONG_LINES = Array.from(
+  { length: 200 },
+  (_, index) => `const line${index + 1} = ${index + 1};`
+);
 
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-diff-e2e-"));
@@ -33,16 +39,28 @@ function fixture() {
     "const answer = 42;"
   ].join("\n") + "\n";
   writeFileSync(path.join(root, "src", "old.ts"), original);
+  writeFileSync(path.join(root, "src", "long.ts"), LONG_LINES.join("\n") + "\n");
+  writeFileSync(path.join(root, "src", "removed.ts"), "const removed = 1;\nconst kept = 2;\n");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "base");
   const baseRef = git(root, "rev-parse", "HEAD");
   renameSync(path.join(root, "src", "old.ts"), path.join(root, "src", "new.ts"));
   writeFileSync(path.join(root, "src", "new.ts"), original + "const newlyAdded = 1;\n");
-  writeFileSync(path.join(root, "src", "added.ts"), "export const added = true;\n");
+  writeFileSync(path.join(root, "src", "added.ts"), "export const added = true;\nconst second = 2;\n");
+  rmSync(path.join(root, "src", "removed.ts"));
+  // Two changes far apart: a window around one of them would hide the other.
+  const long = LONG_LINES.slice();
+  long[1] = "const line2 = 2002;";
+  long[149] = "const line150 = 150150;";
+  writeFileSync(path.join(root, "src", "long.ts"), long.join("\n") + "\n");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "head");
   const ref = git(root, "rev-parse", "HEAD");
   return { root, baseRef, ref };
+}
+
+function changesTour(baseRef: string, ref: string): CodeTour {
+  return { id: "changes", title: "Changes", baseRef, ref, steps: [] };
 }
 
 test("Project Tour anchors use current files, ranges, patterns and unanchored steps", () => {
@@ -191,34 +209,227 @@ test("a non-file URI, a view and commands are actions only VS Code runs", () => 
   }), { kind: "none", note: VSCODE_ONLY_NOTE });
 });
 
-test("Changes Tour uses exact base/head snapshots for rename and added file", () => {
+test("a modified file sends every hunk of its complete unified diff, never a window", () => {
   const { root, baseRef, ref } = fixture();
   try {
-    const tour: CodeTour = { id: "changes", title: "Changes",
-      baseRef, ref, steps: [] };
-    const renamedStep = { description: "renamed", file: "src/new.ts",
-      baseFile: "src/old.ts", display: "diff" as const };
-    const renamed = resolveReadonlyStepContext(root, tour, renamedStep);
-    assert.equal(renamed.kind, "diff");
-    assert.match(renamed.label || "", /old.ts → src\/new.ts/);
-    assert.match(renamed.text || "", /newlyAdded/);
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
+      description: "modified", file: "src/long.ts", display: "diff"
+    });
+    assert.equal(context.kind, "diff");
+    const rows = (context.text || "").split("\n");
+    assert.equal(rows[0], "diff --git a/src/long.ts b/src/long.ts");
+    assert.equal(rows[1], "--- a/src/long.ts");
+    assert.equal(rows[2], "+++ b/src/long.ts");
+    // Both changes travel, three lines of context around each: the diff of
+    // a two-hundred-line file is not cut to the lines nearest an anchor.
+    assert.ok(rows.includes("@@ -1,5 +1,5 @@"), rows.slice(0, 4).join("\n"));
+    assert.ok(rows.includes("-const line2 = 2;"));
+    assert.ok(rows.includes("+const line2 = 2002;"));
+    assert.ok(rows.includes("@@ -147,7 +147,7 @@"));
+    assert.ok(rows.includes("-const line150 = 150;"));
+    assert.ok(rows.includes("+const line150 = 150150;"));
+    assert.match(context.label || "", new RegExp(`src/long\\.ts \\(${baseRef} ↔ ${ref}\\)`));
+    assert.deepEqual(context.comparison, {
+      baseFile: "src/long.ts", baseRef, file: "src/long.ts", ref
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-    const added = resolveReadonlyStepContext(root, tour, {
+test("a created file is a diff whose every line is an addition", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
       description: "new", file: "src/added.ts", display: "diff"
     });
-    assert.equal(added.kind, "diff");
-    assert.match(added.text || "", /\+export const added = true/);
+    assert.equal(context.kind, "diff");
+    assert.equal(context.text, [
+      "diff --git a/src/added.ts b/src/added.ts",
+      "--- /dev/null",
+      "+++ b/src/added.ts",
+      "@@ -0,0 +1,2 @@",
+      "+export const added = true;",
+      "+const second = 2;"
+    ].join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-    // The persisted head must not be replaced by a later dirty buffer.
-    writeFileSync(path.join(root, "src", "new.ts"), "WRONG WORKTREE CONTENT\n");
-    const replayed = resolveReadonlyStepContext(root, tour, renamedStep);
-    assert.equal(replayed.text, renamed.text);
+test("a deleted file is a diff whose every line is a deletion", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
+      description: "gone", file: "src/removed.ts", display: "diff"
+    });
+    assert.equal(context.kind, "diff");
+    assert.equal(context.text, [
+      "diff --git a/src/removed.ts b/src/removed.ts",
+      "--- a/src/removed.ts",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-const removed = 1;",
+      "-const kept = 2;"
+    ].join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a renamed file is one diff of both declared paths, with its change", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
+      description: "renamed", file: "src/new.ts",
+      baseFile: "src/old.ts", display: "diff"
+    });
+    assert.equal(context.kind, "diff");
+    const rows = (context.text || "").split("\n");
+    assert.equal(rows[0], "diff --git a/src/old.ts b/src/new.ts");
+    assert.equal(rows[1], "rename from src/old.ts");
+    assert.equal(rows[2], "rename to src/new.ts");
+    assert.equal(rows[3], "--- a/src/old.ts");
+    assert.equal(rows[4], "+++ b/src/new.ts");
+    assert.ok(rows.includes("+const newlyAdded = 1;"));
+    assert.match(context.label || "", /src\/old\.ts → src\/new\.ts/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the displayed diff and the sent diff are the same bytes, for every kind of change", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const tour = changesTour(baseRef, ref);
+    for (const step of [
+      { description: "modified", file: "src/long.ts", display: "diff" as const },
+      { description: "new", file: "src/added.ts", display: "diff" as const },
+      { description: "gone", file: "src/removed.ts", display: "diff" as const },
+      {
+        description: "renamed", file: "src/new.ts",
+        baseFile: "src/old.ts", display: "diff" as const
+      }
+    ]) {
+      const displayed = resolveReadonlyStepContext(root, tour, step);
+      const sent = buildStepChatContext(step, displayed);
+      assert.ok(sent.available && "diff" in sent, step.description);
+      assert.equal(sent.diff.text, displayed.text, step.description);
+      // The sends carry the commits and paths the reader displayed.
+      assert.deepEqual({
+        baseFile: sent.diff.baseFile, baseRef: sent.diff.baseRef,
+        file: sent.diff.file, ref: sent.diff.ref
+      }, displayed.comparison);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the persisted snapshots are sent, never a later worktree version", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const tour = changesTour(baseRef, ref);
+    const step = {
+      description: "modified", file: "src/long.ts", display: "diff" as const
+    };
+    const persisted = resolveReadonlyStepContext(root, tour, step);
+    writeFileSync(path.join(root, "src", "long.ts"), "WRONG WORKTREE CONTENT\n");
+    const replayed = resolveReadonlyStepContext(root, tour, step);
+    assert.equal(replayed.text, persisted.text);
     assert.doesNotMatch(replayed.text || "", /WRONG WORKTREE CONTENT/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-    // Missing revisions use the existing fallback, not fake additions.
-    const broken: CodeTour = { ...tour, ref: "f".repeat(40) };
-    const fallback = resolveReadonlyStepContext(root, broken, renamedStep);
-    assert.notEqual(fallback.kind, "diff");
+test("an inaccessible commit leaves the comparison unavailable, never another file", () => {
+  const { root, baseRef } = fixture();
+  try {
+    const step = {
+      description: "modified", file: "src/long.ts", display: "diff" as const
+    };
+    const missing = "f".repeat(40);
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, missing), step);
+    assert.equal(context.kind, "unavailable");
+    assert.equal(context.text, undefined);
+    assert.equal(context.source, undefined);
+    assert.equal(context.diagnostic,
+      `The comparison of src/long.ts between ${baseRef} and ${missing} is unavailable: ` +
+      `Invalid persisted Git commit ${missing}.`);
+    assert.deepEqual(context.comparison, {
+      baseFile: "src/long.ts", baseRef, file: "src/long.ts", ref: missing
+    });
+
+    // A ref that is no commit at all is the same unavailable comparison: a
+    // read error is never reported as a created or deleted file.
+    const symbolic = resolveReadonlyStepContext(root, changesTour(baseRef, "HEAD"), step);
+    assert.equal(symbolic.kind, "unavailable");
+    assert.match(symbolic.diagnostic || "", /Invalid persisted Git commit HEAD\./);
+
+    const blob = git(root, "rev-parse", "HEAD:src/long.ts");
+    const notACommit = resolveReadonlyStepContext(root, changesTour(baseRef, blob), step);
+    assert.equal(notACommit.kind, "unavailable");
+    assert.match(notACommit.diagnostic || "", new RegExp(`Invalid persisted Git commit ${blob}\\.`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a comparison the Tour does not declare is unavailable, with both commit slots named", () => {
+  const { root } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, { id: "t", title: "T", steps: [] }, {
+      description: "modified", file: "src/long.ts", display: "diff"
+    });
+    assert.equal(context.kind, "unavailable");
+    assert.equal(context.text, undefined);
+    assert.equal(context.diagnostic,
+      "The comparison of src/long.ts between no base commit and no arrival commit " +
+      "is unavailable: the tour declares no base and arrival commit.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a declared base file missing from the base commit is unavailable, not a creation", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
+      description: "renamed", file: "src/added.ts",
+      baseFile: "src/never.ts", display: "diff"
+    });
+    assert.equal(context.kind, "unavailable");
+    assert.match(context.diagnostic || "",
+      /The comparison of src\/never\.ts → src\/added\.ts .* is unavailable: the declared base file src\/never\.ts is not in /);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a file in neither commit is an unavailable comparison, not an empty diff", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
+      description: "nowhere", file: "src/never.ts", display: "diff"
+    });
+    assert.equal(context.kind, "unavailable");
+    assert.match(context.diagnostic || "",
+      /neither src\/never\.ts in .* nor src\/never\.ts in .* is a file\./);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a step without a displayed diff inside a Changes Tour uses the ordinary file", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), {
+      description: "snapshot", file: "src/new.ts", line: 1
+    });
+    assert.equal(context.kind, "code");
+    assert.match(context.text || "", /shared header/);
+    assert.match(context.source || "", /shared header/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

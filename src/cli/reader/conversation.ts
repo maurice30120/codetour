@@ -5,14 +5,13 @@ import type {
   StepChatAgentIdentity
 } from "codetour-agent-management";
 import { buildStepChatContext } from "../stepChatSupport";
-import type { CommitFileReader, ConversationResponder, StepContextResolver } from "./collaborators";
+import type { ConversationResponder, StepContextResolver } from "./collaborators";
 
 export interface TourStepConversationOptions {
   tour: CodeTour;
   root: string;
   responder: ConversationResponder | undefined;
   resolveStepContext: StepContextResolver;
-  readCommitFile: CommitFileReader;
   /** Notified after every exchange update, so the adapter repaints the panel. */
   onChange?: () => void;
 }
@@ -107,7 +106,7 @@ export class TourStepConversation {
    * happens for a missing Step.
    */
   ask(step: number, question: string): Promise<void> {
-    const { tour, root, resolveStepContext, readCommitFile, onChange } = this.options;
+    const { tour, root, resolveStepContext, onChange } = this.options;
     const stepData = tour.steps[step];
     if (!stepData) return Promise.resolve();
     // The grounding context is built once, at question time, from the Step
@@ -116,8 +115,8 @@ export class TourStepConversation {
       String(step),
       question,
       {
-        context: () => buildStepChatContext(tour, stepData,
-          resolveStepContext(root, tour, stepData), readCommitFile),
+        context: () => buildStepChatContext(
+          stepData, resolveStepContext(root, tour, stepData)),
         workspaceRoot: root
       },
       onChange

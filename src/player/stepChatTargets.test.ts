@@ -18,14 +18,15 @@ const HEAD_REF = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 // moving tip's files.
 const MOVED_REF = "cccccccccccccccccccccccccccccccccccccccc";
 
-const BASE_PLAYER = ["const state = 0;", "const old = 1;", "const gone = 2;"].join("\n");
+const BASE_PLAYER = ["const state = 0;", "const old = 1;", "const gone = 2;", ""].join("\n");
 const HEAD_PLAYER = [
   "const state = 0;",
   "const fresh = 1;",
   "const anchor = 2;",
-  "const more = 3;"
+  "const more = 3;",
+  ""
 ].join("\n");
-const HEAD_ADDED = ["const added = 1;", "const second = 2;"].join("\n");
+const HEAD_ADDED = ["const added = 1;", "const second = 2;", ""].join("\n");
 const HEAD_OTHER = ["const snapshot = 1;", "const kept = 2;"].join("\n");
 const CURRENT_OTHER = ["const current = 9;", "const moved = 10;"].join("\n");
 const CURRENT_STALE = ["const stale = 1;", "const live = 2;"].join("\n");
@@ -75,6 +76,8 @@ interface RecordedContext {
   code?: string;
   diagnostic?: string;
   description: string;
+  comparison?: { baseFile: string; baseRef: string; file: string; ref: string };
+  diff?: { text: string; baseFile: string; baseRef: string; file: string; ref: string };
 }
 
 const changesTour = {
@@ -188,9 +191,9 @@ async function ask(question: string) {
 }
 
 function recordContexts() {
-  const received: { question: string; context: unknown }[] = [];
+  const received: { question: string; context: RecordedContext }[] = [];
   setStepChatResponder({
-    answer: async (request: { question: string; context: unknown }) => {
+    answer: async (request: { question: string; context: RecordedContext }) => {
       received.push({ question: request.question, context: request.context });
       return "Réponse du répondant.";
     }
@@ -203,7 +206,7 @@ async function endTour() {
   await host.waitFor(() => store.activeTour === null);
 }
 
-test("a diff step sends both displayed sides, identified as such", async () => {
+test("a diff step sends the complete unified diff of the displayed comparison", async () => {
   registerPlayerModule(host.extensionContext);
   host.setFileContent("src/other.ts", CURRENT_OTHER);
   const received = recordContexts();
@@ -216,37 +219,51 @@ test("a diff step sends both displayed sides, identified as such", async () => {
   await host.waitFor(() => host.panelHtml().includes("Diff step"));
   await ask("Que compare cette étape ?");
 
-  // The comparison the reader is shown: the base and tour-ref snapshots,
-  // each side labeled with its path and commit — never a single flattened
-  // file nor the workspace's current content.
+  // The comparison the reader displays: one unified diff of the base and
+  // tour-ref snapshots, with the commits and paths it compares — never two
+  // whole files, never the workspace's current content.
   assert.equal(received.length, 1);
   assert.deepEqual(received[0].context, {
     available: true,
     path: "src/player.ts",
     diff: {
-      original: { path: "src/player.ts", ref: BASE_REF, code: BASE_PLAYER },
-      modified: { path: "src/player.ts", ref: HEAD_REF, code: HEAD_PLAYER }
+      text: [
+        "diff --git a/src/player.ts b/src/player.ts",
+        "--- a/src/player.ts",
+        "+++ b/src/player.ts",
+        "@@ -1,3 +1,4 @@",
+        " const state = 0;",
+        "-const old = 1;",
+        "-const gone = 2;",
+        "+const fresh = 1;",
+        "+const anchor = 2;",
+        "+const more = 3;"
+      ].join("\n"),
+      baseFile: "src/player.ts",
+      baseRef: BASE_REF,
+      file: "src/player.ts",
+      ref: HEAD_REF
     },
     description: "L'étape explique la comparaison affichée."
   });
 });
 
-test("an added file diff identifies its empty original side", async () => {
+test("an added file diff has no original side and every line an addition", async () => {
   const received = recordContexts();
 
   await host.vscode.commands.executeCommand("codetourIA.nextTourStep");
   await host.waitFor(() => host.panelHtml().includes("Added diff step"));
   await ask("D'où vient ce fichier ?");
 
-  assert.deepEqual(received[0].context, {
-    available: true,
-    path: "src/added.ts",
-    diff: {
-      original: { path: "src/added.ts", ref: BASE_REF, code: "" },
-      modified: { path: "src/added.ts", ref: HEAD_REF, code: HEAD_ADDED }
-    },
-    description: "L'étape explique le fichier ajouté."
-  });
+  assert.equal(received[0].context.available, true);
+  assert.equal(received[0].context.diff?.text, [
+    "diff --git a/src/added.ts b/src/added.ts",
+    "--- /dev/null",
+    "+++ b/src/added.ts",
+    "@@ -0,0 +1,2 @@",
+    "+const added = 1;",
+    "+const second = 2;"
+  ].join("\n"));
 });
 
 test("a snapshot step sends the displayed Git snapshot, not the current file", async () => {
@@ -268,6 +285,49 @@ test("a snapshot step sends the displayed Git snapshot, not the current file", a
   });
 });
 
+test("an inaccessible commit is a comparison unavailable, never another file", async () => {
+  const received = recordContexts();
+
+  await endTour();
+  await startReading({
+    id: "file:///workspace/.tours/moved.tour",
+    title: "2 - Moved",
+    description: "A changes tour whose commits moved",
+    ref: MOVED_REF,
+    baseRef: BASE_REF,
+    steps: [{
+      title: "Moved diff",
+      description: "L'explication survit au commit inaccessible.",
+      file: "src/player.ts",
+      display: "diff",
+      line: 2
+    }]
+  });
+  await host.waitFor(() =>
+    host.messages.some(message => message.includes("comparison unavailable: src/player.ts"))
+  );
+  await host.waitFor(() => host.panelHtml().includes("Moved diff"));
+  await ask("Et sans comparaison ?");
+
+  // The comparison cannot be resolved: the reader is told so, the Step and
+  // its conversation stay available, and no worktree content is sent.
+  assert.equal(received.length, 1);
+  assert.deepEqual(received[0].context, {
+    available: false,
+    path: "src/player.ts",
+    description: "L'explication survit au commit inaccessible.",
+    diagnostic: `The comparison of src/player.ts between ${BASE_REF} and ${MOVED_REF} ` +
+      `is unavailable: Unknown commit: ${MOVED_REF}`,
+    comparison: {
+      baseFile: "src/player.ts",
+      baseRef: BASE_REF,
+      file: "src/player.ts",
+      ref: MOVED_REF
+    }
+  });
+  assert.equal(received[0].context.code, undefined);
+});
+
 test("an unavailable diff target is reported as such, never substituted", async () => {
   const received = recordContexts();
 
@@ -282,7 +342,7 @@ test("an unavailable diff target is reported as such, never substituted", async 
     })
   );
   await host.waitFor(() =>
-    host.messages.some(message => message.includes("file unavailable: src/gone.ts"))
+    host.messages.some(message => message.includes("comparison unavailable: src/gone.ts"))
   );
   await host.waitFor(() => host.panelHtml().includes("Gone diff"));
   await ask("Et sans comparaison ?");
@@ -293,12 +353,18 @@ test("an unavailable diff target is reported as such, never substituted", async 
   assert.deepEqual(received[0].context, {
     available: false,
     path: "src/gone.ts",
-    diagnostic: "file not found",
-    description: "L'explication survit au diff manquant."
+    description: "L'explication survit au diff manquant.",
+    diagnostic: `The comparison of src/gone.ts between ${BASE_REF} and ${HEAD_REF} ` +
+      `is unavailable: neither src/gone.ts in ${BASE_REF} nor src/gone.ts in ` +
+      `${HEAD_REF} is a file.`,
+    comparison: {
+      baseFile: "src/gone.ts", baseRef: BASE_REF, file: "src/gone.ts", ref: HEAD_REF
+    }
   });
+  assert.equal(received[0].context.code, undefined);
 });
 
-test("a diff that fell back to the current file sends that displayed file, not an invented comparison", async () => {
+test("a comparison the commits do not hold is unavailable, never the current file", async () => {
   host.setFileContent("src/stale.ts", CURRENT_STALE);
   const received = recordContexts();
 
@@ -306,7 +372,7 @@ test("a diff that fell back to the current file sends that displayed file, not a
   await startReading(
     changesStepTour("file:///workspace/.tours/stale.tour", "3 - Stale", {
       title: "Stale diff",
-      description: "Le fichier courant reste la cible affichée.",
+      description: "Le fichier courant ne remplace pas la comparaison.",
       file: "src/stale.ts",
       display: "diff",
       line: 1
@@ -315,16 +381,24 @@ test("a diff that fell back to the current file sends that displayed file, not a
   await host.waitFor(() => host.panelHtml().includes("Stale diff"));
   await ask("Que voit le lecteur ?");
 
-  // The analyzed commits don't contain the file, so playback fell back to
-  // the current file: the context mirrors that display, without claiming the
-  // comparison the reader does not see.
+  // The analyzed commits hold no such file: the reader displays no code and
+  // sends none, instead of substituting the current file's content.
   assert.equal(received.length, 1);
   assert.deepEqual(received[0].context, {
-    available: true,
+    available: false,
     path: "src/stale.ts",
-    code: "src/stale.ts:1-2 (total 2 lines)\n    1  const stale = 1;\n    2  const live = 2;",
-    description: "Le fichier courant reste la cible affichée."
+    description: "Le fichier courant ne remplace pas la comparaison.",
+    diagnostic: `The comparison of src/stale.ts between ${BASE_REF} and ${HEAD_REF} ` +
+      `is unavailable: neither src/stale.ts in ${BASE_REF} nor src/stale.ts in ` +
+      `${HEAD_REF} is a file.`,
+    comparison: {
+      baseFile: "src/stale.ts",
+      baseRef: BASE_REF,
+      file: "src/stale.ts",
+      ref: HEAD_REF
+    }
   });
+  assert.equal(received[0].context.code, undefined);
 });
 
 test("an embedded-content step sends the code the reader actually sees", async () => {
