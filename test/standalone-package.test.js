@@ -107,6 +107,74 @@ test("packaged CLI reads a Tour without a globally available Node executable", (
   }
 });
 
+test("packaged web reader serves its embedded assets and Mermaid without external connections", { timeout: 30000 }, async () => {
+  const repo = path.join(shared.tmp, "web reader repo");
+  fs.mkdirSync(repo);
+  assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
+  fs.mkdirSync(path.join(repo, ".tours"));
+  fs.writeFileSync(path.join(repo, ".tours", "web.tour"), JSON.stringify({
+    title: "Offline web", steps: [{ title: "Diagram", description: "**Diagram — Flow**\n\n```mermaid\nflowchart TD\nA[Start] --> B[End]\n```" }]
+  }));
+  // Record all outgoing TCP connections from the packaged process. The HTTP
+  // requests below originate in the test process and do not appear in this log.
+  const log = path.join(shared.tmp, "web-connections.log");
+  const preload = path.join(shared.tmp, "record-connections.cjs");
+  fs.writeFileSync(preload, `const net = require("node:net"), fs = require("node:fs");
+const original = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.env.CODETOUR_CONNECTION_LOG, "connect\\n"); return original.apply(this, args); };
+`);
+  const child = spawnPackaged(["--renderer", "web", "--no-open"], {
+    cwd: repo, env: { ...restrictedEnv(), NODE_OPTIONS: `--require="${preload}"`, CODETOUR_CONNECTION_LOG: log },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let output = "", errors = "";
+  child.stdout.on("data", chunk => { output += chunk; });
+  child.stderr.on("data", chunk => { errors += chunk; });
+  try {
+    const deadline = Date.now() + 20000;
+    while (!/http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{64}/.test(output) && Date.now() < deadline && child.exitCode === null) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const match = output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{64}/);
+    assert.ok(match, output + errors);
+    const url = new URL(match[0]);
+    const auth = await fetch(url, { redirect: "manual" });
+    assert.equal(auth.status, 303);
+    const cookie = auth.headers.get("set-cookie").split(";")[0];
+    const headers = { cookie };
+    const page = await fetch(url.origin + "/", { headers });
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /<style nonce=/);
+    assert.match(html, /<script nonce=/);
+    assert.match(html, /EventSource\("\/events"\)/);
+    assert.match(page.headers.get("content-security-policy"), /connect-src 'self'/);
+    assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)=["']https?:/i);
+    const controller = new AbortController();
+    const stream = await fetch(url.origin + "/events", { headers, signal: controller.signal });
+    const reader = stream.body.getReader();
+    let frame = "";
+    while (!frame.includes("event: state")) {
+      const part = await reader.read();
+      assert.equal(part.done, false, "state stream closed before its first event");
+      frame += Buffer.from(part.value).toString();
+    }
+    controller.abort();
+    assert.match(frame, /Offline web/);
+    const svg = frame.match(/data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/);
+    assert.ok(svg, "Mermaid SVG is embedded in the streamed description");
+    assert.match(frame, /<img[^>]+src=\\"data:image\/svg\+xml;base64,/);
+    assert.match(Buffer.from(svg[1], "base64").toString(), /<svg/);
+    const quit = await fetch(url.origin + "/api/quit", { method: "POST", headers: { ...headers, origin: url.origin, "content-type": "application/json" }, body: "{}" });
+    assert.equal(quit.status, 200);
+    const code = await new Promise(resolve => child.once("exit", resolve));
+    assert.equal(code, 0, errors);
+    assert.equal(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "", "", "packaged reader made an outgoing TCP connection");
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+});
+
 test("packaged codetour installs and uninstalls the Copilot plugin offline", () => {
   const workspace = path.join(shared.tmp, "plugin workspace");
   fs.mkdirSync(workspace);
