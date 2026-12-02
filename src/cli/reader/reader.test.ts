@@ -126,17 +126,22 @@ class FakeResponder implements ConversationResponder {
    */
   openSession(): AgentSession {
     const responder = this;
+    // The session's workspace: the one the message that opened it declared.
+    // A later message of the same session omits it, as the Agent Controller's
+    // sessions fall back to their controller's root (ADR 0042).
+    let root = "";
     return {
       identity: () => responder.identity(),
       models: () => responder.selector
         ? { options: responder.selector.values, model: responder.selector.value }
         : undefined,
       prompt: (message, events) => {
+        root = message.workspaceRoot ?? root;
         const request: StepChatRequest = {
           question: message.text,
           context: message.context,
           history: [...(message.history ?? [])],
-          workspaceRoot: message.workspaceRoot ?? ""
+          workspaceRoot: root
         };
         responder.requests.push(request);
         const answerEvents: StepChatAnswerEvents = {
@@ -755,7 +760,7 @@ test("the status line reports the reading mode and its key hints", async () => {
   assert.equal(reader.getState().status.hints, " ←/→ step · j/k scroll · q quit");
 });
 
-test("a wide terminal spells the hints out and an agent adds the ask hint", async () => {
+test("a wide terminal spells the hints out and an agent adds the ask and model hints", async () => {
   const { reader, descriptions } = harness([{ title: "Only", description: "Hello" }], {
     columns: 130,
     responder: new FakeResponder()
@@ -765,7 +770,9 @@ test("a wide terminal spells the hints out and an agent adds the ask hint", asyn
   await opening;
   const status = reader.getState().status;
   assert.equal(status.mode, "READ");
-  assert.equal(status.hints, " ←/→ previous/next · j/k scroll · PgUp/PgDn page · a ask · q quit");
+  // The fake responder accepts a model change, so the reader offers the
+  // model key next to the ask key (ticket #266).
+  assert.equal(status.hints, " ←/→ previous/next · j/k scroll · PgUp/PgDn page · a ask · m model · q quit");
   // The right segments: the voice state first, then the agent.
   assert.deepEqual(status.rightSegments, ["VOICE OFF", "fake (preselected)"]);
 });
@@ -1245,7 +1252,8 @@ test("a finished session ignores resize and further questions", async () => {
 test("an exchange is recorded under its own Step across navigation", async () => {
   const responder = new FakeResponder();
   let release: (() => void) | undefined;
-  responder.nextAnswer = () => new Promise<string>(resolve => {
+  responder.nextAnswer = (_request, events) => new Promise<string>(resolve => {
+    events?.onAnswerDelta?.("partial ");
     release = () => resolve("answer");
   });
   const { reader, descriptions } = harness([
@@ -1267,14 +1275,17 @@ test("an exchange is recorded under its own Step across navigation", async () =>
   let state = reader.getState();
   assert.equal(state.currentStep, 1);
   assert.equal(state.conversation.exchanges.length, 0);
-  // The exchange stayed with the Step it was asked about.
+  // The exchange stayed with the Step it was asked about, and the step change
+  // released its session: the answer still in flight was interrupted and keeps
+  // only what streamed, never the late completion (ADR 0042).
   reader.navigateTo(0);
   descriptions.commit(0, "<p>first again</p>");
   await flush();
   state = reader.getState();
   assert.equal(state.conversation.exchanges.length, 1);
   assert.equal(state.conversation.exchanges[0].question, "about the first?");
-  assert.equal(state.conversation.exchanges[0].answer, "answer");
+  assert.equal(state.conversation.exchanges[0].interrupted, true);
+  assert.equal(state.conversation.exchanges[0].answer, "partial ");
 });
 
 test("the conversation panel pins to the bottom of the extents the adapter reports", async () => {
@@ -1437,27 +1448,42 @@ test("tool uses are stored keyed by call and the latest activity wins", async ()
   assert.equal(exchange.activity, "src/a.ts (completed)");
 });
 
-test("a completed exchange becomes the history of the Step's next question", async () => {
+test("a completed exchange becomes the history of the Step's next session", async () => {
   const responder = new FakeResponder();
   responder.nextAnswer = async () => "first answer";
-  const { reader, descriptions } = harness([{ title: "Only", description: "Hello" }], {
-    responder
-  });
+  const { reader, descriptions } = harness([
+    { title: "First", description: "Hello" },
+    { title: "Second", description: "World" }
+  ], { responder });
   const opening = reader.open();
-  descriptions.commit(0, "<p>only</p>");
+  descriptions.commit(0, "<p>first</p>");
   await opening;
   await reader.ask("first?");
   responder.nextAnswer = async () => "second answer";
   await reader.ask("second?");
-  // Every exchange that completed feeds the follow-up question, empty
-  // answers included; a failed, interrupted or still-pending exchange
-  // never does (ADR 0027) — and the history is per Step.
+  // A follow-up continues the session its Step opened: it reinjects neither
+  // the Step Context nor the exchanges the agent already holds (ADR 0042).
   assert.deepEqual(responder.requests[0].history, []);
-  assert.deepEqual(responder.requests[1].history, [
-    { question: "first?", answer: "first answer" }
+  assert.deepEqual(responder.requests[1].history, []);
+  assert.equal(responder.requests[1].context, undefined);
+
+  // Leaving the Step releases that session: the next question opens a new one,
+  // whose first message carries the Step Context and the exchanges that
+  // completed — empty answers included; a failed, interrupted or still-pending
+  // exchange never does (ADR 0042).
+  reader.navigateTo(1);
+  descriptions.commit(1, "<p>second</p>");
+  await flush();
+  reader.navigateTo(0);
+  descriptions.commit(0, "<p>first again</p>");
+  await flush();
+  responder.nextAnswer = async () => "third answer";
+  await reader.ask("third?");
+  assert.equal(responder.requests[2].context?.description, "Hello");
+  assert.deepEqual(responder.requests[2].history, [
+    { question: "first?", answer: "first answer" },
+    { question: "second?", answer: "second answer" }
   ]);
-  // The history is per Step: it follows the Step the question was asked about.
-  assert.equal(responder.requests[1].history.length, 1);
 });
 
 test("suggestion digits are ignored while an answer streams", async () => {

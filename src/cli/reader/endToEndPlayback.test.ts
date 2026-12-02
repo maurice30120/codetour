@@ -120,17 +120,22 @@ class ScriptedResponder implements ConversationResponder {
 
   openSession(): AgentSession {
     const responder = this;
+    // The session's workspace: the one the message that opened it declared.
+    // A later message of the same session omits it, as the Agent Controller's
+    // sessions fall back to their controller's root (ADR 0042).
+    let root = "";
     return {
       identity: () => responder.agent,
       models: () => (responder.selector
         ? { options: responder.selector.values, model: responder.selector.value }
         : undefined),
       prompt: message => {
+        root = message.workspaceRoot ?? root;
         const request: StepChatRequest = {
           question: message.text,
           context: message.context,
           history: [...(message.history ?? [])],
-          workspaceRoot: message.workspaceRoot ?? ""
+          workspaceRoot: root
         };
         responder.requests.push(request);
         const answer = "Seen " + (request.context?.available
