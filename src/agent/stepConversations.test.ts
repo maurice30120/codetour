@@ -52,6 +52,8 @@ test("a question records its exchange and returns the completed answer", async (
       toolUses: [],
       // A responder that names no agent leaves the exchange without one.
       agent: undefined,
+      // The faked grounding context is unavailable: nothing degraded.
+      contextDiagnostic: undefined,
       pending: false,
       interrupted: false,
       failed: false

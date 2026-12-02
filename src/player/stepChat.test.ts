@@ -251,7 +251,13 @@ test("a question sends the displayed buffer, path and description to the respond
   assert.deepEqual(request.context, {
     available: true,
     path: "src/player.ts",
-    code: 'import { store } from "./store";\n\n// lecture modifiée\nstartPlayer();',
+    // The buffer is shorter than the shared Context Window, so it is sent
+    // whole — numbered under its header, never the file on disk.
+    code: 'src/player.ts:1-4 (total 4 lines)\n' +
+      '    1  import { store } from "./store";\n' +
+      '    2  \n' +
+      '    3  // lecture modifiée\n' +
+      '    4  startPlayer();',
     description: "Le lecteur démarre ici.\n\nBienvenue dans le lecteur."
   });
   assert.deepEqual(request.history, []);

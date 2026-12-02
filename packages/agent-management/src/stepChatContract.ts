@@ -25,8 +25,13 @@ export type StepChatContext =
       available: true;
       // The tour's declared path for the step target, when it has one.
       path?: string;
-      // The code the reader actually sees for the step target.
+      // The code sent for the step target: the Context Window of the code
+      // the reader actually sees (ADR 0043).
       code: string;
+      // What degraded while the context was built — an anchor that matched
+      // nothing, a line out of bounds: displayed by the reader and reported
+      // to the agent, never silently dropped.
+      diagnostic?: string;
       description: string;
     }
   | {

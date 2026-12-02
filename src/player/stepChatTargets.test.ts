@@ -261,7 +261,8 @@ test("a snapshot step sends the displayed Git snapshot, not the current file", a
   assert.deepEqual(received[0].context, {
     available: true,
     path: "src/other.ts",
-    code: HEAD_OTHER,
+    // The snapshot is short: every line travels, numbered under its header.
+    code: "src/other.ts:1-2 (total 2 lines)\n    1  const snapshot = 1;\n    2  const kept = 2;",
     description: "L'étape explique le snapshot affiché."
   });
 });
@@ -319,7 +320,7 @@ test("a diff that fell back to the current file sends that displayed file, not a
   assert.deepEqual(received[0].context, {
     available: true,
     path: "src/stale.ts",
-    code: CURRENT_STALE,
+    code: "src/stale.ts:1-2 (total 2 lines)\n    1  const stale = 1;\n    2  const live = 2;",
     description: "Le fichier courant reste la cible affichée."
   });
 });
@@ -357,7 +358,9 @@ test("an embedded-content step sends the code the reader actually sees", async (
   assert.deepEqual(received[0], {
     available: true,
     path: "player.ts",
-    code: 'const embedded = true;\nstartPlayer(embedded);\n',
+    // The embedded text is sent whole, numbered: the same shared window as
+    // every other target, with no truncation of its own.
+    code: "player.ts:1-2 (total 2 lines)\n    1  const embedded = true;\n    2  startPlayer(embedded);",
     description: "Étape à contenu embarqué."
   });
   assert.match(lastChatUpdate().exchanges[0].answerHtml, /Réponse embarquée/);
@@ -441,7 +444,7 @@ test("a URI step sends the code displayed at its target", async () => {
   assert.deepEqual(received[0], {
     available: true,
     path: "file:///workspace/src/player.ts",
-    code: "const player = true;\nstart();",
+    code: "file:///workspace/src/player.ts:1-2 (total 2 lines)\n    1  const player = true;\n    2  start();",
     description: "Étape ancrée à une URI."
   });
   assert.match(lastChatUpdate().exchanges[0].answerHtml, /Réponse URI/);
