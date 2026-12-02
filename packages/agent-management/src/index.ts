@@ -91,6 +91,20 @@ export {
 } from "./fallbackStepChatAgent";
 
 export {
+  createAgentController,
+  type AgentConnectionResult,
+  type AgentController,
+  type AgentControllerOptions,
+  type AgentControllerState,
+  type AgentProfileState,
+  type AgentSession,
+  type AgentSessionEvents,
+  type AgentSessionMessage,
+  type AgentSessionModels,
+  type AgentTerminalConnection
+} from "./agentController";
+
+export {
   PI_READONLY_LAUNCHER_VERSION,
   PI_READONLY_TOOLS,
   piAcpEntry,

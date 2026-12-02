@@ -636,7 +636,7 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
           + (model.value === selected ? ' selected' : '') + '>'
           + escapeHtml(model.name) + '</option>'
         ).join("");
-    // The Model control stays visible for as long as an Agent Selection owns
+    // The Model control stays visible for as long as an Agent Controller owns
     // the panel: an agent that announces no model says so instead of hiding.
     const setModels = (models, selected) => {
       chatModels = Array.isArray(models) ? models : [];
