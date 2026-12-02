@@ -306,7 +306,7 @@ export interface StepChatConversationView {
   // handshake, preselected before it.
   agent?: StepChatAgentIdentity;
   // The Agent Catalogue with each profile's probed availability; absent when
-  // no selection owns the panel (an injected responder).
+  // no Agent Controller owns the panel (an injected responder).
   agents?: TourAgentAvailability[];
   // True when the initial probe settled and no profile can answer: the
   // composer is disabled and the panel explains it.
@@ -314,7 +314,7 @@ export interface StepChatConversationView {
   // The model values the selected Agent Profile announces, and the one the
   // Model control shows: the model the agent confirmed, else the reader's
   // remembered choice, else the value the probe's session announced. Absent
-  // when no Agent Selection owns the panel, empty when the agent announces no
+  // when no Agent Controller owns the panel, empty when the agent announces no
   // model.
   modelOptions?: AcpModelValue[];
   model?: string;
