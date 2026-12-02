@@ -188,8 +188,11 @@ export function openStepChatAgents(
   root: string,
   onSettled?: () => void
 ): void {
+  // An injected responder is the tests' transport: opening the panel keeps
+  // the injected agent stack instead of replacing it with a controller.
+  if (injectedResponder) return;
   closeStepChatAgents();
-  if (injectedResponder || !createController) return;
+  if (!createController) return;
   const created = createController(root);
   // The session held here only paints the agent and model state; the
   // conversation engine opens the session its questions go to, at the first
