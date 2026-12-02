@@ -9,15 +9,14 @@ import { Command, CommanderError } from "commander";
 import type { CodeTour } from "../store";
 import { loadTour } from "../store/tourSchema";
 import { discoverToursFromRoot, visibleTours } from "../core/tourDiscovery";
-import { renderDescription } from "codetour-description-renderer";
 import { runCreateTourCommand } from "./createTour";
 import { runReviseTourCommand } from "./reviseTour";
 import { createStandaloneTourHtml } from "./html";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
 import { installerManagedDirectory, removeInstallerInstallation } from "./installation";
+import { renderStepDescriptionMarkdown } from "./stepDescription";
 import { resolveReadonlyStepContext } from "./stepContext";
-import { readTourImages } from "./stepImages";
 import { runTerminalTour } from "./terminal";
 import { runInternalOpenVsCode } from "./internalOpenVscode";
 import { runInternalValidateTour } from "./internalValidateTour";
@@ -399,15 +398,8 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
     path.join(os.tmpdir(), "codetour-" + randomUUID() + ".html");
   const contexts = tour.steps.map(step => resolveReadonlyStepContext(root, tour, step));
   const html = await createStandaloneTourHtml(tour, contexts, {
-    // The browser is a real HTML surface: the sanitized SVG stays sharp at
-    // every zoom level, unlike the terminal's half-block preview (ADR 0021).
-    renderStepDescription: async description => {
-      const { images } = await readTourImages(root, description);
-      return renderDescription(description, "dark", {
-        diagramFormat: "svg",
-        resolveImageBytes: imagePath => images.get(imagePath)
-      });
-    }
+    // The same browser description pipeline the web reader uses.
+    renderStepDescription: description => renderStepDescriptionMarkdown(root, description)
   });
   await fs.writeFile(output, html, "utf8");
   if (!process.env.CODETOUR_TEST_HTML_OUTPUT) {

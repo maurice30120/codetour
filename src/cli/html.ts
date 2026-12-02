@@ -1,5 +1,6 @@
 import type { CodeTour } from "../store";
 import { escapeHtml, renderMarkdownToHtml } from "../player/markdown";
+import { renderStepContextHtml } from "./stepContextHtml";
 import { palette } from "./palette";
 import type { ReadonlyStepContext } from "./stepContext";
 
@@ -26,7 +27,7 @@ export async function createStandaloneTourHtml(
     ),
     anchor: step.file || step.uri || step.directory || step.view || "",
     line: step.line,
-    contextHtml: renderContextHtml(contexts[index])
+    contextHtml: renderStepContextHtml(contexts[index])
   })));
 
   // Escape '<' so tour-authored text cannot end the embedded script tag.
@@ -98,27 +99,4 @@ export async function createStandaloneTourHtml(
     '<section id="description"></section><section id="code"></section></article>' +
     '<section id="done" hidden>Tour complete. You can close this window.</section></main>' +
     '<script>' + script + '</script></body></html>';
-}
-
-/** Render Git's authoritative unified diff without recomputing comparisons. */
-function renderContextHtml(context?: ReadonlyStepContext): string {
-  if (!context || context.kind === "none" || context.kind === "directory") return "";
-  const label = escapeHtml(context.label || "Source context");
-  if (context.kind === "unavailable") {
-    return '<section class="code-context"><h2>' + label + '</h2><p>' +
-      escapeHtml(context.diagnostic || "Target unavailable") + '</p></section>';
-  }
-  const body = context.kind === "diff"
-    ? (context.text || "").split("\n").map(line => {
-        const klass = line.startsWith("+") && !line.startsWith("+++") ? " diff-add" :
-          line.startsWith("-") && !line.startsWith("---") ? " diff-remove" :
-          line.startsWith("@@") ? " diff-hunk" : " diff-context";
-        // One block per diff row so the tinted background covers the whole
-        // line instead of only the glyphs of the line.
-        return '<div class="diff-line' + klass + '">' +
-          (escapeHtml(line) || " ") + '</div>';
-      }).join("")
-    : escapeHtml(context.text || "");
-  return '<section class="code-context" aria-label="Read-only source"><h2>' +
-    label + '</h2><pre><code>' + body + '</code></pre></section>';
 }
