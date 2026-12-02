@@ -111,6 +111,19 @@ test("a non-file URI is an action only VS Code runs", () => {
   assert.equal(result.text, undefined);
 });
 
+test("a non-file URI the host displays is ordinary text, without the note", () => {
+  // VS Code opens the URI, so what it displays is what it sends: the note
+  // only exists for the readers that cannot open it.
+  const result = classifyStepContextTarget(
+    step({ uri: "untitled:notes.md" }),
+    probeOf("const shown = true;")
+  );
+  assert.equal(result.kind, "code");
+  assert.equal(result.label, "untitled:notes.md");
+  assert.equal(result.text, "const shown = true;");
+  assert.equal(result.note, undefined);
+});
+
 test("a file URI is an ordinary file", () => {
   const result = classifyStepContextTarget(
     step({ uri: "file:///workspace/src/a.ts" }),

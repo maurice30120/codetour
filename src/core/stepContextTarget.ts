@@ -112,12 +112,14 @@ export function classifyStepContextTarget(
   if (step.view !== undefined || step.commands !== undefined) {
     return { kind: "vscode-only", note: VSCODE_ONLY_NOTE };
   }
-  if (step.uri !== undefined && !isFileUri(step.uri)) {
-    return { kind: "vscode-only", label: step.uri, note: VSCODE_ONLY_NOTE };
-  }
   if (step.file || step.uri) {
     const label = (step.file || step.uri)!;
     if (!content) {
+      // A non-file URI is only an action when the host cannot display it:
+      // VS Code opens it, every other reader shows the note (#388).
+      if (step.uri !== undefined && !isFileUri(step.uri)) {
+        return { kind: "vscode-only", label, note: VSCODE_ONLY_NOTE };
+      }
       return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
     }
     // The size is decided before the content is read or diffed: a target
