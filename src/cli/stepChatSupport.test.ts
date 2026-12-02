@@ -106,9 +106,11 @@ test("a command is found only when it is an executable on PATH", {
   }
 });
 
-test("a question is grounded in the code or the two diff snapshots on screen", () => {
+const BASE_REF = "a".repeat(40);
+const HEAD_REF = "b".repeat(40);
+
+test("a question is grounded in the code, the displayed comparison or its absence", () => {
   const code = buildStepChatContext(
-    { id: "t", title: "T", steps: [] },
     { title: "Step", description: "Explains", file: "src/a.ts" },
     { kind: "code", label: "src/a.ts", text: "const a = 1;" }
   );
@@ -120,24 +122,39 @@ test("a question is grounded in the code or the two diff snapshots on screen", (
     description: "Explains"
   });
 
+  const comparison = {
+    baseFile: "src/a.ts", baseRef: BASE_REF, file: "src/a.ts", ref: HEAD_REF
+  };
   const diff = buildStepChatContext(
-    { id: "t", title: "T", baseRef: "a".repeat(40), ref: "b".repeat(40), steps: [] },
     { title: "Step", description: "Explains", file: "src/a.ts", display: "diff" },
-    { kind: "diff", label: "src/a.ts", text: "@@ -1 +1 @@" },
-    (ref, file) => ref[0] + ":" + file
+    { kind: "diff", label: "src/a.ts", text: "@@ -1 +1 @@", comparison }
   );
+  // The complete unified diff the reader displays travels with the commits
+  // and paths it compares: one resolution, never two whole files.
   assert.deepEqual(diff, {
     available: true,
     path: "src/a.ts",
-    diff: {
-      original: { path: "src/a.ts", ref: "a".repeat(40), code: "a:src/a.ts" },
-      modified: { path: "src/a.ts", ref: "b".repeat(40), code: "b:src/a.ts" }
-    },
+    diff: { text: "@@ -1 +1 @@", ...comparison },
     description: "Explains"
   });
 
+  const reason = "The comparison of src/a.ts between " + BASE_REF + " and " +
+    HEAD_REF + " is unavailable: Invalid persisted Git commit " + HEAD_REF + ".";
+  const unavailableComparison = buildStepChatContext(
+    { title: "Step", description: "Explains", file: "src/a.ts", display: "diff" },
+    { kind: "unavailable", label: "src/a.ts", diagnostic: reason, comparison }
+  );
+  // A comparison that cannot be resolved keeps its description and tells the
+  // agent which commits and paths are missing — no other file stands in.
+  assert.deepEqual(unavailableComparison, {
+    available: false,
+    path: "src/a.ts",
+    description: "Explains",
+    reason,
+    comparison
+  });
+
   const unavailable = buildStepChatContext(
-    { id: "t", title: "T", steps: [] },
     { title: "Step", description: "Explains", directory: "src" },
     { kind: "directory", label: "src" }
   );
@@ -173,7 +190,7 @@ test("the terminal sends the shared window, not the five lines it displays", () 
 
     // ...while the agent receives the hundred-line window of the shared
     // policy, computed on the same full source.
-    const built = buildStepChatContext(tour, step, displayed);
+    const built = buildStepChatContext(step, displayed);
     assert.equal(built.available, true);
     assert.ok(built.available && !("diff" in built));
     const rows = built.code.split("\n");
@@ -194,7 +211,7 @@ test("an anchor the terminal cannot resolve sends the whole file with its diagno
     const step = { description: "Explains", file: "src/long.ts", pattern: "nowhere" };
     const displayed = resolveReadonlyStepContext(root, tour, step);
 
-    const built = buildStepChatContext(tour, step, displayed);
+    const built = buildStepChatContext(step, displayed);
 
     assert.ok(built.available && !("diff" in built));
     // Nothing is truncated and nothing is silently replaced: the whole file
@@ -264,6 +281,51 @@ test("the agent is told the diagnostic of the context it receives", {
     // knows the whole file was sent because the anchor matched nothing.
     assert.match(JSON.stringify(prompt?.params),
       /The anchor was not found; the whole file is sent\./);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the agent is told which comparison is missing, never given another version", {
+  timeout: 60_000
+}, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-comparison-"));
+  try {
+    const log = path.join(directory, "agent.log");
+    const responder = createAcpStepChatResponder({
+      name: "Copilot",
+      entry: { command: process.execPath, args: [fakeAgent, log], cwd: directory }
+    });
+    const reason = "The comparison of src/a.ts between " + BASE_REF + " and " +
+      HEAD_REF + " is unavailable: Invalid persisted Git commit " + HEAD_REF + ".";
+    await responder.answer({
+      question: "Que compare cette étape ?",
+      context: {
+        available: false,
+        path: "src/a.ts",
+        description: "Step",
+        reason,
+        comparison: {
+          baseFile: "src/a.ts", baseRef: BASE_REF, file: "src/a.ts", ref: HEAD_REF
+        }
+      },
+      history: [],
+      workspaceRoot: directory
+    });
+    await responder.dispose();
+
+    const prompt = readFileSync(log, "utf8")
+      .split("\n")
+      .filter(line => line.trim())
+      .map(line => JSON.parse(line) as { method?: string; params?: unknown })
+      .find(entry => entry.method === "session/prompt");
+    const sent = JSON.stringify(prompt?.params);
+    // The agent receives the commit identities the reader was missing, is
+    // told no code is displayed, and is given no substitute file.
+    assert.match(sent, new RegExp(BASE_REF));
+    assert.match(sent, new RegExp(HEAD_REF));
+    assert.match(sent, /No code is currently displayed for this tour step/);
+    assert.match(sent, /The comparison of src\/a\.ts between/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

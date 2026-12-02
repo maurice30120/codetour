@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { buildStepChatContext } from "./stepChatSupport";
 import { resolveReadonlyStepContext } from "./stepContext";
 import type { CodeTour } from "../store";
 
@@ -163,6 +164,34 @@ test("a renamed file is one diff of both declared paths, with its change", () =>
     assert.equal(rows[4], "+++ b/src/new.ts");
     assert.ok(rows.includes("+const newlyAdded = 1;"));
     assert.match(context.label || "", /src\/old\.ts → src\/new\.ts/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the displayed diff and the sent diff are the same bytes, for every kind of change", () => {
+  const { root, baseRef, ref } = fixture();
+  try {
+    const tour = changesTour(baseRef, ref);
+    for (const step of [
+      { description: "modified", file: "src/long.ts", display: "diff" as const },
+      { description: "new", file: "src/added.ts", display: "diff" as const },
+      { description: "gone", file: "src/removed.ts", display: "diff" as const },
+      {
+        description: "renamed", file: "src/new.ts",
+        baseFile: "src/old.ts", display: "diff" as const
+      }
+    ]) {
+      const displayed = resolveReadonlyStepContext(root, tour, step);
+      const sent = buildStepChatContext(step, displayed);
+      assert.ok(sent.available && "diff" in sent, step.description);
+      assert.equal(sent.diff.text, displayed.text, step.description);
+      // The sends carry the commits and paths the reader displayed.
+      assert.deepEqual({
+        baseFile: sent.diff.baseFile, baseRef: sent.diff.baseRef,
+        file: sent.diff.file, ref: sent.diff.ref
+      }, displayed.comparison);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

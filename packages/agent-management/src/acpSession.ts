@@ -70,8 +70,10 @@ export interface TourStepContext {
   code: string;
   /**
    * What degraded while the Step Context was built — an anchor that matched
-   * nothing, a line that was clamped. The agent is told before the code, so
-   * it knows why it receives the whole file or another range (ADR 0043).
+   * nothing, a line that was clamped — or, for an unavailable context, what
+   * is missing: an inaccessible commit, an invalid diff reference. The agent
+   * is told it before the code, so it knows why it receives the whole file,
+   * another range, or no code at all (ADR 0043).
    */
   codeNotice?: string;
   /**
@@ -240,6 +242,9 @@ function buildPromptBlocks(
     contextLines.push(
       "No code is currently displayed for this tour step; do not guess or read another file as a stand-in."
     );
+    if (context.codeNotice) {
+      contextLines.push(`Context notice: ${context.codeNotice}`);
+    }
     contextLines.push(`Description: ${context.description}`);
   } else {
     contextLines.push(`File: ${context.filePath}`);

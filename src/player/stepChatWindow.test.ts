@@ -154,7 +154,6 @@ test("the terminal and VS Code send byte-identical code for the same step and so
     // disk, VS Code's buffer above.
     const vscode = await capturedContext(step, source(300));
     const terminal = buildStepChatContext(
-      cliTour,
       step,
       resolveReadonlyStepContext(directory, cliTour, step)
     ) as RecordedContext;

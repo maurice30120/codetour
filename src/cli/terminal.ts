@@ -4,7 +4,6 @@ import { NarrationController } from "./narration/NarrationController";
 import { createSystemSpeech } from "./narration/SystemSpeech";
 import { palette } from "./palette";
 import {
-  commitFileReader,
   NO_AGENT_INSTALLED_MESSAGE,
   openTerminalChat,
   type TerminalChatSession
@@ -124,7 +123,6 @@ export function composeTerminalReader(options: TerminalReaderCompositionOptions)
     // decision module — canonical workspace, reuse or new window, extension
     // URI contract — with the real `code` launcher.
     openInVsCode: injected.openInVsCode ?? createOpenInVsCodeInvoker(),
-    readCommitFile: commitFileReader(root),
     onViewChange: options.onViewChange
   });
 }

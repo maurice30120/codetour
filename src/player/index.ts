@@ -220,7 +220,7 @@ export function getNextTour(): CodeTour | undefined {
 }
 
 
-async function renderCurrentStep(forceCurrentFile = false) {
+async function renderCurrentStep() {
   const version = ++renderVersion;
   if (store.activeTour!.thread) {
     store.activeTour!.thread.dispose();
@@ -236,10 +236,19 @@ async function renderCurrentStep(forceCurrentFile = false) {
   }
 
   const workspaceRoot = store.activeTour?.workspaceRoot;
-  let diff = forceCurrentFile ? undefined : await getStepDiff(step, currentTour, workspaceRoot);
-  let uri = diff?.modified || await getStepFileUri(
-    step, workspaceRoot, step.display === "diff" ? undefined : currentTour.ref
-  );
+  const resolution = await getStepDiff(step, currentTour, workspaceRoot);
+  let diff = resolution.kind === "diff" ? resolution.diff : undefined;
+  // The step a Tour declares as a comparison never shows another version of
+  // the code: an unavailable comparison leaves the description, the
+  // conversation and the reading intact, with no code displayed (ADR 0043).
+  const comparisonFailure = resolution.kind === "unavailable"
+    ? resolution.reason
+    : undefined;
+  let uri = diff
+    ? diff.modified
+    : comparisonFailure !== undefined
+    ? CONTENT_URI
+    : await getStepFileUri(step, workspaceRoot, currentTour.ref);
   let unavailableFile = false;
   let document: TextDocument | undefined;
   let line = step.line
@@ -249,29 +258,36 @@ async function renderCurrentStep(forceCurrentFile = false) {
     : undefined;
 
   // The existing fallback when a step's target cannot be opened: the reader
-  // is warned, the step stays readable and the tour continues.
-  const markUnavailableFile = () => {
+  // is warned, the step stays readable and the tour continues. Nothing is
+  // substituted for a comparison: its own failure is what is reported.
+  const markUnavailableFile = (
+    notice = `file unavailable: ${step.file || step.uri}`
+  ) => {
     unavailableFile = true;
     line = 0;
     uri = CONTENT_URI;
     if (version === renderVersion) {
       window.showWarningMessage(
-        `CodeTour: file unavailable: ${step.file || step.uri}. You can continue the tour.`
+        `CodeTour: ${notice}. You can continue the tour.`
       );
     }
   };
+  if (comparisonFailure !== undefined) {
+    markUnavailableFile(
+      `comparison unavailable: ${step.file || step.uri} (${comparisonFailure})`
+    );
+  }
 
-  if (step.display === "diff" && step.file) {
+  // The comparison the reader displays is the snapshot pair the Chat's own
+  // context is built from; a pair that cannot be opened is unavailable.
+  if (diff) {
     try {
       document = await workspace.openTextDocument(uri);
-    } catch {
+    } catch (error) {
       diff = undefined;
-      uri = await getStepFileUri(step, workspaceRoot);
-      try {
-        document = await workspace.openTextDocument(uri);
-      } catch {
-        markUnavailableFile();
-      }
+      markUnavailableFile(
+        `comparison unavailable: ${step.file || step.uri} (${messageOf(error)})`
+      );
     }
   }
   if (version !== renderVersion || !store.activeTour || !controller) return;
@@ -344,9 +360,16 @@ async function renderCurrentStep(forceCurrentFile = false) {
   } else if (currentDiff) {
     try {
       await showDiff(currentDiff, range, selection, version);
-    } catch {
-      if (version === renderVersion) await renderCurrentStep(true);
-      return;
+    } catch (error) {
+      if (version !== renderVersion) return;
+      // The comparison could not be shown: the step stays readable, with no
+      // other version of the code substituted for the missing comparison.
+      markUnavailableFile(
+        `comparison unavailable: ${step.file || step.uri} (${messageOf(error)})`
+      );
+      currentDiff = undefined;
+      currentAnchor = undefined;
+      currentSelection = undefined;
     }
   } else {
     try {
@@ -551,6 +574,11 @@ async function presentCurrentStepInThread(
   thread.collapsibleState =
     CommentThreadCollapsibleState.Expanded;
 
+}
+
+/** The message of a failure the reader reports instead of substituting. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function showDiff(diff: StepDiff, range: Range, selection: Selection, version: number) {

@@ -227,11 +227,12 @@ export class StepConversations {
       if (exchange.interrupted) {
         return this.view(conversation);
       }
-      // A resolution that had to degrade is part of what the question was
-      // grounded in: it stays with the exchange, displayed like the agent
-      // was told (ADR 0043). A diff context carries no diagnostic yet.
-      exchange.contextDiagnostic =
-        context.available && !("diff" in context) ? context.diagnostic : undefined;
+      // What degraded — or, for an unavailable context, what is missing —
+      // is part of what the question was grounded in: it stays with the
+      // exchange, displayed like the agent was told (ADR 0043).
+      exchange.contextDiagnostic = context.available
+        ? ("diff" in context ? undefined : context.diagnostic)
+        : context.reason;
       const answer = await this.responder.answer(
         {
           question: text,

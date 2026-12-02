@@ -9,14 +9,23 @@
 
 import type { AcpModelSelector } from "./acpModelOptions";
 
-/** One side of a displayed diff comparison, identified as such. */
-export interface StepChatDiffSide {
-  // The tour's declared path for this side's file.
-  path: string;
-  // The Git commit whose snapshot this side displays.
+/** The commits and paths of a comparison, as the Tour declares them. */
+export interface StepChatComparisonIdentity {
+  // The tour's declared path for the base side's file.
+  baseFile: string;
+  // The Git commit the base side is read at.
+  baseRef: string;
+  // The tour's declared path for the arrival side's file.
+  file: string;
+  // The Git commit the arrival side is read at.
   ref: string;
-  // The side's displayed content.
-  code: string;
+}
+
+/** A displayed comparison: one unified diff, with what it compares. */
+export interface StepChatComparison extends StepChatComparisonIdentity {
+  // The complete unified diff the reader displays, created and deleted
+  // files included (ADR 0043).
+  text: string;
 }
 
 /** The step context captured for a question, faithful to the display. */
@@ -38,9 +47,9 @@ export type StepChatContext =
       available: true;
       // The tour's declared path label of the compared files.
       path: string;
-      // A diff step displays two sides: both are transmitted, each
-      // identified with its own path and Git commit.
-      diff: { original: StepChatDiffSide; modified: StepChatDiffSide };
+      // A diff step displays a comparison: its complete unified diff
+      // travels, with the commits and paths it compares.
+      diff: StepChatComparison;
       description: string;
     }
   | {
@@ -48,6 +57,13 @@ export type StepChatContext =
       // such and never silently replaced by another file.
       available: false;
       path?: string;
+      // Why the context is missing — an inaccessible commit, an invalid
+      // diff reference, a failed read: displayed by the reader and
+      // reported to the agent, never silently dropped.
+      reason?: string;
+      // The comparison a diff step could not resolve, so the agent still
+      // learns which commits and paths the reader was missing.
+      comparison?: StepChatComparisonIdentity;
       description: string;
     };
 

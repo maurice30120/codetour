@@ -1,6 +1,6 @@
 import { Uri, window, workspace } from "vscode";
-import { ActiveTour, CodeTourStep } from "../store";
-import { FS_SCHEME } from "../constants";
+import { ActiveTour, CodeTour, CodeTourStep } from "../store";
+import { FS_SCHEME, FS_SCHEME_CONTENT } from "../constants";
 import { getStepFileUri } from "../utils";
 import {
   AgentSelection,
@@ -16,6 +16,12 @@ import {
   StepConversations,
   type StepConversationView
 } from "../agent/stepConversations";
+import {
+  comparisonUnavailable,
+  stepContextUnifiedDiff,
+  type StepContextComparison,
+  type StepContextDiffSide
+} from "../core/stepContextDiff";
 import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
 import { getStepDiff, getStepDiffPath } from "./diff";
 import {
@@ -74,8 +80,8 @@ import {
   StepChatAgentUnavailableError,
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
+  type StepChatComparisonIdentity,
   type StepChatContext,
-  type StepChatDiffSide,
   type StepChatHistoryEntry,
   type StepChatRequest,
   type StepChatResponder,
@@ -85,8 +91,8 @@ import {
 export type {
   StepChatAgentIdentity,
   StepChatAnswerEvents,
+  StepChatComparisonIdentity,
   StepChatContext,
-  StepChatDiffSide,
   StepChatHistoryEntry,
   StepChatRequest,
   StepChatResponder,
@@ -499,16 +505,18 @@ function interruptedAnswerHtml(streamedAnswer: string): string {
  * Captures the step context faithful to what the reader is shown, reusing
  * the reader's own target resolution across every step target kind.
  *
- * - A diff step captures the persisted comparison's two sides as such, each
- *   identified with its own path and Git commit.
+ * - A diff step captures the persisted comparison as one complete unified
+ *   diff, the commits and paths it compares carried with it, built by the
+ *   same shared construction the terminal reader uses (ADR 0043).
  * - Any other code step captures the buffer of the exact target the render
  *   resolved — the Git snapshot of a Changes Tour step, never the current
  *   workspace file, the virtual document of an embedded-content step, or
  *   the open buffer of a file or URI step, unsaved edits included.
  * - A step without code (a directory, a view or a plain explanation)
  *   passes the declared target, if any, without any substitute code.
- * - A target that is not currently displayed is reported unavailable,
- *   never silently replaced by another file.
+ * - A comparison or target that is not currently displayed is reported
+ *   unavailable, with the reason and the commits it was missing, never
+ *   silently replaced by another file or another snapshot.
  */
 export async function resolveStepContext(
   active: ActiveTour
@@ -521,33 +529,48 @@ export async function resolveStepContext(
   }
 
   if (step.display === "diff" && step.file) {
-    const diff = await getStepDiff(step, tour, active.workspaceRoot);
-    if (diff) {
+    const comparison = comparisonOf(step, tour);
+    const resolution = await getStepDiff(step, tour, active.workspaceRoot);
+    if (resolution.kind === "unavailable") {
+      // The comparison cannot be resolved: the agent learns which commits
+      // and paths are missing, and no other version of the code is sent.
+      return {
+        available: false,
+        path: getStepDiffPath(step),
+        description,
+        reason: comparisonUnavailable(comparison, resolution.reason),
+        comparison
+      };
+    }
+    if (resolution.kind === "diff") {
       try {
-        // The same snapshot documents the render displays, already opened
-        // by the reader's resolution.
-        const [original, modified] = await Promise.all([
-          readDisplayedSide(diff.original),
-          readDisplayedSide(diff.modified)
+        // The same snapshots the native diff editor displays, formatted by
+        // the one shared construction: display and context cannot drift.
+        const [base, head] = await Promise.all([
+          displayedSide(resolution.diff.original),
+          displayedSide(resolution.diff.modified)
         ]);
         return {
           available: true,
           path: getStepDiffPath(step),
           diff: {
-            original: {
-              path: step.baseFile || step.file,
-              ref: tour.baseRef!,
-              code: original
-            },
-            modified: { path: step.file, ref: tour.ref!, code: modified }
+            ...comparison,
+            text: stepContextUnifiedDiff(comparison, base, head)
           },
           description
         };
-      } catch {
-        // A side that cannot be read falls back to the single-target
-        // resolution below, exactly like the render's own fallback.
+      } catch (error) {
+        return {
+          available: false,
+          path: getStepDiffPath(step),
+          description,
+          reason: comparisonUnavailable(comparison, messageOf(error)),
+          comparison
+        };
       }
     }
+    // No comparison of its own (embedded content, a URI target): the
+    // ordinary resolution below captures what the reader displays.
   }
 
   // The virtual document of an embedded-content step, as the reader's own
@@ -602,8 +625,28 @@ export async function resolveStepContext(
   return { available: false, description };
 }
 
-async function readDisplayedSide(uri: Uri): Promise<string> {
-  return (await workspace.openTextDocument(uri)).getText();
+/** The commits and paths of the comparison a diff step declares. */
+function comparisonOf(step: CodeTourStep, tour: CodeTour): StepContextComparison {
+  return {
+    baseFile: step.baseFile || step.file!,
+    baseRef: tour.baseRef ?? "",
+    file: step.file!,
+    ref: tour.ref ?? ""
+  };
+}
+
+/**
+ * One displayed side of the comparison: the snapshot the diff editor shows,
+ * or the confirmed absence of the file at its commit — the empty document
+ * the render fabricated for it, which the unified diff reports as /dev/null.
+ */
+async function displayedSide(uri: Uri): Promise<StepContextDiffSide> {
+  if (uri.scheme === FS_SCHEME_CONTENT) return { present: false };
+  return { present: true, text: (await workspace.openTextDocument(uri)).getText() };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**

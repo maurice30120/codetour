@@ -4,12 +4,11 @@ import type {
   StepChatAgentIdentity
 } from "codetour-agent-management";
 import { resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
-import { renderTerminalDescription, TerminalStepRenderError } from "../terminalContent";
+import { renderTerminalDescription } from "../terminalContent";
 import { railWindow, terminalLayout, type TerminalLayout } from "../terminalLayout";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type { NarrationController } from "../narration/NarrationController";
 import type {
-  CommitFileReader,
   ConversationResponder,
   DescriptionRenderer,
   StepContextResolver
@@ -83,8 +82,6 @@ export interface ReaderOptions {
   descriptionRenderer?: DescriptionRenderer;
   /** The Step context resolver; the pure step context module by default. */
   resolveStepContext?: StepContextResolver;
-  /** The commit file reader grounding diff questions; none by default. */
-  readCommitFile?: CommitFileReader;
   /**
    * The Open-in-VS Code collaborator (ticket #244): composed by the entry
    * point over the decision module (`src/cli/openInVsCode.ts`), it receives
@@ -193,7 +190,6 @@ class TerminalReader implements TourReader {
       root: options.root,
       responder: options.responder,
       resolveStepContext,
-      readCommitFile: options.readCommitFile ?? (() => undefined),
       onChange: () => this.notify()
     });
   }
@@ -553,13 +549,11 @@ class TerminalReader implements TourReader {
         this.tour, this.current, this.layout.textWidth
       );
       if (this.finished || request !== this.version) return;
+      // A comparison that cannot be resolved is displayed as unavailable,
+      // with the reason it carries: the Step's description and conversation
+      // stay readable, no other version of the code is substituted, and the
+      // session never stops on the Step the reader reached (ADR 0043).
       const context = this.resolveStepContext(this.root, this.tour, step);
-      // A diff Step must show its diff: fail fast on the reached Step,
-      // never prevalidate future Steps.
-      if (step.display === "diff" && context.kind !== "diff") {
-        throw new TerminalStepRenderError(this.tour, this.current, "Git diff",
-          "persisted base/head snapshot or file comparison unavailable");
-      }
       const anchor = step.file || step.uri || step.directory || step.view || "";
       const target = anchor ? anchor + (step.line ? ":" + step.line : "") : "";
       this.painted = {
