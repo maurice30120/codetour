@@ -235,7 +235,7 @@ function promptCount(records: FakeAgentLogRecord[]): number {
   return records.filter(record => record.method === "session/prompt").length;
 }
 
-test("follow-up questions carry the step's previous exchanges to the agent over one session", async () => {
+test("a follow-up question sends only its text over the one session of the step", async () => {
   resetChatState();
   const agent = createAgentWorkspace();
   registerAcpResponder(agent);
@@ -254,12 +254,17 @@ test("follow-up questions carry the step's previous exchanges to the agent over 
   const records = await waitForLog(agent.logPath, found =>
     found.filter(record => record.method === "session/prompt").length === 2
   );
-  const blocks = promptBlocks(records);
-  assert.equal(blocks[0].text, "Et ensuite ?");
-  // The previous exchange feeds the follow-up, question and answer alike.
-  assert.equal(blocks.length, 3);
-  assert.match(blocks[2].text, /Première question \?/);
-  assert.match(blocks[2].text, /Tour answer, part two\./);
+  // The message that opened the session carried the Step Context and then
+  // the question; the follow-up carries the question alone, because the ACP
+  // session is the conversation (ADR 0042).
+  const opening = promptBlocksAt(records, 0);
+  assert.match(opening[0].text, /src\/player\.ts/);
+  assert.equal(opening[opening.length - 1].text, "Première question ?");
+  assert.deepEqual(
+    promptBlocks(records).map(block => block.text),
+    ["Et ensuite ?"],
+    "the follow-up reinjects neither the context nor the previous exchange"
+  );
 
   // A single agent session answers the whole reading session: no
   // per-question ephemeral relaunch.
@@ -293,15 +298,16 @@ test("a step without displayed code is reported as unavailable to the agent, nev
     found.some(record => record.method === "session/prompt")
   );
   const blocks = promptBlocks(records);
-  // The prompt says the step's code target is not displayed instead of
-  // silently substituting another file's code.
-  assert.match(blocks[1].text, /No code is currently displayed/);
-  assert.ok(!/File:/.test(blocks[1].text), "no file path stands in for the missing target");
+  // The prompt's context says the step's code target is not displayed instead
+  // of silently substituting another file's code; the question comes last.
+  assert.match(blocks[0].text, /No code is currently displayed/);
+  assert.ok(!/File:/.test(blocks[0].text), "no file path stands in for the missing target");
   assert.ok(
-    !/const other = true/.test(blocks[1].text),
+    !/const other = true/.test(blocks[0].text),
     "no other file's code is substituted"
   );
-  assert.match(blocks[1].text, /Étape sans cible de code\./);
+  assert.match(blocks[0].text, /Étape sans cible de code\./);
+  assert.equal(blocks[blocks.length - 1].text, "Que dire sans code ?");
 
   // The reader still gets the agent's answer for the described step.
   assert.notEqual(lastChatUpdate().exchanges[0].failed, true);
@@ -597,14 +603,20 @@ test("a step question reaches the ACP agent in Ask mode with the displayed conte
   const setMode = records.find(record => record.method === "session/set_mode");
   assert.equal((setMode!.params as { modeId: string }).modeId, "ask");
 
-  // The prompt carries the resolver-captured step context.
+  // The prompt carries the resolver-captured step context first, then the
+  // question as a distinct demand after it.
   const blocks = promptBlocks(records);
+  assert.equal(blocks.length, 2);
   assert.equal(blocks[0].type, "text");
-  assert.equal(blocks[0].text, "Pourquoi appeler startPlayer ici ?");
+  assert.match(blocks[0].text, /Tour step context the question is about:/);
+  assert.match(blocks[0].text, /File: src\/player\.ts/);
+  assert.match(blocks[0].text, /Description: Le lecteur démarre ici\./);
+  // The code is the displayed buffer's Context Window, numbered under its
+  // header, description before code (ADR 0043).
+  assert.match(blocks[0].text, /src\/player\.ts:1-4 \(total 4 lines\)/);
+  assert.match(blocks[0].text, /\/\/ lecture modifiée/);
   assert.equal(blocks[1].type, "text");
-  assert.match(blocks[1].text, /src\/player\.ts/);
-  assert.match(blocks[1].text, /Le lecteur démarre ici/);
-  assert.match(blocks[1].text, /\/\/ lecture modifiée/);
+  assert.equal(blocks[1].text, "Pourquoi appeler startPlayer ici ?");
 
   // The real agent answer is displayed in the step's chat, not an error.
   const update = lastChatUpdate();
@@ -668,16 +680,21 @@ test("the fake agent's streamed chunks appear progressively in the chat with the
   await agent.cleanup();
 });
 
-test("the Stop button cancels the in-flight ACP exchange and a new question is answered immediately", async () => {
+test("the Stop button interrupts the streaming answer and releases its session", async () => {
   resetChatState();
   const agent = createAgentWorkspace();
-  registerAcpResponder(agent, "slow");
+  const processes: { exited: Promise<unknown> }[] = [];
+  // The slow agent streams one chunk, then keeps the turn open: the answer is
+  // visibly in progress when the reader stops it.
+  setStepChatResponder(
+    createAcpStepChatResponder({ name: "Fake agent", entry: fakeAgentEntry(agent, "slow") }, {
+      onProcess: (spawned: { exited: Promise<unknown> }) => processes.push(spawned)
+    })
+  );
 
   registerPlayerModule(host.extensionContext);
   await startTour();
 
-  // The slow agent streams one chunk, then keeps the turn open: the
-  // answer is visibly in progress when the reader stops it.
   chatPanel().receive({ type: "askQuestion", question: "Réponse longue ?" });
   await host.waitFor(() =>
     stepChatUpdates().some(
@@ -691,42 +708,47 @@ test("the Stop button cancels the in-flight ACP exchange and a new question is a
   chatPanel().receive({ type: "stopQuestion" });
   await host.waitFor(() => lastChatUpdate().responding === false);
 
-  // The cancellation travelled to the agent over the ACP transport, and
-  // the interrupted state is visible in the chat with the streamed part.
-  await waitForLog(agent.logPath, found =>
-    found.some(record => record.method === "session/cancel")
-  );
+  // The interrupted state is visible in the chat with the part that streamed,
+  // and the stop released the session and its child (ADR 0042).
   const stopped = lastChatUpdate();
   assert.equal(stopped.exchanges[0].interrupted, true);
   assert.match(stopped.exchanges[0].answerHtml, /Working/);
   assert.match(stopped.exchanges[0].answerHtml, /Answer interrupted/);
+  await Promise.race([
+    processes[0].exited,
+    new Promise((_, reject) =>
+      setTimeout(
+        () => reject(new Error("the stopped session's agent did not exit")),
+        5000
+      )
+    )
+  ]);
 
-  // A new question is accepted immediately, without reloading the webview,
-  // and answered over the same agent session.
+  // A new question is accepted immediately, without reloading the webview: it
+  // opens a fresh session, whose first message carries the Step Context and
+  // the question. The stopped exchange never completed, so it is not history.
   chatPanel().receive({ type: "askQuestion", question: "Et maintenant ?" });
-  await waitForCompletedAnswer(update =>
-    update.exchanges.some(exchange => exchange.question === "Et maintenant ?")
-  );
+  await host.waitFor(() => lastChatUpdate().responding === true);
   const records = await waitForLog(agent.logPath, found => promptCount(found) === 2);
   assert.equal(
     records.filter(record => record.method === "initialize").length,
-    1,
-    "the stopped session still serves the next question"
+    2,
+    "the stopped session is replaced, never reused"
   );
-  // The stopped exchange, never completed, feeds no follow-up history.
   const blocks = promptBlocksAt(records, 1);
-  assert.equal(blocks.length, 2);
-  assert.equal(blocks[0].text, "Et maintenant ?");
-  const answered = lastChatUpdate();
-  assert.match(answered.exchanges[1].answerHtml, /Tour answer, part two\./);
-  assert.equal(answered.exchanges[1].interrupted, undefined);
-  assert.equal(answered.exchanges[0].interrupted, true);
+  assert.equal(blocks.length, 2, "the interrupted exchange feeds no history");
+  assert.match(blocks[0].text, /src\/player\.ts/);
+  assert.equal(blocks[1].text, "Et maintenant ?");
+  // The stopped answer stays interrupted while the new one streams.
+  const answering = lastChatUpdate();
+  assert.equal(answering.exchanges[0].interrupted, true);
+  assert.equal(answering.exchanges[1].pending, true);
 
   chatPanel().dispose();
   await agent.cleanup();
 });
 
-test("each step keeps its own conversation over one agent session, unmixed across renders", async () => {
+test("each step keeps its own conversation and its own session, unmixed across renders", async () => {
   resetChatState();
   const agent = createAgentWorkspace();
   registerAcpResponder(agent);
@@ -737,8 +759,9 @@ test("each step keeps its own conversation over one agent session, unmixed acros
   chatPanel().receive({ type: "askQuestion", question: "Première étape ?" });
   await waitForCompletedAnswer(update => update.exchanges.length === 1);
 
-  // The reader moves to another step: it starts its own conversation, and
-  // no exchange of the first step reaches its questions.
+  // The reader moves to another step: the session bound to the first step is
+  // released, and the other step starts from an empty conversation whose
+  // first message carries its own Step Context alone.
   await host.vscode.commands.executeCommand("codetourIA.nextTourStep");
   await host.waitFor(() => host.panelHtml().includes("2 / 3"));
   chatPanel().receive({ type: "askQuestion", question: "Autre fichier ?" });
@@ -751,8 +774,8 @@ test("each step keeps its own conversation over one agent session, unmixed acros
   );
   const stepTwoBlocks = promptBlocksAt(records, 1);
   assert.equal(stepTwoBlocks.length, 2, "the second step starts with no history");
-  assert.equal(stepTwoBlocks[0].text, "Autre fichier ?");
-  assert.match(stepTwoBlocks[1].text, /src\/other\.ts/);
+  assert.match(stepTwoBlocks[0].text, /src\/other\.ts/);
+  assert.equal(stepTwoBlocks[1].text, "Autre fichier ?");
   assert.ok(
     !stepTwoBlocks.some(block => block.text.includes("Première étape ?")),
     "the first step's exchange never leaks into the second step's question"
@@ -766,7 +789,9 @@ test("each step keeps its own conversation over one agent session, unmixed acros
     !host.panelHtml().includes("Autre fichier ?")
   );
 
-  // A follow-up on the first step is grounded in that step's exchanges only.
+  // Its session was released by the step change: the next question opens a
+  // new one, grounded in that step's Step Context and completed exchanges
+  // only — the other step's exchange is never part of them (ADR 0042).
   chatPanel().receive({ type: "askQuestion", question: "On revient comment ?" });
   await waitForCompletedAnswer(update =>
     update.exchanges.some(exchange => exchange.question === "On revient comment ?")
@@ -774,19 +799,21 @@ test("each step keeps its own conversation over one agent session, unmixed acros
 
   records = await waitForLog(agent.logPath, found => promptCount(found) === 3);
   const followUpBlocks = promptBlocksAt(records, 2);
-  assert.equal(followUpBlocks.length, 3, "the follow-up carries the step's history");
-  assert.match(followUpBlocks[2].text, /Première étape \?/);
-  assert.match(followUpBlocks[2].text, /Tour answer, part two\./);
+  assert.equal(followUpBlocks.length, 3, "the reopened session carries the step's history");
+  assert.match(followUpBlocks[0].text, /src\/player\.ts/);
+  assert.match(followUpBlocks[1].text, /Première étape \?/);
+  assert.match(followUpBlocks[1].text, /Tour answer, part two\./);
+  assert.equal(followUpBlocks[2].text, "On revient comment ?");
   assert.ok(
-    !followUpBlocks[2].text.includes("Autre fichier ?"),
+    !followUpBlocks.some(block => block.text.includes("Autre fichier ?")),
     "the other step's exchange never leaks into the follow-up"
   );
 
-  // One agent session answers the whole reading session: no relaunch per
-  // step and no session split per step.
+  // One agent session served each step visit: three steps displayed, three
+  // sessions, never one shared by the whole reading.
   assert.equal(
     records.filter(record => record.method === "initialize").length,
-    1
+    3
   );
 
   chatPanel().dispose();
@@ -804,8 +831,9 @@ test("conversations are isolated by tour identity while the reading webview stay
   chatPanel().receive({ type: "askQuestion", question: "Question du premier tour ?" });
   await waitForCompletedAnswer(update => update.exchanges.length === 1);
 
-  // The reader starts another tour without closing the reading webview: a
-  // step with the same number starts from an empty conversation.
+  // The reader starts another tour without closing the reading webview: the
+  // session of the first tour is released, and a step with the same number
+  // starts from an empty conversation.
   const secondTour = {
     id: "file:///workspace/.tours/second.tour",
     title: "2 - Second Tour",
@@ -831,14 +859,15 @@ test("conversations are isolated by tour identity while the reading webview stay
   let records = await waitForLog(agent.logPath, found => promptCount(found) === 2);
   const otherTourBlocks = promptBlocksAt(records, 1);
   assert.equal(otherTourBlocks.length, 2, "the other tour's step starts with no history");
-  assert.equal(otherTourBlocks[0].text, "Question de l'autre tour ?");
-  assert.match(otherTourBlocks[1].text, /La même étape d'un autre tour\./);
+  assert.match(otherTourBlocks[0].text, /La même étape d'un autre tour\./);
+  assert.equal(otherTourBlocks[1].text, "Question de l'autre tour ?");
   assert.ok(
     !otherTourBlocks.some(block => block.text.includes("Question du premier tour ?")),
     "the first tour's exchange never leaks into the other tour's question"
   );
 
-  // Reopening the first tour recovers its conversation, still unmixed.
+  // Reopening the first tour recovers its conversation, still unmixed: its
+  // next question opens a session grounded in that conversation alone.
   await host.vscode.commands.executeCommand("codetourIA.startTour", tour);
   await host.waitFor(() =>
     host.panelHtml().includes("Question du premier tour ?") &&
@@ -853,16 +882,18 @@ test("conversations are isolated by tour identity while the reading webview stay
   records = await waitForLog(agent.logPath, found => promptCount(found) === 3);
   const backBlocks = promptBlocksAt(records, 2);
   assert.equal(backBlocks.length, 3, "the first tour's conversation survived the detour");
-  assert.match(backBlocks[2].text, /Question du premier tour \?/);
+  assert.match(backBlocks[1].text, /Question du premier tour \?/);
+  assert.equal(backBlocks[2].text, "Et le premier, alors ?");
   assert.ok(
-    !backBlocks[2].text.includes("Question de l'autre tour ?"),
+    !backBlocks.some(block => block.text.includes("Question de l'autre tour ?")),
     "the other tour's exchange never leaks into the first tour's follow-up"
   );
 
-  // The two tours share the reading session's single agent process.
+  // Each Tour's step was served by its own session: a change of Tour
+  // releases the session and its child, the next question opens a new one.
   assert.equal(
     records.filter(record => record.method === "initialize").length,
-    1
+    3
   );
 
   chatPanel().dispose();
@@ -966,7 +997,12 @@ for (const failingBehavior of ["no-ask-mode", "prompt-fails", "silent-start"]) {
       await waitForCompletedAnswer(update => update.exchanges.length === 2);
       assert.equal(readLog(first.logPath).filter(row => row.method === "initialize").length, 1);
       assert.equal(promptCount(readLog(second.logPath)), 2);
-      assert.match(promptBlocks(readLog(second.logPath))[2].text, /Fallback/);
+      // The follow-up continued the working Agent Profile's session: it carries
+      // its own text alone, and no fallen-through profile is retried (ADR 0042).
+      assert.deepEqual(
+        promptBlocks(readLog(second.logPath)).map(block => block.text),
+        ["Encore ?"]
+      );
     } finally {
       chatPanel().dispose();
       first.cleanup(); second.cleanup();
@@ -1189,7 +1225,9 @@ test("cancelling the ACP queue rejects waiting questions and accepts a fresh que
     assert.match(await fresh, /Tour answer/);
     const records = readLog(agent.logPath);
     assert.equal(promptCount(records), 2, "the cancelled queued question never reaches the agent");
-    assert.equal(promptBlocksAt(records, 1)[0].text, "Fresh");
+    // The cancelled queued question never reached the agent; the fresh one is
+    // the last block of the second prompt, after the Step Context it carries.
+    assert.equal(promptBlocksAt(records, 1).at(-1)!.text, "Fresh");
   } finally {
     await responder.dispose();
     await agent.cleanup();
@@ -1224,7 +1262,7 @@ test("a fresh question starts after cancelling an ACP agent that never acknowled
     await finished;
     const records = readLog(agent.logPath);
     assert.equal(records.filter(row => row.method === "initialize").length, 2);
-    assert.equal(promptBlocksAt(records, 1)[0].text, "After stop");
+    assert.equal(promptBlocksAt(records, 1).at(-1)!.text, "After stop");
   } finally {
     clearTimeout(deadline);
     await responder.dispose();
@@ -1297,10 +1335,14 @@ test("choosing another agent keeps the step history and opens a new session for 
     assert.equal(lastChatUpdate().agent?.agent, "Vibe");
     const answers = await waitForLog(vibe.logPath, found => promptCount(found) === 1);
     assert.equal(answers.filter(row => row.method === "initialize").length, 1);
+    // The new session opens with the Step Context, then the exchange the
+    // reader kept, then the question (ADR 0042).
     const blocks = promptBlocks(answers);
-    assert.equal(blocks[0].text, "Et maintenant ?");
-    assert.match(blocks[2].text, /Qui répond d'abord \?/);
-    assert.match(blocks[2].text, /Tour answer, part two\./);
+    assert.equal(blocks.length, 3);
+    assert.match(blocks[0].text, /File: src\/player\.ts/);
+    assert.match(blocks[1].text, /Qui répond d'abord \?/);
+    assert.match(blocks[1].text, /Tour answer, part two\./);
+    assert.equal(blocks[2].text, "Et maintenant ?");
     // The previous agent answered once and was never asked again.
     assert.equal(promptCount(readLog(copilot.logPath)), 1);
     // Each exchange keeps the agent that produced it.
