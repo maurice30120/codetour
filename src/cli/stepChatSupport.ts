@@ -8,6 +8,7 @@ import {
   type StepChatContext,
   type StepChatResponder
 } from "codetour-agent-management";
+import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
 import type { CodeTour, CodeTourStep } from "../store";
 import type { ReadonlyStepContext } from "./stepContext";
 
@@ -112,7 +113,23 @@ export function buildStepChatContext(
   const description = step.description ?? "";
   const file = step.file || step.uri;
   if (context.kind === "code") {
-    return { available: true, path: file, code: context.text ?? "", description };
+    // The window comes from the shared policy, built on the whole displayed
+    // source rather than on the reader's narrowed text, so the terminal and
+    // VS Code send byte-identical code for the same step (ADR 0043).
+    const source = context.source ?? context.text ?? "";
+    const window = stepContextWindow({
+      path: file,
+      source,
+      lineCount: sourceLineCount(source),
+      anchors: step
+    });
+    return {
+      available: true,
+      path: file,
+      code: window.text,
+      description,
+      ...(window.diagnostic ? { diagnostic: window.diagnostic } : {})
+    };
   }
   if (context.kind === "diff" && step.file && tour.baseRef && tour.ref) {
     const basePath = step.baseFile || step.file;

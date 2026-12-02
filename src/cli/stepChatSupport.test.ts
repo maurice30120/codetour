@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
   createAcpStepChatResponder,
   type AcpAgentProfile
 } from "codetour-agent-management";
+import { resolveReadonlyStepContext } from "./stepContext";
 import {
   buildStepChatContext,
   NO_AGENT_INSTALLED_MESSAGE,
@@ -111,8 +112,12 @@ test("a question is grounded in the code or the two diff snapshots on screen", (
     { title: "Step", description: "Explains", file: "src/a.ts" },
     { kind: "code", label: "src/a.ts", text: "const a = 1;" }
   );
+  // A step without an anchor is sent whole, numbered under its header.
   assert.deepEqual(code, {
-    available: true, path: "src/a.ts", code: "const a = 1;", description: "Explains"
+    available: true,
+    path: "src/a.ts",
+    code: "src/a.ts:1-1 (total 1 line)\n    1  const a = 1;",
+    description: "Explains"
   });
 
   const diff = buildStepChatContext(
@@ -140,6 +145,68 @@ test("a question is grounded in the code or the two diff snapshots on screen", (
     { available: false, path: undefined, description: "Explains" });
 });
 
+/** A source of `count` lines, each naming its own 1-based number. */
+function source(count: number): string {
+  return Array.from(
+    { length: count },
+    (_, index) => `const line${index + 1} = ${index + 1};`
+  ).join("\n");
+}
+
+function displayedFile(count: number) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-step-window-"));
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "long.ts"), source(count));
+  return root;
+}
+
+test("the terminal sends the shared window, not the five lines it displays", () => {
+  const root = displayedFile(300);
+  try {
+    const tour = { id: "t", title: "T", steps: [] };
+    const step = { description: "Explains", file: "src/long.ts", line: 150 };
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+
+    // The reader still displays five lines around the anchor...
+    assert.equal(displayed.kind, "code");
+    assert.equal((displayed.text ?? "").split("\n").length, 11);
+
+    // ...while the agent receives the hundred-line window of the shared
+    // policy, computed on the same full source.
+    const built = buildStepChatContext(tour, step, displayed);
+    assert.equal(built.available, true);
+    assert.ok(built.available && !("diff" in built));
+    const rows = built.code.split("\n");
+    assert.equal(rows[0], "src/long.ts:100-199 (total 300 lines)");
+    assert.equal(rows[1], "  100  const line100 = 100;");
+    assert.equal(rows[rows.length - 1], "  199  const line199 = 199;");
+    assert.equal(rows.length, 101);
+    assert.equal(built.diagnostic, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an anchor the terminal cannot resolve sends the whole file with its diagnostic", () => {
+  const root = displayedFile(40);
+  try {
+    const tour = { id: "t", title: "T", steps: [] };
+    const step = { description: "Explains", file: "src/long.ts", pattern: "nowhere" };
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+
+    const built = buildStepChatContext(tour, step, displayed);
+
+    assert.ok(built.available && !("diff" in built));
+    // Nothing is truncated and nothing is silently replaced: the whole file
+    // travels, and the reader and the agent are told what failed.
+    assert.equal(built.code.split("\n")[0], "src/long.ts:1-40 (total 40 lines)");
+    assert.equal(built.code.split("\n").length, 41);
+    assert.equal(built.diagnostic, "The anchor was not found; the whole file is sent.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a restored path answers through the real ACP responder", { timeout: 60_000 }, async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-acp-"));
   try {
@@ -159,6 +226,44 @@ test("a restored path answers through the real ACP responder", { timeout: 60_000
     });
     assert.match(answer, /Tour answer/);
     await responder.dispose();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the agent is told the diagnostic of the context it receives", {
+  timeout: 60_000
+}, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "codetour-cli-notice-"));
+  try {
+    const log = path.join(directory, "agent.log");
+    const responder = createAcpStepChatResponder({
+      name: "Copilot",
+      entry: { command: process.execPath, args: [fakeAgent, log], cwd: directory }
+    });
+    await responder.answer({
+      question: "Où est l'ancre ?",
+      context: {
+        available: true,
+        path: "a.ts",
+        code: "a.ts:1-2 (total 2 lines)\n    1  const a = 1;",
+        description: "Step",
+        diagnostic: "The anchor was not found; the whole file is sent."
+      },
+      history: [],
+      workspaceRoot: directory
+    });
+    await responder.dispose();
+
+    const prompt = readFileSync(log, "utf8")
+      .split("\n")
+      .filter(line => line.trim())
+      .map(line => JSON.parse(line) as { method?: string; params?: unknown })
+      .find(entry => entry.method === "session/prompt");
+    // The diagnostic reaches the prompt with the code it explains: the agent
+    // knows the whole file was sent because the anchor matched nothing.
+    assert.match(JSON.stringify(prompt?.params),
+      /The anchor was not found; the whole file is sent\./);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

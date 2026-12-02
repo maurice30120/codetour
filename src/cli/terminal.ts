@@ -314,7 +314,10 @@ class TermDomSurface {
       `.source-line { white-space: pre; }`,
       `.diff-add { color: ${palette.diffAdded}; background-color: ${palette.diffAddedBackground}; }`,
       `.diff-remove { color: ${palette.diffRemoved}; background-color: ${palette.diffRemovedBackground}; }`,
-      `.diff-hunk { color: ${palette.diffHunk}; background-color: ${palette.element}; }`
+      `.diff-hunk { color: ${palette.diffHunk}; background-color: ${palette.element}; }`,
+      // What a degraded Step Context Window had to do to ground a question:
+      // the reader reads the same notice the agent was told (ADR 0043).
+      `.context-notice { margin: 0; color: ${palette.muted}; }`
     ].join("\n");
     document.head.appendChild(css);
 
@@ -643,7 +646,16 @@ class TermDomSurface {
       agent.textContent = "▌ " + (conversation.agent
         ? agentIdentityLabel(conversation.agent)
         : "agent");
-      block.append(asker, question, agent);
+      // The context this question was grounded in may have had to degrade —
+      // an anchor that matched nothing, a line that was clamped. The reader
+      // reads the same diagnostic the prompt reported to the agent.
+      let notice: HTMLElement | undefined;
+      if (exchange.contextDiagnostic) {
+        notice = document.createElement("p");
+        notice.className = "context-notice";
+        notice.textContent = "⚠ " + exchange.contextDiagnostic;
+      }
+      block.append(asker, question, ...(notice ? [notice] : []), agent);
       // The stored exchanges are raw (ADR 0027): tool uses and the latest
       // activity line are painted here, exactly as the extension's conversation view
       // paints its own copy of the store's view.

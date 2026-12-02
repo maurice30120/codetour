@@ -7,7 +7,11 @@ import type { CodeTour, CodeTourStep } from "../store";
 export interface ReadonlyStepContext {
   kind: "none" | "code" | "diff" | "directory" | "unavailable";
   label?: string;
+  // The text the reader renders: numbered and narrowed to the display.
   text?: string;
+  // The whole displayed source, when there is one: the Step Context Window
+  // a question is built from never depends on the display's narrowing.
+  source?: string;
   diagnostic?: string;
 }
 
@@ -116,7 +120,12 @@ export function resolveReadonlyStepContext(
   const diff = resolveDiff(root, tour, step);
   if (diff) return diff;
   if (step.contents !== undefined) {
-    return { kind: "code", label: step.file || "Embedded content", text: contextForCode(step.contents, step) };
+    return {
+      kind: "code",
+      label: step.file || "Embedded content",
+      text: contextForCode(step.contents, step),
+      source: step.contents
+    };
   }
   const file = targetPath(root, step);
   if (file) {
@@ -140,7 +149,12 @@ export function resolveReadonlyStepContext(
       } else {
         source = readFileSync(file, "utf8");
       }
-      return { kind: "code", label: step.file || step.uri, text: contextForCode(source, step) };
+      return {
+        kind: "code",
+        label: step.file || step.uri,
+        text: contextForCode(source, step),
+        source
+      };
     } catch (error) {
       return { kind: "unavailable", label: step.file || step.uri,
         diagnostic: "File unavailable: " + (error instanceof Error ? error.message : String(error)) };

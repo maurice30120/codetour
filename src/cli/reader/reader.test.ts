@@ -864,11 +864,12 @@ test("Enter submits the trimmed question, exits ask mode and dispatches it", asy
   await flush();
   assert.equal(responder.requests.length, 1);
   assert.equal(responder.requests[0].question, "why");
-  // The question is grounded in the Step the reader sees (spec #93).
+  // The question is grounded in the Step the reader sees (spec #93): the
+  // shared Step Context Window of that source, not the raw text.
   assert.deepEqual(responder.requests[0].context, {
     available: true,
     path: "src/a.ts",
-    code: "line",
+    code: "src/a.ts:1-1 (total 1 line)\n    1  line",
     description: "Hello"
   });
   assert.equal(responder.requests[0].workspaceRoot, "/workspace");
@@ -876,6 +877,29 @@ test("Enter submits the trimmed question, exits ask mode and dispatches it", asy
   assert.equal(done.composer.mode, "idle");
   assert.equal(done.conversation.exchanges.length, 1);
   assert.equal(done.conversation.exchanges[0].answer, "Fake answer");
+});
+
+test("a degraded Step Context leaves its diagnostic on the exchange the reader paints", async () => {
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [{ title: "Only", description: "Hello", file: "src/a.ts", pattern: "nowhere" }],
+    { responder, context: () => ({ kind: "code", label: "src/a.ts", text: "line" }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>only</p>");
+  await opening;
+
+  await reader.ask("why?");
+
+  // The anchor matched nothing, so the whole file was sent: the exchange the
+  // reader paints carries the same diagnostic the prompt reports (ADR 0043).
+  assert.equal(
+    reader.getState().conversation.exchanges[0].contextDiagnostic,
+    "The anchor was not found; the whole file is sent."
+  );
+  const context = responder.requests[0].context;
+  assert.ok(context.available && !("diff" in context));
+  assert.equal(context.diagnostic, "The anchor was not found; the whole file is sent.");
 });
 
 test("suggestion keys ask the matching suggestion when it exists", async () => {
@@ -918,6 +942,8 @@ test("a question without an agent fails the exchange with the guidance", async (
     activity: undefined,
     toolUses: [],
     agent: undefined,
+    // The resolver returned no context at all: nothing degraded.
+    contextDiagnostic: undefined,
     pending: false,
     interrupted: false,
     failed: true
@@ -1251,6 +1277,7 @@ test("a question begins a pending exchange before the agent is contacted", async
     toolUses: [],
     // The agent is not named before its handshake confirms one.
     agent: undefined,
+    contextDiagnostic: undefined,
     pending: true,
     interrupted: false,
     failed: false
