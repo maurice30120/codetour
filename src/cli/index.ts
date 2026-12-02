@@ -23,8 +23,9 @@ import { runInternalValidateTour } from "./internalValidateTour";
 import { openTourInVsCode } from "./openInVscode";
 import { defaultTerminalSession, handOffTtyToTourReader, HANDOFF_FLAG } from "./ttyHandoff";
 import { resolveTourSelection } from "./tourResolution";
+import { runWebTour } from "./web/runWebTour";
 
-const USAGE = "Usage: codetour [tour] [--renderer terminal|html|vscode]";
+const USAGE = "Usage: codetour [tour] [--renderer terminal|html|vscode|web]";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js).
 declare const CODETOUR_VERSION: string;
@@ -45,6 +46,7 @@ const HANDOFF_OPTION = HANDOFF_FLAG + " [paths...]";
 
 interface Options {
   renderer?: string;
+  open?: boolean;
   install?: string | boolean;
   uninstall?: string | boolean;
   agents: boolean;
@@ -65,7 +67,8 @@ function buildProgram(): Command {
     .description("Read guided Tours of a codebase, and generate them with AI agents.")
     .version(typeof CODETOUR_VERSION === "string" ? CODETOUR_VERSION : "development", "--version", "print the CodeTour version")
     .argument("[title]", "Tour title or Tour file name")
-    .option("--renderer <type>", "open the Tour as terminal (default), html, or vscode")
+    .option("--renderer <type>", "open the Tour as terminal (default), html, vscode, or web")
+    .option("--no-open", "with --renderer web, print the URL without opening a browser")
     .option(
       "--install [agent]",
       "install an agent integration: " + agentIds() +
@@ -141,7 +144,7 @@ function toCliError(error: CommanderError): Error {
     const option = missingValue[1].split(" ")[0];
     return new Error(
       option === "--renderer"
-        ? "Missing value for --renderer (html or terminal)."
+        ? "Missing value for --renderer (terminal, html, vscode, or web)."
         : `Missing value for ${option}.`
     );
   }
@@ -351,8 +354,9 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
   // The renderer is validated before Git worktree detection, exactly as the
   // previous hand-rolled parser did: a bad renderer fails anywhere.
   const renderer = options.renderer ?? "terminal";
-  if (renderer !== "terminal" && renderer !== "html" && renderer !== "vscode") {
-    throw new Error("Unknown renderer '" + renderer + "'. Use terminal, html, or vscode.");
+  if (renderer !== "terminal" && renderer !== "html" && renderer !== "vscode" && renderer !== "web") {
+    throw new Error("Unknown renderer '" + renderer +
+      "'. Use terminal, html, vscode, or web.");
   }
 
   const root = repositoryRoot(process.cwd());
@@ -379,6 +383,21 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
     if (!selected) throw new Error("Selected Tour is no longer available.");
     if (title) throw new Error("Only one Tour can be selected.");
   }
+  // The web reader owns the browser's own Tour list and Step navigation, so
+  // it never prompts in the terminal it does not own: the argument preselects
+  // a Tour and the page lists the rest.
+  if (renderer === "web") {
+    await runWebTour({
+      root,
+      tours,
+      selected,
+      requested: title,
+      open: options.open !== false,
+      openBrowser: openFileInBrowser
+    });
+    return;
+  }
+
   const tour = selected ?? await pickTour(tours, title);
 
   // The terminal reader is the default and reads in the caller's own
