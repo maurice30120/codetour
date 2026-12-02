@@ -174,10 +174,12 @@ test("a question is blocked while the conversation's answer is in progress", asy
   assert.equal(conversations.view("tour::1").exchanges.length, 1);
 
   release();
-  assert.deepEqual(
-    (await Promise.all([first, otherStep])).map(view => view.exchanges[0].answer),
-    ["Réponse.", "Réponse."]
-  );
+  const [firstView, otherView] = await Promise.all([first, otherStep]);
+  // The reader holds one session: asking another step while an answer streams
+  // abandons that answer, which keeps what streamed and is marked interrupted.
+  assert.equal(firstView.exchanges[0].interrupted, true);
+  assert.equal(firstView.exchanges[0].answer, "");
+  assert.equal(otherView.exchanges[0].answer, "Réponse.");
 });
 
 test("the answer streams into the pending exchange, raw, with its events", async () => {
@@ -298,6 +300,9 @@ test("a step change releases the session and its child; returning restores the f
 test("stop interrupts the answer, closes the session and ignores its late completion", async () => {
   const settle: ((answer: string) => void)[] = [];
   const agent = scripted((_session, _message, events) => {
+    // Only the first answer is held open: the question after the stop must
+    // settle on its own, on the fresh session.
+    if (settle.length) return Promise.resolve("Réponse suivante.");
     events?.onTextChunk?.("Un morceau ");
     return new Promise<string>(resolve => {
       settle.push(resolve);

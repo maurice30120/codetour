@@ -303,7 +303,7 @@ export class StepConversations {
     // message that opens it is the one that carries the Step Context.
     let opening = false;
     if (this.session === undefined || this.sessionConversation !== conversation) {
-      this.release();
+      this.release(conversation);
       this.session = this.agents.openSession();
       this.sessionConversation = conversation;
       opening = true;
@@ -390,7 +390,9 @@ export class StepConversations {
       // opens a fresh one and the Step Context and history are restored
       // (ADR 0042).
       identity = session.identity() ?? identity;
-      this.release();
+      // The failing exchange is settled below as a failure, not abandoned:
+      // the release must not mark it interrupted.
+      this.release(conversation);
       const reason = error instanceof Error ? error.message : String(error);
       if (error instanceof StepChatAgentUnavailableError) {
         settle(
@@ -477,11 +479,26 @@ export class StepConversations {
    * Releases the session and its child process: nothing of it answers the
    * reader afterwards, and its late events are ignored.
    */
-  private release(): void {
+  private release(opening?: string): void {
     const session = this.session;
     this.session = undefined;
     this.sessionConversation = undefined;
     this.epoch++;
+    // An answer still in flight belongs to the session being released: it is
+    // over as far as the reader is concerned, and keeps only what streamed.
+    // Leaving it pending would show a response in progress that nothing can
+    // ever complete.
+    for (const [conversation, exchanges] of this.conversations) {
+      // The question that causes the release is about to open the new
+      // session: it is not the answer being abandoned.
+      if (conversation === opening) continue;
+      for (const exchange of exchanges) {
+        if (exchange.pending) {
+          exchange.pending = false;
+          exchange.interrupted = true;
+        }
+      }
+    }
     if (session) {
       void session.close().catch(() => undefined);
     }
