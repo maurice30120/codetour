@@ -112,8 +112,12 @@ let controller: AgentController | undefined;
 let session: AgentSession | undefined;
 /** The workspace root the panel was opened for: the connection terminal's cwd. */
 let workspaceRoot = "";
-/** True while a responder was injected instead of the catalogue's one. */
-let injectedResponder = false;
+/**
+ * The responder injected in place of the catalogue's one, when there is one:
+ * the deterministic transport of the tests, kept across the panel's close so a
+ * reopened panel asks the same agent stack again (ADR 0042).
+ */
+let injectedResponder: StepChatResponder | undefined;
 
 /**
  * Composes the Agent Controller the panel opens. The extension registers the
@@ -134,37 +138,51 @@ export function setStepChatAgentController(
  * is injected the panel opens no Agent Controller of its own.
  */
 export function setStepChatResponder(next?: StepChatResponder): void {
-  injectedResponder = next !== undefined;
+  injectedResponder = next;
   closeStepChatAgents();
-  conversations.setResponder(next);
+  conversations.setAgents(
+    next ? { openSession: () => responderSession(next) } : undefined
+  );
 }
 
 /**
- * Adapts the panel's conversation onto the responder seam the shared store
- * consumes: the store owns the history, the blocking and the interruption,
- * while the session owns the agent, its selection and its release.
+ * Adapts one injected responder onto the session seam the conversation engine
+ * consumes: the engine owns the session lifecycle, the responder stays the
+ * deterministic transport of the tests (ADR 0042).
  */
-function stepChatResponder(current: AgentSession): StepChatResponder {
+function responderSession(responder: StepChatResponder): AgentSession {
+  // The session's workspace: the one its opening message declared. A later
+  // message of the same session omits it, exactly as the Agent Controller's
+  // sessions fall back to their controller's root (ADR 0042).
+  let root = "";
   return {
-    answer: (request, events) =>
-      current.prompt(
+    identity: () => responder.identity?.(),
+    models: () => {
+      const model = responder.model?.();
+      return model ? { options: model.values, model: model.value } : undefined;
+    },
+    prompt: async (message, events) => {
+      root = message.workspaceRoot ?? root;
+      return responder.answer(
         {
-          text: request.question,
-          context: request.context,
-          reference: request.reference,
-          history: request.history,
-          workspaceRoot: request.workspaceRoot
+          question: message.text,
+          context: message.context,
+          reference: message.reference,
+          history: [...(message.history ?? [])],
+          workspaceRoot: root
         },
         {
-          onTextChunk: chunk => events?.onAnswerDelta?.(chunk),
-          onThoughtChunk: chunk => events?.onThoughtDelta?.(chunk),
+          onAnswerDelta: chunk => events?.onTextChunk?.(chunk),
+          onThoughtDelta: chunk => events?.onThoughtChunk?.(chunk),
           onActivity: line => events?.onActivity?.(line),
           onToolUse: tool => events?.onToolUse?.(tool)
         }
-      ),
-    cancel: () => current.cancel(),
-    identity: () => current.identity(),
-    dispose: () => current.close()
+      );
+    },
+    cancel: () => responder.cancel?.(),
+    close: async () => {
+      await responder.dispose?.();
+    }
   };
 }
 
@@ -181,15 +199,24 @@ export function openStepChatAgents(
   root: string,
   onSettled?: () => void
 ): void {
+  // An injected responder is the tests' transport: opening the panel keeps
+  // the injected agent stack instead of replacing it with a controller.
+  if (injectedResponder !== undefined) return;
   closeStepChatAgents();
-  if (injectedResponder || !createController) return;
+  if (!createController) return;
   const created = createController(root);
-  const opened = created.openSession();
+  // The session held here only paints the agent and model state; the
+  // conversation engine opens the session its questions go to, at the first
+  // question of a step, and closes it on every boundary it owns (ADR 0042).
+  const view = created.openSession();
   controller = created;
-  session = opened;
+  session = view;
   workspaceRoot = root;
   created.onStateChanged(() => onSettled?.());
-  conversations.setResponder(stepChatResponder(opened));
+  conversations.setAgents({
+    openSession: () => created.openSession(),
+    selectModel: value => created.chooseModel(value)
+  });
   void created.open();
 }
 
@@ -199,6 +226,12 @@ export function closeStepChatAgents(): void {
   controller = undefined;
   session = undefined;
   workspaceRoot = "";
+  // An injected responder is the tests' transport, never the panel's
+  // controller: closing the panel releases the controller and keeps it, so a
+  // reopened panel asks the same agent stack (ADR 0042).
+  if (injectedResponder === undefined) {
+    conversations.setAgents(undefined);
+  }
   void current?.dispose();
 }
 
@@ -267,6 +300,9 @@ function openAuthTerminal(
  */
 export function chooseStepChatAgent(name: string): void {
   controller?.chooseAgent(name);
+  // The reader's choice replaces the session that answers, and the step
+  // history stays (ADR 0042).
+  conversations.agentChanged();
 }
 
 /**
@@ -276,7 +312,9 @@ export function chooseStepChatAgent(name: string): void {
  * answer streams is ignored, exactly like a change of agent.
  */
 export async function chooseStepChatModel(value: string): Promise<void> {
-  await controller?.chooseModel(value);
+  // A value the agent refuses releases the session: the next question opens
+  // a fresh one that replays the reader's choice (ADR 0042).
+  await conversations.selectModel(value);
 }
 
 function conversationKey(tourId: string, step: number): string {
@@ -336,8 +374,25 @@ export function getStepChatConversationView(
 ): StepChatConversationView {
   return paint(
     conversations.view(conversationKey(tourId, step)),
-    conversations.identity()
+    conversationAgent()
   );
+}
+
+/**
+ * Binds the conversation to the step the panel renders: navigating to the
+ * step that is already active creates nothing, another step or Tour releases
+ * the session and its child (ADR 0042).
+ */
+export function activateStepChatStep(tourId: string, step: number): void {
+  conversations.activate(conversationKey(tourId, step));
+}
+
+/**
+ * The agent answering the open conversation, else the panel's preselection:
+ * the controller's session, or the injected responder that stands in for it.
+ */
+function conversationAgent(): StepChatAgentIdentity | undefined {
+  return conversations.identity() ?? session?.identity() ?? injectedResponder?.identity?.();
 }
 
 /**
@@ -415,6 +470,12 @@ function paintModel(): {
   modelOptions?: AcpModelValue[];
   model?: string;
 } {
+  // The open conversation's session announces the models the answering agent
+  // holds; before any question, the panel's agent stack answers.
+  const conversation = conversations.models();
+  if (conversation) {
+    return { modelOptions: [...conversation.options], model: conversation.model };
+  }
   const models = session?.models();
   if (!models) {
     return {};
@@ -596,7 +657,7 @@ export async function askTourStepQuestion(
     },
     () => onProgress?.(getStepChatConversationView(active.tour.id, active.step))
   );
-  const view = paint(stored, conversations.identity());
+  const view = paint(stored, conversationAgent());
   onProgress?.(view);
   return view;
 }
@@ -617,7 +678,7 @@ export function stopTourStepQuestion(
 ): StepChatConversationView {
   const view = paint(
     conversations.stop(conversationKey(active.tour.id, active.step)),
-    conversations.identity()
+    conversationAgent()
   );
   onProgress?.(view);
   return view;

@@ -8,6 +8,7 @@ import type { CodeTour } from "../../store";
 import { loadTour } from "../../store/tourSchema";
 import type {
   AcpModelSelector,
+  AgentSession,
   StepChatAgentIdentity,
   StepChatRequest
 } from "codetour-agent-management";
@@ -117,12 +118,35 @@ class ScriptedResponder implements ConversationResponder {
     this.agent = { ...this.agent, model: value };
   }
 
-  answer(request: StepChatRequest): Promise<string> {
-    this.requests.push(request);
-    const answer = "Seen " + (request.context.available
-      ? (request.context.path ?? "?") : "nothing");
-    this.answers.push(answer);
-    return Promise.resolve(answer);
+  openSession(): AgentSession {
+    const responder = this;
+    // The session's workspace: the one the message that opened it declared.
+    // A later message of the same session omits it, as the Agent Controller's
+    // sessions fall back to their controller's root (ADR 0042).
+    let root = "";
+    return {
+      identity: () => responder.agent,
+      models: () => (responder.selector
+        ? { options: responder.selector.values, model: responder.selector.value }
+        : undefined),
+      prompt: message => {
+        root = message.workspaceRoot ?? root;
+        const request: StepChatRequest = {
+          question: message.text,
+          context: message.context,
+          reference: message.reference,
+          history: [...(message.history ?? [])],
+          workspaceRoot: root
+        };
+        responder.requests.push(request);
+        const answer = "Seen " + (request.context?.available
+          ? (request.context.path ?? "?") : "nothing");
+        responder.answers.push(answer);
+        return Promise.resolve(answer);
+      },
+      cancel: () => undefined,
+      close: async () => undefined
+    };
   }
 
   dispose(): void {
@@ -251,7 +275,7 @@ test("the composed CLI reader plays a Tour of this repository end to end on the 
     assert.ok(request, "the reader asks the responder");
     assert.equal(request.question, "What does this Step anchor to?");
     assert.equal(request.workspaceRoot, projectRoot);
-    assert.ok(request.context.available, "the Step grounding is available");
+    assert.ok(request.context?.available, "the Step grounding is available");
     assert.equal(request.context.description,
       tour.steps[displayed].description,
       "the grounding is the displayed Step's own explanation");
@@ -271,9 +295,10 @@ test("the composed CLI reader plays a Tour of this repository end to end on the 
     const summaryRequest = responder.requests.at(-1);
     assert.ok(summaryRequest, "the summary request reaches the responder seam");
     assert.equal(summaryRequest.workspaceRoot, projectRoot);
-    assert.equal(summaryRequest.context.description,
-      tour.steps[reader.getState().displayedStep].description,
-      "even a summary demand is grounded in the displayed Step, never the whole Tour");
+    // The session already holds the displayed Step's grounding: a follow-up
+    // never reinjects it, whatever the question asks (ADR 0042).
+    assert.equal(summaryRequest.context, undefined,
+      "a follow-up carries only its question; the expanded conversation is not fed a whole-Tour summary");
     assert.equal(responder.requests.length, 2);
   } finally {
     await reader.close();

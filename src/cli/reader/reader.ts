@@ -331,6 +331,10 @@ class TerminalReader implements TourReader {
     if (this.finished) return this.getState();
     if (step < 0 || step >= this.tour.steps.length) return this.getState();
     this.current = step;
+    // The conversation's session is bound to the displayed Step: leaving one
+    // releases it and its child, so the next question restores the Step
+    // Context and history (ADR 0042).
+    this.conversation.activate(step);
     // ADR 0026: the previous speech is cut at the keypress and the new
     // narration is committed only for the Step this navigation actually
     // displays — the render commit settles the pending want.

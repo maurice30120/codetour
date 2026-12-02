@@ -183,10 +183,14 @@ test("a session launches its agent lazily and streams neutral events", async () 
     assert.ok(activity.includes("Connecting to Copilot\u2026"), activity.join(" | "));
     // The handshake confirmed the profile the conversation broke away from.
     assert.deepEqual(session.identity(), { agent: "Copilot", effective: true });
-    // The message carried the neutral context and the agent's own answer.
+    // The message opens the session with the neutral context, then the
+    // question as a distinct demand (ADR 0042).
     assert.deepEqual(
-      promptBlocks(readLog(agent.logPath)).map(block => block.text)[0],
-      "Qui répond ?"
+      promptBlocks(readLog(agent.logPath)).map(block => block.text),
+      [
+        "Tour step context the question is about:\nFile: src/a.ts\nDescription: A tour step\nCode:\n```\nconst a = 1;\n```",
+        "Qui répond ?"
+      ]
     );
   } finally {
     await controller.dispose();

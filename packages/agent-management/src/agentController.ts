@@ -96,8 +96,12 @@ export interface AgentSessionEvents {
 export interface AgentSessionMessage {
   /** The text the agent receives. */
   text: string;
-  /** What the reader is looking at, transmitted with the message. */
-  context: StepChatContext;
+  /**
+   * What the reader is looking at, transmitted with the message that opens a
+   * session. A later message of the same session omits it: the ACP session is
+   * the conversation (ADR 0042).
+   */
+  context?: StepChatContext;
   reference?: StepChatReference;
   /** The exchanges before this message, re-injected with it. */
   history?: readonly StepChatHistoryEntry[];

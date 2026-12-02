@@ -5,6 +5,7 @@ import { getTourTitle } from "../utils";
 import { renderPreviewDescription } from "./description";
 import { createTourWebviewHtml } from "./markdown";
 import {
+  activateStepChatStep,
   askTourStepQuestion,
   chooseStepChatAgent,
   chooseStepChatModel,
@@ -187,6 +188,9 @@ export async function renderTourStep(): Promise<void> {
 
   const token = randomBytes(16).toString("base64");
   current.rendered = { active, step: stepNumber, token };
+  // The conversation is bound to the step the reader displays: another step
+  // or Tour releases the previous session and its child (ADR 0042).
+  activateStepChatStep(tour.id, stepNumber);
   const chat = getStepChatConversationView(tour.id, stepNumber);
   current.panel.title = `CodeTour — ${getTourTitle(tour)}`;
   current.panel.webview.html = createTourWebviewHtml({

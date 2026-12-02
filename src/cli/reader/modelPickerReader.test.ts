@@ -4,6 +4,7 @@ import type { CodeTour } from "../../store";
 import { loadTour } from "../../store/tourSchema";
 import type {
   AcpModelSelector,
+  AgentSession,
   StepChatAgentIdentity
 } from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
@@ -76,8 +77,17 @@ class ScriptedModelResponder implements ConversationResponder {
     this.agent = { ...this.agent, model: value };
   }
 
-  answer(): Promise<string> | string {
-    return this.hold ?? "Fake answer";
+  openSession(): AgentSession {
+    const responder = this;
+    return {
+      identity: () => responder.agent,
+      models: () => (responder.selector
+        ? { options: responder.selector.values, model: responder.selector.value }
+        : undefined),
+      prompt: () => Promise.resolve(responder.hold ?? "Fake answer"),
+      cancel: () => undefined,
+      close: async () => undefined
+    };
   }
 }
 
@@ -343,7 +353,13 @@ test("the status line offers the `m` key only when the responder can change the 
   await reader.close();
   const without: ConversationResponder = {
     identity: () => ({ agent: "Fake", effective: true }),
-    answer: () => "Fake answer"
+    openSession: () => ({
+      identity: () => ({ agent: "Fake", effective: true }),
+      models: () => undefined,
+      prompt: () => Promise.resolve("Fake answer"),
+      cancel: () => undefined,
+      close: async () => undefined
+    })
   };
   const bare = harness(without);
   await bare.open();

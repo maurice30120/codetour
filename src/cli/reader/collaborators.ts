@@ -1,8 +1,7 @@
 import type {
   AcpModelSelector,
-  StepChatAgentIdentity,
-  StepChatAnswerEvents,
-  StepChatRequest
+  AgentSession,
+  StepChatAgentIdentity
 } from "codetour-agent-management";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type { ReadonlyStepContext } from "../stepContext";
@@ -77,13 +76,14 @@ export interface ConversationResponder {
    * counts once the agent confirms it, which {@link model} then reports.
    */
   selectModel?(value: string): void | Promise<void>;
-  answer(request: StepChatRequest, events?: StepChatAnswerEvents): Promise<string> | string;
   /**
-   * Interrupts the in-flight answer, if any; the store's stop calls it and
-   * the cancelled answer's late completion is ignored (ADR 0027).
+   * Opens one ACP conversation with the answering agent, at the reader's
+   * first question. The conversation engine owns the session from then on:
+   * it prompts it, closes it on every boundary and releases its child
+   * (ADR 0042).
    */
-  cancel?(): void;
-  /** Release the responder's agent resources; the session is over. */
+  openSession(): AgentSession;
+  /** Release the agent stack; the reading session is over. */
   dispose?(): Promise<void> | void;
 }
 

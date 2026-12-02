@@ -138,23 +138,10 @@ export function composeConversationResponder(
     // Remembered per Agent Profile for the life of the reading and applied to
     // the open session, where only the agent's confirmation makes it effective.
     selectModel: (value: string) => controller.chooseModel(value),
-    answer: (request, events) => session.prompt(
-      {
-        text: request.question,
-        context: request.context,
-        reference: request.reference,
-        history: request.history,
-        workspaceRoot: request.workspaceRoot
-      },
-      {
-        onTextChunk: chunk => events?.onAnswerDelta?.(chunk),
-        onThoughtChunk: chunk => events?.onThoughtDelta?.(chunk),
-        onActivity: line => events?.onActivity?.(line),
-        onToolUse: tool => events?.onToolUse?.(tool)
-      }
-    ),
-    // A stop interrupts the in-flight message and releases its agent (ADR 0027).
-    cancel: () => session.cancel(),
+    // The conversation engine opens the session at the reader's first
+    // question and closes it on every boundary it owns (ADR 0042); the
+    // session held here only paints the agent and model state.
+    openSession: () => controller.openSession(),
     dispose: async () => {
       unsubscribe();
       await controller.dispose();
