@@ -147,7 +147,17 @@ export function buildStepChatContext(
       };
     }
   }
-  return { available: false, path: file, description };
+  // The shared classification decided this target cannot be displayed —
+  // binary, too large, absent, or an action only VS Code runs. The declared
+  // target, if any, is what the agent is told; no code is ever substituted,
+  // and a diagnostic travels exactly as the reader displays it.
+  const target = step.file || step.uri || step.directory;
+  return {
+    available: false,
+    ...(target ? { path: target } : {}),
+    ...(context.diagnostic ? { diagnostic: context.diagnostic } : {}),
+    description
+  };
 }
 
 /** Reads one file as it exists at a commit, or undefined when it cannot. */

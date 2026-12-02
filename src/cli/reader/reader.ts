@@ -149,7 +149,8 @@ class TerminalReader implements TourReader {
     anchor: { target: "", diff: false },
     stepTitle: "",
     descriptionHtml: "",
-    source: undefined as ReaderSourceSection | undefined
+    source: undefined as ReaderSourceSection | undefined,
+    note: undefined as string | undefined
   };
 
   private asking = false;
@@ -259,6 +260,7 @@ class TerminalReader implements TourReader {
       rail: this.railWindow(),
       railVisible: this.layout.railWidth > 0,
       source: this.painted.source,
+      note: this.painted.note,
       conversation: {
         title: "conversation",
         meta: !hasResponder
@@ -572,7 +574,8 @@ class TerminalReader implements TourReader {
         anchor: { target, diff: context.kind === "diff" },
         stepTitle: step.title || "Step " + (this.current + 1),
         descriptionHtml,
-        source: this.sourceSection(context)
+        source: this.sourceSection(context),
+        note: context.note
       };
       // The scroller is the Step box: every Step paints from the top, unless
       // this is the resize render that owns a scroll restoration (ADR 0022).

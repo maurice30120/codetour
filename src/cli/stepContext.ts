@@ -1,8 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CodeTour, CodeTourStep } from "../store";
+import {
+  classifyStepContextTarget,
+  type StepContextTargetContent,
+  type StepContextTargetResolution
+} from "../core/stepContextTarget";
 
 export interface ReadonlyStepContext {
   kind: "none" | "code" | "diff" | "directory" | "unavailable";
@@ -13,6 +18,11 @@ export interface ReadonlyStepContext {
   // a question is built from never depends on the display's narrowing.
   source?: string;
   diagnostic?: string;
+  // The reader-side note of an action only VS Code can run, shown instead of
+  // any code: the terminal ignores that target, it never substitutes one.
+  note?: string;
+  // The Code Provenance of the displayed text; the label belongs to #390.
+  provenance?: "embedded content";
 }
 
 const COMMIT_SHA = /^[a-f0-9]{40}$/;
@@ -112,6 +122,12 @@ function contextForCode(source: string, step: CodeTourStep): string {
     .join("\n");
 }
 
+/**
+ * The one resolution both the reader's display and its Step Context use. The
+ * classification of the target — a readable file, binary, too large, absent,
+ * a directory, a VS Code-only action, or no target at all — is the shared
+ * one of ADR 0043; this module only reads what the terminal displays.
+ */
 export function resolveReadonlyStepContext(
   root: string,
   tour: CodeTour,
@@ -119,49 +135,108 @@ export function resolveReadonlyStepContext(
 ): ReadonlyStepContext {
   const diff = resolveDiff(root, tour, step);
   if (diff) return diff;
-  if (step.contents !== undefined) {
-    return {
-      kind: "code",
-      label: step.file || "Embedded content",
-      text: contextForCode(step.contents, step),
-      source: step.contents
-    };
-  }
-  const file = targetPath(root, step);
+  const file = step.contents === undefined ? targetPath(root, step) : undefined;
   if (file) {
+    let content: StepContextTargetContent | undefined;
     try {
-      let source: string;
-      // The editor uses the live worktree for HEAD/current branch and a Git
-      // document for a reference that resolves to a different commit.
-      if (tour.ref && tour.ref !== "HEAD" && step.display !== "diff") {
-        const ref = git(root, ["rev-parse", "--verify", "--end-of-options", tour.ref + "^{commit}"]).trim();
-        const head = git(root, ["rev-parse", "--verify", "HEAD^{commit}"]).trim();
-        if (ref !== head) {
-          const relative = path.relative(root, file).replace(/\\/g, "/");
-          if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) {
-            throw new Error("Referenced file is outside the Git worktree");
-          }
-          if (!regularFileAtCommit(root, ref, relative)) throw new Error("File missing from referenced Git snapshot");
-          source = git(root, ["show", ref + ":" + relative]);
-        } else {
-          source = readFileSync(file, "utf8");
-        }
-      } else {
-        source = readFileSync(file, "utf8");
-      }
-      return {
-        kind: "code",
-        label: step.file || step.uri,
-        text: contextForCode(source, step),
-        source
-      };
+      content = targetContent(root, tour, step, file);
     } catch (error) {
       return { kind: "unavailable", label: step.file || step.uri,
         diagnostic: "File unavailable: " + (error instanceof Error ? error.message : String(error)) };
     }
+    return toReadonlyStepContext(step, classifyStepContextTarget(step, content));
   }
-  if (step.directory) return { kind: "directory", label: step.directory };
-  if (step.uri) return { kind: "unavailable", label: step.uri,
-    diagnostic: "Unsupported or unavailable URI target." };
-  return { kind: "none" };
+  return toReadonlyStepContext(step, classifyStepContextTarget(step));
+}
+
+/**
+ * The content of a file target: the live worktree file, or the persisted
+ * snapshot when the Tour reads a reference other than HEAD. The size is
+ * probed before the content, so a target over the shared limit is never read.
+ */
+function targetContent(
+  root: string,
+  tour: CodeTour,
+  step: CodeTourStep,
+  file: string
+): StepContextTargetContent {
+  // The editor uses the live worktree for HEAD/current branch and a Git
+  // document for a reference that resolves to a different commit.
+  if (tour.ref && tour.ref !== "HEAD" && step.display !== "diff") {
+    const ref = git(root, ["rev-parse", "--verify", "--end-of-options", tour.ref + "^{commit}"]).trim();
+    const head = git(root, ["rev-parse", "--verify", "HEAD^{commit}"]).trim();
+    if (ref !== head) {
+      const relative = path.relative(root, file).replace(/\\/g, "/");
+      if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) {
+        throw new Error("Referenced file is outside the Git worktree");
+      }
+      if (!regularFileAtCommit(root, ref, relative)) throw new Error("File missing from referenced Git snapshot");
+      const object = ref + ":" + relative;
+      return {
+        byteLength: () => {
+          try {
+            return Number(git(root, ["cat-file", "-s", object]).trim());
+          } catch {
+            return undefined;
+          }
+        },
+        read: () => {
+          try {
+            return git(root, ["show", object]);
+          } catch {
+            return undefined;
+          }
+        }
+      };
+    }
+  }
+  return {
+    byteLength: () => {
+      try {
+        return statSync(file).size;
+      } catch {
+        return undefined;
+      }
+    },
+    read: () => {
+      try {
+        return readFileSync(file);
+      } catch {
+        return undefined;
+      }
+    }
+  };
+}
+
+/** The reader's context for one shared classification: nothing is added. */
+function toReadonlyStepContext(
+  step: CodeTourStep,
+  resolution: StepContextTargetResolution
+): ReadonlyStepContext {
+  switch (resolution.kind) {
+    case "code":
+      return {
+        kind: "code",
+        label: resolution.label,
+        text: contextForCode(resolution.text ?? "", step),
+        source: resolution.text,
+        ...(resolution.provenance ? { provenance: resolution.provenance } : {})
+      };
+    case "directory":
+      return { kind: "directory", label: resolution.label };
+    case "binary":
+    case "too-large":
+    case "missing":
+      return {
+        kind: "unavailable",
+        label: resolution.label,
+        diagnostic: resolution.diagnostic
+      };
+    default:
+      return {
+        kind: "none",
+        ...(resolution.label ? { label: resolution.label } : {}),
+        ...(resolution.note ? { note: resolution.note } : {})
+      };
+  }
 }

@@ -389,6 +389,9 @@ function toTourStepContext(context: StepChatContext): TourStepContext {
     filePath: context.path ?? "",
     description: context.description,
     code: "",
-    codeUnavailable: true
+    codeUnavailable: true,
+    // A target that cannot be displayed still says why: the agent reads the
+    // same diagnostic the reader shows instead of guessing.
+    codeNotice: context.diagnostic
   };
 }

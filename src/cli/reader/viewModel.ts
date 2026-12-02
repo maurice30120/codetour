@@ -247,6 +247,12 @@ export interface ReaderViewModel {
 
   /** The source/diff section; undefined for "none" and "directory" contexts. */
   source: ReaderSourceSection | undefined;
+  /**
+   * The discreet note of a target this reader cannot act on — a non-file URI,
+   * a VS Code view or commands: those actions only exist in VS Code, so the
+   * Step shows the note instead of any code (ADR 0043, #388).
+   */
+  note: string | undefined;
 
   conversation: ReaderConversation;
   composer: ReaderComposer;
