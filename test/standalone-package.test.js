@@ -127,6 +127,7 @@ net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.en
     cwd: repo, env: { ...restrictedEnv(), NODE_OPTIONS: `--require="${preload}"`, CODETOUR_CONNECTION_LOG: log },
     stdio: ["ignore", "pipe", "pipe"]
   });
+  const exited = new Promise(resolve => child.once("exit", resolve));
   let output = "", errors = "";
   child.stdout.on("data", chunk => { output += chunk; });
   child.stderr.on("data", chunk => { errors += chunk; });
@@ -154,7 +155,7 @@ net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.en
     const stream = await fetch(url.origin + "/events", { headers, signal: controller.signal });
     const reader = stream.body.getReader();
     let frame = "";
-    while (!frame.includes("event: state")) {
+    while (!/event: state\n[\s\S]*?\n\n/.test(frame)) {
       const part = await reader.read();
       assert.equal(part.done, false, "state stream closed before its first event");
       frame += Buffer.from(part.value).toString();
@@ -167,7 +168,7 @@ net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.en
     assert.match(Buffer.from(svg[1], "base64").toString(), /<svg/);
     const quit = await fetch(url.origin + "/api/quit", { method: "POST", headers: { ...headers, origin: url.origin, "content-type": "application/json" }, body: "{}" });
     assert.equal(quit.status, 200);
-    const code = await new Promise(resolve => child.once("exit", resolve));
+    const code = await exited;
     assert.equal(code, 0, errors);
     assert.equal(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "", "", "packaged reader made an outgoing TCP connection");
   } finally {
