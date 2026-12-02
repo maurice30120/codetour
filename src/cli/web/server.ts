@@ -406,6 +406,11 @@ class WebReader {
         this.conversations.clear(); this.broadcast();
         this.sendJson(response, 200, this.state()); return;
       }
+      if (url.pathname === "/api/agents") {
+        await this.probing;
+        await this.controller.probeUnverified();
+        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+      }
       if (url.pathname === "/api/agent") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
         if (!this.conversations.hasAnswerInFlight()) {
@@ -420,6 +425,7 @@ class WebReader {
       }
       if (url.pathname === "/api/connect") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
+        await this.probing;
         this.notice = undefined;
         const result = await this.controller.connect(body.name, plan => { this.notice = terminalCommand(plan); });
         if (result.kind === "failed") this.notice = result.message;

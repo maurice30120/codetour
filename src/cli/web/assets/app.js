@@ -168,6 +168,7 @@
   });
   byId("conversation-stop").addEventListener("click", function () { command("/api/stop", {}).catch(function () {}); });
   byId("conversation-clear").addEventListener("click", function () { command("/api/clear", {}).catch(function () {}); });
+  byId("agent-select").addEventListener("focus", function () { command("/api/agents", {}).catch(function () {}); });
   byId("agent-select").addEventListener("change", function () { command("/api/agent", { name: this.value }).catch(function () {}); });
   byId("model-select").addEventListener("change", function () { command("/api/model", { value: this.value }).catch(function () {}); });
   byId("agent-connect").addEventListener("click", function () { command("/api/connect", { name: byId("agent-select").value }).catch(function () {}); });

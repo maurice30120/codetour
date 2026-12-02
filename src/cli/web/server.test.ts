@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -90,6 +90,7 @@ async function withReader(
   const workspace = fixture();
   const server = await startWebReader({
     root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({ workspaceRoot: workspace.root, profiles: [] }),
     tours: [workspace.project, workspace.changes],
     tour: workspace.project
   });
@@ -285,7 +286,7 @@ test("a Step description never reads outside the workspace", async () => {
         ].join("\n\n")
       }]
     };
-    const server = await startWebReader({ root: workspace.root, tours: [tour], tour });
+    const server = await startWebReader({ root: workspace.root, tours: [tour], tour, controller: require("codetour-agent-management").createAgentController({ workspaceRoot: workspace.root, profiles: [] }) });
     try {
       const session = await openBrowserSession(server.url);
       const stream = openStateStream(session);
@@ -327,7 +328,7 @@ test("the reader renders Mermaid offline through the shared description renderer
       ].join("\n")
     }]
   };
-  const server = await startWebReader({ root: workspace.root, tours: [tour], tour });
+  const server = await startWebReader({ root: workspace.root, tours: [tour], tour, controller: require("codetour-agent-management").createAgentController({ workspaceRoot: workspace.root, profiles: [] }) });
   try {
     const session = await openBrowserSession(server.url);
     const stream = openStateStream(session);
@@ -436,7 +437,7 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
   const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
   const { createAgentController } = require("codetour-agent-management");
   const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
-    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log], cwd: workspace.root })
+    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log, "model-option"], cwd: workspace.root })
   }] });
   const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
   try {
@@ -447,12 +448,35 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
     let answer: WebReaderState;
     do { answer = await stream.next(); } while (!answer.conversation.exchanges[0] || answer.conversation.responding);
     assert.match(answer.conversation.exchanges[0].answer, /Tour answer/);
+    const model = JSON.parse((await post(session, "/api/model", { value: "fast" })).body);
+    assert.equal(model.conversation.models.model, "fast");
     await post(session, "/api/step", { index: 1 });
     const response = await post(session, "/api/ask", { question: "What next?" });
     assert.equal(response.status, 202);
     do { answer = await stream.next(); } while (answer.step?.index !== 1 || !answer.conversation.exchanges[0] || answer.conversation.responding);
     assert.match(answer.conversation.exchanges[0].answer, /Tour answer/);
     assert.equal(answer.conversation.exchanges.length, 1);
+    const cleared = JSON.parse((await post(session, "/api/clear", {})).body);
+    assert.equal(cleared.conversation.exchanges.length, 0);
     stream.close();
+  } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});
+
+
+test("connect invokes the fake agent's managed authentication", async () => {
+  const workspace = fixture();
+  const log = path.join(workspace.root, "auth.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log, "auth-once"], cwd: workspace.root })
+  }] });
+  await controller.open();
+  const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
+  try {
+    const session = await openBrowserSession(server.url);
+    const result = await post(session, "/api/connect", { name: "Fake" });
+    assert.equal(result.status, 200);
+    assert.match(readFileSync(log, "utf8"), /"method":"authenticate"/);
   } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });
