@@ -119,6 +119,23 @@ function pageContentSecurityPolicy(nonce: string): string {
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 }
 
+/**
+ * Routes, all on the loopback origin:
+ *
+ * - `GET /?token=<t>`: exchanges the token for the `HttpOnly`, `SameSite=Strict`
+ *   session cookie, then redirects to `/` without the token;
+ * - `GET /`: the page, under a nonce'd CSP;
+ * - `GET /events`: one SSE stream of `event: state` frames, each carrying the
+ *   whole `WebReaderState` as JSON;
+ * - `GET /api/tours`: the Tour list, read-only;
+ * - `POST /api/tour {"id"}`, `POST /api/step {"index"}`, `POST /api/quit {}`:
+ *   the three state-changing commands, answered with the new state (quit with
+ *   `{"stopping":true}`).
+ *
+ * Every route checks `Host`; every command also checks the cookie and the
+ * Origin of the page. A command names a Tour by identity and a Step by index,
+ * so no request can choose a path.
+ */
 class WebReader {
   private readonly server: Server;
   private readonly token = randomBytes(32).toString("hex");
