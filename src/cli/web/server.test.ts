@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { request as httpRequest } from "node:http";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import * as os from "node:os";
@@ -10,6 +9,10 @@ import { pathToFileURL } from "node:url";
 import type { CodeTour } from "../../store";
 import { displayedCodeProvenance } from "../../core/codeProvenance";
 import { freezeReadonlyTourRefs } from "../stepContext";
+import {
+  exchange, get, openBrowserSession, openStateStream, post,
+  type WebReaderSession
+} from "../../test/webReaderClient";
 import { startWebReader, type WebReaderServer, type WebReaderState } from "./server";
 
 function git(root: string, ...args: string[]): string {
@@ -78,131 +81,11 @@ function fixture() {
 
 type Workspace = ReturnType<typeof fixture>;
 
-interface Session {
-  origin: string;
-  cookie: string;
-}
-
-interface Exchange {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
-
-/** Drives a real request through `node:http` so a test can forge any header. */
-function exchange(
-  origin: string,
-  route: string,
-  options: { method?: string; headers?: Record<string, string>; body?: string } = {}
-): Promise<Exchange> {
-  return new Promise((resolve, reject) => {
-    const request = httpRequest(new URL(route, origin), {
-      method: options.method ?? "GET",
-      headers: options.headers
-    }, response => {
-      const chunks: Buffer[] = [];
-      response.on("data", chunk => chunks.push(chunk as Buffer));
-      response.on("end", () => resolve({
-        status: response.statusCode ?? 0,
-        headers: response.headers,
-        body: Buffer.concat(chunks).toString("utf8")
-      }));
-    });
-    request.on("error", reject);
-    if (options.body) request.write(options.body);
-    request.end();
-  });
-}
-
-/** Exchanges the URL token for the session cookie, the way the page does. */
-async function openBrowserSession(server: WebReaderServer): Promise<Session> {
-  const url = new URL(server.url);
-  const page = await exchange(url.origin, "/?token=" + url.searchParams.get("token"));
-  assert.equal(page.status, 303, page.body);
-  const setCookie = String(page.headers["set-cookie"] ?? "");
-  assert.match(setCookie, /HttpOnly/);
-  assert.match(setCookie, /SameSite=Strict/);
-  assert.equal(page.headers.location, "/");
-  return { origin: url.origin, cookie: setCookie.split(";")[0] };
-}
-
-function get(session: Session, route: string, headers: Record<string, string> = {}) {
-  return exchange(session.origin, route, {
-    headers: { Cookie: session.cookie, ...headers }
-  });
-}
-
-function post(session: Session, route: string, body: unknown, headers: Record<string, string> = {}) {
-  return exchange(session.origin, route, {
-    method: "POST",
-    headers: {
-      Cookie: session.cookie,
-      Origin: session.origin,
-      "Content-Type": "application/json",
-      ...headers
-    },
-    body: JSON.stringify(body)
-  });
-}
-
-interface StateStream {
-  next(): Promise<WebReaderState>;
-  ended: Promise<void>;
-  close(): void;
-}
-
-/** One SSE stream per tab: every frame carries the whole reader state. */
-function openStream(session: Session): StateStream {
-  const queue: WebReaderState[] = [];
-  const waiters: ((state: WebReaderState) => void)[] = [];
-  let resolveEnded!: () => void;
-  const ended = new Promise<void>(resolve => {
-    resolveEnded = resolve;
-  });
-  const request = httpRequest(new URL("/events", session.origin), {
-    headers: { Cookie: session.cookie, Accept: "text/event-stream" }
-  }, response => {
-    assert.equal(response.statusCode, 200);
-    assert.match(String(response.headers["content-type"]), /text\/event-stream/);
-    response.setEncoding("utf8");
-    let pending = "";
-    response.on("data", chunk => {
-      pending += chunk;
-      let boundary = pending.indexOf("\n\n");
-      while (boundary >= 0) {
-        const frame = pending.slice(0, boundary);
-        pending = pending.slice(boundary + 2);
-        const data = frame.split("\n")
-          .filter(line => line.startsWith("data: "))
-          .map(line => line.slice("data: ".length))
-          .join("\n");
-        if (data) {
-          const state = JSON.parse(data) as WebReaderState;
-          const waiter = waiters.shift();
-          if (waiter) waiter(state); else queue.push(state);
-        }
-        boundary = pending.indexOf("\n\n");
-      }
-    });
-    response.on("end", resolveEnded);
-    response.on("close", resolveEnded);
-  });
-  request.on("error", () => resolveEnded());
-  request.end();
-  return {
-    next() {
-      return queue.length > 0
-        ? Promise.resolve(queue.shift()!)
-        : new Promise<WebReaderState>(resolve => waiters.push(resolve));
-    },
-    ended,
-    close: () => request.destroy()
-  };
-}
-
 /** A real server on a real Git worktree, with one browser already signed in. */
 async function withReader(
-  body: (context: { server: WebReaderServer; session: Session; workspace: Workspace }) => Promise<void>
+  body: (context: {
+    server: WebReaderServer; session: WebReaderSession; workspace: Workspace
+  }) => Promise<void>
 ): Promise<void> {
   const workspace = fixture();
   const server = await startWebReader({
@@ -211,7 +94,7 @@ async function withReader(
     tour: workspace.project
   });
   try {
-    await body({ server, session: await openBrowserSession(server), workspace });
+    await body({ server, session: await openBrowserSession(server.url), workspace });
   } finally {
     await server.close();
     rmSync(workspace.root, { recursive: true, force: true });
@@ -238,7 +121,7 @@ test("the reader lists the workspace's Tours and opens the preselected one", asy
       ["Changes", false]
     ]);
 
-    const stream = openStream(session);
+    const stream = openStateStream(session);
     const state = await stream.next();
     stream.close();
     assert.equal(state.tour.title, "Project");
@@ -253,7 +136,7 @@ test("the reader lists the workspace's Tours and opens the preselected one", asy
 
 test("the displayed code, diff and Code Provenance are the shared resolver's", async () => {
   await withReader(async ({ session, workspace }) => {
-    const stream = openStream(session);
+    const stream = openStateStream(session);
     const project = await stream.next();
     // A code Step carries the ±5-line window with its line numbers, the file
     // label, and the provenance label every reader derives.
@@ -284,8 +167,8 @@ test("the displayed code, diff and Code Provenance are the shared resolver's", a
 
 test("two tabs share one reader state and a refresh finds the Step", async () => {
   await withReader(async ({ session }) => {
-    const first = openStream(session);
-    const second = openStream(session);
+    const first = openStateStream(session);
+    const second = openStateStream(session);
     assert.equal((await first.next()).step?.index, 0);
     assert.equal((await second.next()).step?.index, 0);
 
@@ -298,7 +181,7 @@ test("two tabs share one reader state and a refresh finds the Step", async () =>
     second.close();
 
     // A refresh is a new page and a new stream: it lands on the same Step.
-    const refreshed = openStream(session);
+    const refreshed = openStateStream(session);
     assert.equal((await refreshed.next()).step?.index, 1);
     refreshed.close();
   });
@@ -339,7 +222,7 @@ test("the reader refuses a missing or forged credential, Host or Origin", async 
     }
 
     // None of the refused commands moved the reader.
-    const stream = openStream(session);
+    const stream = openStateStream(session);
     assert.equal((await stream.next()).step?.index, 0);
     stream.close();
   });
@@ -404,8 +287,8 @@ test("a Step description never reads outside the workspace", async () => {
     };
     const server = await startWebReader({ root: workspace.root, tours: [tour], tour });
     try {
-      const session = await openBrowserSession(server);
-      const stream = openStream(session);
+      const session = await openBrowserSession(server.url);
+      const stream = openStateStream(session);
       const state = await stream.next();
       const html = state.step?.descriptionHtml ?? "";
       const encoded = PNG.toString("base64");
@@ -426,7 +309,7 @@ test("a Step description never reads outside the workspace", async () => {
 
 test("Quit stops the reader and releases every open stream", async () => {
   await withReader(async ({ server, session }) => {
-    const stream = openStream(session);
+    const stream = openStateStream(session);
     await stream.next();
     const quit = await post(session, "/api/quit", {});
     assert.equal(quit.status, 200);
