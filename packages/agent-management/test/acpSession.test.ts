@@ -897,3 +897,55 @@ test("a model change the agent reports by itself is followed", async () => {
     workspace.cleanup();
   }
 });
+
+test("a closed session sends session/close only to an agent that negotiated it", async () => {
+  const negotiated = createWorkspace();
+  const plain = createWorkspace();
+  const negotiatedAgent = spawnAcpAgent(
+    fakeAgentEntry(path.join(negotiated.workspace, "agent.log"), "session-close")
+  );
+  const plainAgent = spawnAcpAgent(
+    fakeAgentEntry(path.join(plain.workspace, "agent.log"))
+  );
+  try {
+    // The agent's handshake advertised `session/close`: the client sends it,
+    // then still releases the child process.
+    const negotiatedSession = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: negotiatedAgent,
+      cwd: negotiated.workspace
+    });
+    await negotiatedSession.close();
+    const negotiatedLog = readLog(path.join(negotiated.workspace, "agent.log"));
+    assert.ok(
+      negotiatedLog.some(record => record.method === "session/close"),
+      "the negotiated close was sent"
+    );
+    assert.deepEqual(
+      negotiatedLog.filter(record =>
+        record.method === "session/load" || record.method === "session/resume"
+      ),
+      [],
+      "no session is ever loaded or resumed"
+    );
+
+    // An agent that never advertised it is closed by releasing its process
+    // alone: the optional method is never sent blind.
+    const plainSession = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: plainAgent,
+      cwd: plain.workspace
+    });
+    await plainSession.close();
+    assert.deepEqual(
+      readLog(path.join(plain.workspace, "agent.log"))
+        .filter(record => record.method === "session/close"),
+      []
+    );
+  } finally {
+    await negotiatedAgent.dispose();
+    await plainAgent.dispose();
+    negotiated.cleanup();
+    plain.cleanup();
+  }
+});

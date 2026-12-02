@@ -237,9 +237,21 @@ agent.onRequest(acp.methods.agent.initialize, context => {
   const authMethods = announcedAuthMethods(context.params.clientCapabilities);
   return {
     protocolVersion: acp.PROTOCOL_VERSION,
-    agentCapabilities: {},
+    // Only an agent whose handshake advertises `session/close` may be sent
+    // one: the fake agent announces it on request so a client test can prove
+    // the negotiation (ADR 0042).
+    agentCapabilities:
+      behavior === "session-close" ? { sessionCapabilities: { close: {} } } : {},
     ...(authMethods ? { authMethods } : {})
   };
+});
+
+agent.onRequest(acp.methods.agent.session.close, context => {
+  log({
+    method: "session/close",
+    params: context.params as unknown as Record<string, unknown>
+  });
+  return {};
 });
 
 /**
