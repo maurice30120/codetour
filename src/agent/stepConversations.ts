@@ -346,7 +346,7 @@ export class StepConversations {
         if (!live()) {
           return this.view(conversation);
         }
-        if (reference && !this.provenance.has(conversation)) {
+        if (reference) {
           this.provenance.set(conversation, capturedProvenance(reference.provenance));
         }
         // A resolution that had to degrade, or a target that cannot be shown

@@ -480,3 +480,33 @@ test("connect invokes the fake agent's managed authentication", async () => {
     assert.match(readFileSync(log, "utf8"), /"method":"authenticate"/);
   } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });
+
+test("a question uses the code displayed even if the worktree changes", async () => {
+  const workspace = fixture();
+  let received: import("codetour-agent-management").AgentSessionMessage | undefined;
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({ agents: [], settled: true, unavailable: false }),
+    onStateChanged: () => () => {}, open: async () => {}, refresh: async () => {},
+    probeUnverified: async () => {}, connect: async () => ({ kind: "ignored" }),
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => ({
+      identity: () => undefined, models: () => undefined,
+      prompt: async message => { received = message; return "answer"; },
+      cancel: () => {}, close: async () => {}
+    })
+  };
+  const server = await startWebReader({ root: workspace.root, tours: [workspace.project], tour: workspace.project, controller });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    const state = await stream.next();
+    stream.close();
+    assert.match(state.step?.sourceHtml ?? "", /gamma/);
+    writeFileSync(path.join(workspace.root, "src", "a.ts"), "const changed = 999;\n");
+    await post(session, "/api/ask", { question: "Why?" });
+    assert.ok(received?.context?.available && "code" in received.context);
+    assert.match(received.context.code, /gamma/);
+    assert.doesNotMatch(received.context.code, /changed/);
+    assert.match(await received.reference!.readFile(path.join(workspace.root, "src", "a.ts")), /gamma/);
+  } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});

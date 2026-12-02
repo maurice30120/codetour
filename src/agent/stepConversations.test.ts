@@ -591,3 +591,18 @@ test("events and settlements of a released session are ignored", async () => {
   assert.equal(events.cancels, 0, "the late settle was ignored, nothing to cancel");
   assert.equal(conversations.view("tour::1").exchanges.length, 0);
 });
+
+test("a reopened session reports its newly captured provenance", async () => {
+  const agent = scripted();
+  const conversations = new StepConversations(agent.agents);
+  const capture = (provenance: string) => ({
+    workspaceRoot: "/tour",
+    context: () => ({ context: stepContext, reference: { provenance, readFile: async () => "" } })
+  });
+  await conversations.ask("tour::0", "First?", capture("Snapshot first"));
+  assert.match(conversations.view("tour::0").capturedProvenance ?? "", /Snapshot first/);
+  conversations.activate("tour::1");
+  await conversations.ask("tour::0", "Again?", capture("Snapshot second"));
+  assert.match(conversations.view("tour::0").capturedProvenance ?? "", /Snapshot second/);
+  assert.equal(agent.messages[1].reference?.provenance, "Snapshot second");
+});

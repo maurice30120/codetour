@@ -161,6 +161,7 @@ class WebReader {
   private refs: FrozenTourRefs;
   private stepIndex = 0;
   private step: WebReaderStep | undefined;
+  private displayedContext?: ReturnType<typeof resolveReadonlyStepContext>;
   private stepProvenance: string | undefined;
   private readonly clients = new Set<ServerResponse>();
   private pending: Promise<void> = Promise.resolve();
@@ -265,6 +266,7 @@ class WebReader {
       this.refs = freezeReadonlyTourRefs(this.options.root, tour);
       this.stepIndex = 0;
       this.step = undefined;
+      this.displayedContext = undefined;
       this.stepProvenance = undefined;
     }
     this.conversations.activate(this.key());
@@ -293,6 +295,7 @@ class WebReader {
     this.stepProvenance = undefined;
     if (!step) {
       this.step = undefined;
+      this.displayedContext = undefined;
       return;
     }
     const descriptionHtml = renderMarkdownToHtml(
@@ -302,6 +305,7 @@ class WebReader {
     const target = step.file || step.uri || step.directory || step.view || "";
     const line = context.anchorLine ?? step.line;
     const note = context.kind === "code" ? context.diagnostic : context.note;
+    this.displayedContext = context;
     this.stepProvenance = context.provenance ??
       displayedCodeProvenance(this.tour, { refs: this.refs });
     this.step = {
@@ -383,12 +387,11 @@ class WebReader {
           throw new WebRequestError(400, "A question and active Step are required.");
         const key = this.key();
         const step = this.tour.steps[this.stepIndex];
-        const tour = this.tour;
-        const refs = this.refs;
+        const displayed = this.displayedContext;
+        if (!displayed) throw new WebRequestError(409, "Step is not ready.");
         void this.conversations.ask(key, body.question, {
           workspaceRoot: this.options.root,
           context: () => {
-            const displayed = resolveReadonlyStepContext(this.options.root, tour, step, refs);
             const context = buildStepChatContext(step, displayed);
             return displayed.provenance && displayed.readFile
               ? { context, reference: { provenance: displayed.provenance, readFile: displayed.readFile } }
