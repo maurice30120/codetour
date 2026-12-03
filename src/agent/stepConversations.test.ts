@@ -403,6 +403,65 @@ test("a crash releases the session, and the next question restores Step Context 
   ]);
 });
 
+test("a change of agent asked while an answer streams is ignored, and applies once it settled", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const agent = scripted(async () => {
+    await gate;
+    return "Réponse complète.";
+  });
+  const conversations = new StepConversations(agent.agents);
+  const streaming = conversations.ask("tour::0", "Longue réponse ?", grounding());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const session = agent.sessions[0];
+
+  // The reader asked for another agent while the answer streams: the request
+  // is ignored — no interruption, no closed session — exactly as it already was
+  // in the terminal and the web reader (ADR 0042, spec #383).
+  conversations.agentChanged();
+  assert.equal(session.closed, false, "the streaming session is never released mid-answer");
+
+  release();
+  const view = await streaming;
+  assert.equal(view.exchanges[0].interrupted, false);
+  assert.equal(view.exchanges[0].answer, "Réponse complète.");
+
+  // Outside a stream the same request applies immediately.
+  conversations.agentChanged();
+  assert.equal(session.closed, true);
+});
+
+test("a model change asked while an answer streams is ignored, and applies once it settled", async () => {
+  const requested: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const agent = scripted(async () => {
+    await gate;
+    return "Réponse complète.";
+  }, value => requested.push(value));
+  const conversations = new StepConversations(agent.agents);
+  const streaming = conversations.ask("tour::0", "Longue réponse ?", grounding());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const session = agent.sessions[0];
+
+  // A model change asked mid-answer never reaches the agent and never releases
+  // the session it is answering on.
+  await conversations.selectModel("fast");
+  assert.deepEqual(requested, [], "no model request reaches the agent mid-answer");
+  assert.equal(session.closed, false);
+
+  release();
+  await streaming;
+
+  // Once nothing streams, the same request is applied.
+  await conversations.selectModel("fast");
+  assert.deepEqual(requested, ["fast"]);
+});
+
 test("a change of agent releases the session, and the next question restores Step Context and history", async () => {
   const agent = scripted();
   const conversations = new StepConversations(agent.agents);
