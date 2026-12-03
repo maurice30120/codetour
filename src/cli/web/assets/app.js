@@ -63,11 +63,14 @@
     return item;
   }
 
-  function renderStep(step, emptyMessage) {
+  function renderStep(next) {
+    var step = next.step;
     var article = byId("article");
     var note = byId("note");
     if (!step) {
-      text("step-title", emptyMessage || "Tour has no steps.");
+      // An empty Tour and a Tour that could display none say different
+      // things: the server sends whichever it is, this view never guesses.
+      text("step-title", next.emptyMessage || next.unavailableMessage || "No Step to display.");
       text("anchor", "");
       byId("description").innerHTML = "";
       byId("code").innerHTML = "";
@@ -128,7 +131,7 @@
     text("provenance", next.provenance);
     replaceChildren(byId("tour-list"), next.tours.map(tourItem));
     replaceChildren(byId("rail"), next.steps.map(stepItem));
-    renderStep(next.step, next.emptyMessage);
+    renderStep(next);
     renderConversation(next.conversation);
     document.title = next.tour.title + " · CodeTour";
   }

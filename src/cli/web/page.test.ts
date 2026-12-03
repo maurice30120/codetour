@@ -267,3 +267,28 @@ test("the web reader gives the marked Tour Anchor its own surface", () => {
   const key = background[1].replace("--codetour-", "");
   assert.equal((palette as Record<string, string>)[key], palette.anchorBackground);
 });
+
+test("the client tells a Tour that could not show its Step apart from an empty one", () => {
+  const broken = runClient();
+  broken.stream.emit({
+    tour: { id: "file:///repo/.tours/broken.tour", title: "Broken" },
+    tours: [{ id: "file:///repo/.tours/broken.tour", title: "Broken", active: true }],
+    steps: [{ index: 0, title: "Unrenderable", active: true }],
+    provenance: "Current code",
+    unavailableMessage: "This Tour Step could not be displayed: it failed."
+  });
+  assert.equal(
+    broken.elements.get("step-title")!.textContent,
+    "This Tour Step could not be displayed: it failed."
+  );
+
+  const empty = runClient();
+  empty.stream.emit({
+    tour: { id: "file:///repo/.tours/empty.tour", title: "Empty" },
+    tours: [{ id: "file:///repo/.tours/empty.tour", title: "Empty", active: true }],
+    steps: [],
+    provenance: "Current code",
+    emptyMessage: "Tour has no steps."
+  });
+  assert.equal(empty.elements.get("step-title")!.textContent, "Tour has no steps.");
+});

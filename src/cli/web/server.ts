@@ -64,12 +64,33 @@ export interface WebReaderState {
   step?: WebReaderStep;
   /** The article text of a Tour without Steps. */
   emptyMessage?: string;
+  /**
+   * The article text of a Tour that HAS Steps but could display none: a Tour
+   * still matching nothing and a Tour genuinely without Steps never say the
+   * same thing (stories 75 and 84, ticket #411).
+   */
+  unavailableMessage?: string;
+}
+
+/** One Step rendered off the reader's state, ready to be adopted whole. */
+interface RenderedStep {
+  step: WebReaderStep;
+  context: ReturnType<typeof resolveReadonlyStepContext>;
+  provenance: string;
 }
 
 export interface WebReaderOptions {
   /** The workspace the Step Contexts resolve against, fixed at launch. */
   root: string;
   controller?: AgentController;
+  /**
+   * The shared description pipeline, as the static export injects it too
+   * (`StandaloneHtmlOptions.renderStepDescription`): a Step's raw Markdown in,
+   * the Markdown whose diagrams and images are resolved out. A test holds a
+   * render open with it, so the atomicity of the published state is observed
+   * rather than waited for.
+   */
+  renderStepDescription?: (description: string) => Promise<string>;
   /** Every discovered Tour; the page lists them and switches between them. */
   tours: CodeTour[];
   /** The Tour the page opens on. */
@@ -152,11 +173,6 @@ function pageContentSecurityPolicy(nonce: string): string {
 class WebReader {
   private readonly server: Server;
   private closing = false;
-  private readonly operations = new Set<Promise<unknown>>();
-  private async track<T>(operation: Promise<T>): Promise<T> {
-    this.operations.add(operation);
-    try { return await operation; } finally { this.operations.delete(operation); }
-  }
   private readonly controller: AgentController;
   private readonly probing: Promise<void>;
   private readonly conversations: StepConversations;
@@ -173,8 +189,13 @@ class WebReader {
   private stepProvenance: string | undefined;
   /** The shared label of the Tour's own version, for a Tour without a Step. */
   private tourProvenance: string;
+  /** Why the adopted Step could not be displayed, when none could. */
+  private renderFailure?: string;
   private readonly clients = new Set<ServerResponse>();
+  /** The serialization queue: one state mutation at a time, in arrival order. */
   private pending: Promise<void> = Promise.resolve();
+  /** The renders in flight; a publication never happens inside one. */
+  private rendering = 0;
   private closed: Promise<void> | undefined;
   private finish!: () => void;
   readonly stopped: Promise<void>;
@@ -217,7 +238,10 @@ class WebReader {
   }
 
   async start(): Promise<void> {
-    await this.enqueue(() => this.renderStep());
+    await this.enqueue(async () => {
+      const rendered = await this.renderStep(this.tour, this.stepIndex, this.refs);
+      this.adopt(this.tour, this.stepIndex, this.refs, this.tourProvenance, rendered);
+    });
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error);
       this.server.once("error", onError);
@@ -263,14 +287,39 @@ class WebReader {
       provenance: this.stepProvenance ?? this.tourProvenance
     };
     if (this.step) return { ...state, step: this.step };
+    // A Tour without Steps and a Tour that could display none are different
+    // readings: the second says what went wrong, the first says it is empty.
+    if (this.tour.steps.length > 0) {
+      return {
+        ...state,
+        unavailableMessage: this.renderFailure === undefined
+          ? "This Tour's Step is not displayed."
+          : "This Tour Step could not be displayed: " + this.renderFailure
+      };
+    }
     return { ...state, emptyMessage: "Tour has no steps." };
   }
 
-  /** Serializes state changes so two tabs never interleave two renders. */
+  /**
+   * Runs one state mutation on the serialization queue. A mutation renders and
+   * then adopts, so the reader's state only ever holds a complete Step of the
+   * Tour it names; and each one publishes exactly one state, after it is over:
+   * no tab is ever shown a state produced mid-render (ticket #411, stories 75
+   * to 78).
+   */
   private enqueue(action: () => Promise<void>): Promise<void> {
-    const next = this.pending.then(() => {
+    const next = this.pending.then(async () => {
       if (this.closing) throw new WebRequestError(503, "Reader is stopping.");
-      return action();
+      this.rendering++;
+      try {
+        await action();
+      } finally {
+        // Whatever the mutation did — succeed or fail — the tabs get one
+        // complete state now that nothing is being rendered, and it carries
+        // whatever the skipped publications had already changed.
+        this.rendering--;
+        this.publish();
+      }
     });
     this.pending = next.catch(() => undefined);
     return next;
@@ -279,18 +328,20 @@ class WebReader {
   private async chooseTour(id: unknown): Promise<void> {
     const tour = typeof id === "string" ? this.options.tours.find(candidate => candidate.id === id) : undefined;
     if (!tour) throw new WebRequestError(400, "Unknown Tour.");
-    if (tour.id !== this.tour.id) {
-      this.tour = tour;
-      this.refs = freezeReadonlyTourRefs(this.options.root, tour);
-      this.tourProvenance = tourCodeProvenance(this.options.root, tour, this.refs);
-      this.stepIndex = 0;
-      this.step = undefined;
-      this.displayedContext = undefined;
-      this.stepProvenance = undefined;
+    // The Tour's refs are frozen when it opens, and its first Step is rendered
+    // before anything is adopted: switching Tours never shows one without its
+    // Step, not even for the instant its description takes to resolve.
+    const same = tour.id === this.tour.id;
+    const refs = same ? this.refs : freezeReadonlyTourRefs(this.options.root, tour);
+    const tourProvenance = same
+      ? this.tourProvenance
+      : tourCodeProvenance(this.options.root, tour, refs);
+    const index = same ? this.stepIndex : 0;
+    try {
+      this.adopt(tour, index, refs, tourProvenance, await this.renderStep(tour, index, refs));
+    } catch (error) {
+      this.adoptUnavailable(tour, index, refs, tourProvenance, messageOf(error));
     }
-    this.conversations.activate(this.key());
-    await this.renderStep();
-    this.broadcast();
   }
 
   private async chooseStep(index: unknown): Promise<void> {
@@ -298,50 +349,106 @@ class WebReader {
         index < 0 || index >= this.tour.steps.length) {
       throw new WebRequestError(400, "Step out of range.");
     }
-    this.stepIndex = index;
-    this.conversations.activate(this.key());
-    await this.renderStep();
-    this.broadcast();
+    try {
+      this.adopt(this.tour, index, this.refs, this.tourProvenance,
+        await this.renderStep(this.tour, index, this.refs));
+    } catch (error) {
+      this.adoptUnavailable(this.tour, index, this.refs, this.tourProvenance, messageOf(error));
+    }
   }
 
   /**
-   * The displayed Step, resolved and rendered by the shared modules: the
+   * One Step of one Tour, resolved and rendered by the shared modules: the
    * Step Context of the terminal reader, the description pipeline of the
-   * static export, and the provenance label every reader shows.
+   * static export, and the provenance label every reader shows. It touches no
+   * field of the reader, so a caller decides when the result becomes visible.
    */
-  private async renderStep(): Promise<void> {
-    const step = this.tour.steps[this.stepIndex];
-    this.stepProvenance = undefined;
-    if (!step) {
-      this.step = undefined;
-      this.displayedContext = undefined;
-      return;
-    }
+  private async renderStep(
+    tour: CodeTour,
+    index: number,
+    refs: FrozenTourRefs
+  ): Promise<RenderedStep | undefined> {
+    const step = tour.steps[index];
+    if (!step) return undefined;
     const descriptionHtml = renderMarkdownToHtml(
-      await renderStepDescriptionMarkdown(this.options.root, step.description || "")
+      await this.renderDescription(step.description || "")
     );
-    const context = resolveReadonlyStepContext(this.options.root, this.tour, step, this.refs);
+    const context = resolveReadonlyStepContext(this.options.root, tour, step, refs);
     // The target, the fallback title and the note are decided once for
     // every reading surface, never re-derived by this adapter.
-    const described = describeDisplayedStep(step, this.stepIndex, context);
-    this.displayedContext = context;
-    // The label is the shared derivation's, never rebuilt here: a Step that
-    // displays no code belongs to its Tour's frozen version, read from the
-    // state of the Tour Workspace as the render sees it.
-    this.stepProvenance = context.provenance ??
-      tourCodeProvenance(this.options.root, this.tour, this.refs);
-    this.step = {
-      index: this.stepIndex,
-      count: this.tour.steps.length,
-      title: described.title,
-      anchor: described.target,
-      descriptionHtml,
-      sourceHtml: renderStepContextHtml(context),
-      ...(described.note ? { note: described.note } : {})
+    const described = describeDisplayedStep(step, index, context);
+    return {
+      step: {
+        index,
+        count: tour.steps.length,
+        title: described.title,
+        anchor: described.target,
+        descriptionHtml,
+        sourceHtml: renderStepContextHtml(context),
+        ...(described.note ? { note: described.note } : {})
+      },
+      context,
+      // The label is the shared derivation's, never rebuilt here: a Step that
+      // displays no code belongs to its Tour's frozen version, read from the
+      // state of the Tour Workspace as the render sees it.
+      provenance: context.provenance ?? tourCodeProvenance(this.options.root, tour, refs)
     };
   }
 
+  /** Adopts one rendered Step as the reader's state, in a single assignment. */
+  private adopt(
+    tour: CodeTour,
+    index: number,
+    refs: FrozenTourRefs,
+    tourProvenance: string,
+    rendered: RenderedStep | undefined
+  ): void {
+    this.tour = tour;
+    this.refs = refs;
+    this.tourProvenance = tourProvenance;
+    this.stepIndex = index;
+    this.step = rendered?.step;
+    this.displayedContext = rendered?.context;
+    this.stepProvenance = rendered?.provenance;
+    this.renderFailure = undefined;
+    this.conversations.activate(this.key());
+  }
+
+  /**
+   * Lands the reader on a Tour whose Step could not be rendered. The Tour and
+   * its Step index are adopted, no Step is displayed, and the article says why
+   * — never that the Tour is empty.
+   */
+  private adoptUnavailable(
+    tour: CodeTour,
+    index: number,
+    refs: FrozenTourRefs,
+    tourProvenance: string,
+    failure: string
+  ): void {
+    this.adopt(tour, index, refs, tourProvenance, undefined);
+    this.renderFailure = failure;
+  }
+
+  /** The shared description pipeline, injected or the static export's own. */
+  private renderDescription(description: string): Promise<string> {
+    return this.options.renderStepDescription
+      ? this.options.renderStepDescription(description)
+      : renderStepDescriptionMarkdown(this.options.root, description);
+  }
+
+  /**
+   * Publishes the reader's state to every tab, unless a render is in flight:
+   * a probe that settles, a chunk of an answer or a model the agent confirmed
+   * may ask at any moment, and none of them may put a half-rendered Step on
+   * screen. The wait ends with the mutation that was rendering.
+   */
   private broadcast(): void {
+    if (this.rendering > 0) return;
+    this.publish();
+  }
+
+  private publish(): void {
     for (const client of this.clients) this.sendState(client);
   }
 
@@ -351,7 +458,9 @@ class WebReader {
 
   private async shutdown(): Promise<void> {
     await this.probing;
-    await Promise.allSettled([...this.operations]);
+    // A mutation already on the serialization queue finishes before the reader
+    // releases what it holds; the ones behind it see `closing` and refuse.
+    await this.pending.catch(() => undefined);
     await this.conversations.dispose();
     await this.controller.dispose();
     for (const client of this.clients) client.end();
@@ -433,16 +542,12 @@ class WebReader {
         return;
       }
       if (url.pathname === "/api/stop") {
-        this.conversations.stop(this.key()); this.broadcast();
+        await this.enqueue(async () => { this.conversations.stop(this.key()); });
         this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/clear") {
-        this.conversations.clear(); this.broadcast();
+        await this.enqueue(async () => { this.conversations.clear(); });
         this.sendJson(response, 200, this.state()); return;
-      }
-      if (url.pathname === "/api/agents") {
-        await this.track(this.probing.then(() => this.controller.probeUnverified()));
-        this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/agent") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
@@ -450,30 +555,39 @@ class WebReader {
         // streams is ignored there, so the server never reimplements the rule.
         // Only a choice that really changed the Agent Profile releases the
         // session that answers (ADR 0042).
-        const before = this.controller.state().agents.find(agent => agent.selected)?.name;
-        this.controller.chooseAgent(body.name);
-        const after = this.controller.state().agents.find(agent => agent.selected)?.name;
-        if (before !== after) this.conversations.agentChanged();
-        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+        const name = body.name;
+        await this.enqueue(async () => {
+          const before = this.controller.state().agents.find(agent => agent.selected)?.name;
+          this.controller.chooseAgent(name);
+          const after = this.controller.state().agents.find(agent => agent.selected)?.name;
+          if (before !== after) this.conversations.agentChanged();
+        });
+        this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/model") {
         if (typeof body.value !== "string") throw new WebRequestError(400, "Model required.");
+        const value = body.value;
         // Same guard, held by the engine: no model change mid-answer.
-        await this.track(this.conversations.selectModel(body.value));
-        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+        await this.enqueue(() => this.conversations.selectModel(value));
+        this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/connect") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
         const name = body.name;
-        this.notice = undefined;
-        const result = await this.track(this.probing.then(() =>
-          this.controller.connect(name, plan => { this.notice = formatConnectionPlan(plan); })) );
-        if (result.kind === "failed") this.notice = result.message;
-        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+        await this.enqueue(async () => {
+          this.notice = undefined;
+          const result = await this.probing.then(() =>
+            this.controller.connect(name, plan => { this.notice = formatConnectionPlan(plan); }));
+          if (result.kind === "failed") this.notice = result.message;
+        });
+        this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/retry") {
-        await this.track(this.controller.refresh()); this.notice = undefined;
-        this.broadcast(); this.sendJson(response, 200, this.state()); return;
+        await this.enqueue(async () => {
+          await this.controller.refresh();
+          this.notice = undefined;
+        });
+        this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/quit") {
         this.sendJson(response, 200, { stopping: true });

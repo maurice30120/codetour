@@ -163,6 +163,169 @@ test("the reader lists the workspace's Tours and opens the preselected one", asy
   });
 });
 
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** Waits for frames a tab is being shown, so a test never races the socket. */
+async function waitForFrames(
+  frames: WebReaderState[],
+  until: (frames: WebReaderState[]) => boolean,
+  what: string
+): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!until(frames) && Date.now() < deadline) await delay(10);
+  assert.ok(until(frames), what + ": " + JSON.stringify(frames.map(frame => frame.tour.title)));
+}
+
+test("a Tour change publishes one complete state and no tab sees a partial one", async () => {
+  const workspace = fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const rendering = new Promise<void>(resolve => { entered = resolve; });
+  let holding = false;
+  const server = await startWebReader({
+    root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({
+      workspaceRoot: workspace.root, profiles: []
+    }),
+    tours: [workspace.project, workspace.changes],
+    tour: workspace.project,
+    // A render the test holds open, the way a large description holds one
+    // while its images are read.
+    renderStepDescription: async description => {
+      if (holding) { entered(); await gate; }
+      return description;
+    }
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const first: WebReaderState[] = [];
+    const second: WebReaderState[] = [];
+    const firstStream = openStateStream(session, state => first.push(state));
+    const secondStream = openStateStream(session, state => second.push(state));
+    await firstStream.next();
+    await secondStream.next();
+    const announced = first.length + second.length;
+
+    holding = true;
+    const changing = post(session, "/api/tour", { id: workspace.changes.id });
+    // A render that never reaches the shared pipeline would leave the reader
+    // without its description: the bounded wait turns that into a failure, not
+    // a hung test.
+    await Promise.race([rendering, delay(5_000)]);
+    // A second command arrives while the render is in flight: it must wait for
+    // the serialization queue, and no state may be published meanwhile.
+    let answered = false;
+    const stopping = post(session, "/api/stop", {}).then(response => {
+      answered = true;
+      return response;
+    });
+    await delay(150);
+    assert.equal(answered, false, "a mutation answered during a render in flight");
+    assert.equal(first.length + second.length, announced, "a state was published during a render");
+
+    release();
+    const changed = await changing;
+    assert.equal(changed.status, 200, changed.body);
+    await stopping;
+    const arrived = (frames: WebReaderState[]) =>
+      frames[frames.length - 1]?.tour.title === "Changes";
+    await waitForFrames(first, arrived, "the first tab never got the switched Tour");
+    await waitForFrames(second, arrived, "the second tab never got the switched Tour");
+
+    // Every frame either tab was shown carries a Step: a Tour that has Steps is
+    // never announced as one without them (stories 75 and 76).
+    for (const frame of [...first, ...second]) {
+      assert.ok(frame.step, "a tab saw a state without a Step: " +
+        JSON.stringify({ tour: frame.tour.title, message: frame.emptyMessage }));
+    }
+    const last = first[first.length - 1];
+    assert.equal(last.tour.title, "Changes");
+    assert.equal(last.step?.index, 0);
+    assert.equal(second[second.length - 1].tour.title, "Changes", "both tabs followed");
+    firstStream.close();
+    secondStream.close();
+  } finally {
+    release();
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
+test("a Tour whose Step cannot be rendered says so, unlike a Tour without Steps", async () => {
+  const workspace = fixture();
+  const empty: CodeTour = {
+    id: pathToFileURL(path.join(workspace.root, ".tours", "empty.tour")).toString(),
+    title: "Empty",
+    steps: []
+  };
+  const broken: CodeTour = {
+    id: pathToFileURL(path.join(workspace.root, ".tours", "broken.tour")).toString(),
+    title: "Broken",
+    steps: [{ title: "Unrenderable", description: "This description cannot be rendered." }]
+  };
+  let failing = false;
+  const server = await startWebReader({
+    root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({
+      workspaceRoot: workspace.root, profiles: []
+    }),
+    tours: [workspace.project, empty, broken],
+    tour: workspace.project,
+    // The shared description pipeline is the only asynchronous part of a
+    // render, so a failure there is a Step that cannot be displayed.
+    renderStepDescription: async description => {
+      if (failing) throw new Error("The description could not be rendered.");
+      return description;
+    }
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    await stream.next();
+
+    failing = true;
+    const landed = await post(session, "/api/tour", { id: broken.id });
+    assert.equal(landed.status, 200, landed.body);
+    const brokenState = JSON.parse(landed.body) as WebReaderState;
+    assert.equal(brokenState.tour.title, "Broken");
+    assert.equal(brokenState.step, undefined);
+    // The reader landed on a Tour that HAS a Step and could show none: it says
+    // that, and never that the Tour has no steps (ticket #411).
+    assert.match(brokenState.unavailableMessage ?? "", /could not be displayed/);
+    assert.match(brokenState.unavailableMessage ?? "", /description could not be rendered/);
+    assert.equal(brokenState.emptyMessage, undefined);
+    const brokenFrame = await stream.next();
+    assert.equal(brokenFrame.unavailableMessage, brokenState.unavailableMessage);
+
+    failing = false;
+    const emptied = await post(session, "/api/tour", { id: empty.id });
+    assert.equal(emptied.status, 200, emptied.body);
+    const emptyState = JSON.parse(emptied.body) as WebReaderState;
+    assert.equal(emptyState.step, undefined);
+    assert.equal(emptyState.emptyMessage, "Tour has no steps.");
+    assert.equal(emptyState.unavailableMessage, undefined);
+    assert.notEqual(
+      emptyState.emptyMessage,
+      brokenState.unavailableMessage,
+      "an empty Tour and a Tour that could not display its Step say different things"
+    );
+
+    // Coming back to a Tour that renders clears the failure, Step and all.
+    const recovered = JSON.parse(
+      (await post(session, "/api/tour", { id: workspace.project.id })).body
+    ) as WebReaderState;
+    assert.equal(recovered.step?.title, "Introduction");
+    assert.equal(recovered.unavailableMessage, undefined);
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
 test("a Step reduced to a directory or a view keeps the shared target, and an untitled one its number", async () => {
   const workspace = fixture();
   const labels: CodeTour = {
