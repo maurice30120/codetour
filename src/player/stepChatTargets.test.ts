@@ -741,3 +741,97 @@ test("an anchor inside a file over the ceiling receives its Context Window", asy
   setStepChatResponder(undefined);
   await host.vscode.commands.executeCommand("codetourIA.endTour");
 });
+
+test("a step whose document left the visible editors still sends its buffer", async () => {
+  resetChatState();
+  const received: RecordedContext[] = [];
+  setStepChatResponder({
+    answer: async (request: { question: string; context: RecordedContext }) => {
+      received.push(request.context);
+      return "Réponse hors écran.";
+    }
+  });
+
+  registerPlayerModule(host.extensionContext);
+  host.setFileContent("src/shown.ts", "const shown = 1;\nrun();\n");
+  host.setFileContent("src/other.ts", "const other = 2;\nstop();\n");
+  await startTourWithSteps("hidden.tour", [
+    {
+      title: "Shown target",
+      description: "Étape dont l'éditeur sera remplacé.",
+      file: "src/shown.ts",
+      line: 1
+    }
+  ]);
+
+  // The reader edits the displayed buffer, then opens another file in the
+  // code column: the Step's document stays open, no editor shows it any more.
+  const editor = host.editorFor("src/shown.ts")!;
+  (editor.document as unknown as { replace: (text: string) => void })
+    .replace("const shown = 1;\n// édité, non enregistré\nrun();");
+  await host.vscode.window.showTextDocument(host.vscode.Uri.file("/workspace/src/other.ts"));
+  host.hideEditorFor("src/shown.ts");
+  assert.equal(host.editorFor("src/shown.ts"), undefined);
+
+  chatPanel().receive({ type: "askQuestion", question: "Que fait la ligne éditée ?" });
+  await host.waitFor(() => lastChatUpdate().responding === false);
+
+  // The question still bears on the Step's own buffer — unsaved edit
+  // included — instead of degrading to no code (#388, from #408).
+  assert.equal(received.length, 1);
+  assert.deepEqual(received[0], {
+    available: true,
+    path: "src/shown.ts",
+    code: "src/shown.ts:1-3 (total 3 lines)\n" +
+      "    1  const shown = 1;\n" +
+      "    2  // édité, non enregistré\n" +
+      "    3  run();",
+    description: "Étape dont l'éditeur sera remplacé."
+  });
+  // …and the Code Provenance stays the Step's, never "code unavailable".
+  assert.match(lastChatUpdate().capturedProvenance ?? "", /^Context: Current code,/);
+  assert.doesNotMatch(lastChatUpdate().capturedProvenance ?? "", /Code unavailable/);
+
+  setStepChatResponder(undefined);
+  await host.vscode.commands.executeCommand("codetourIA.endTour");
+});
+
+test("a step whose file is absent from the workspace is file not found, never another buffer", async () => {
+  resetChatState();
+  const received: RecordedContext[] = [];
+  setStepChatResponder({
+    answer: async (request: { question: string; context: RecordedContext }) => {
+      received.push(request.context);
+      return "Réponse absente.";
+    }
+  });
+
+  registerPlayerModule(host.extensionContext);
+  host.setFileContent("src/open.ts", "const open = 1;\nrun();\n");
+  await startTourWithSteps("absent.tour", [
+    {
+      title: "Absent target",
+      description: "Étape dont le fichier n'existe pas.",
+      file: "src/absent.ts",
+      line: 1
+    }
+  ]);
+  // Another buffer stays open behind the reader, and no editor shows the
+  // Step's file: nothing may stand in for the missing target.
+  await host.vscode.window.showTextDocument(host.vscode.Uri.file("/workspace/src/open.ts"));
+
+  chatPanel().receive({ type: "askQuestion", question: "Où est ce fichier ?" });
+  await host.waitFor(() => lastChatUpdate().responding === false);
+
+  assert.equal(received.length, 1);
+  assert.deepEqual(received[0], {
+    available: false,
+    path: "src/absent.ts",
+    diagnostic: "file not found",
+    description: "Étape dont le fichier n'existe pas."
+  });
+  assert.doesNotMatch(lastChatUpdate().capturedProvenance ?? "", /Current code/);
+
+  setStepChatResponder(undefined);
+  await host.vscode.commands.executeCommand("codetourIA.endTour");
+});

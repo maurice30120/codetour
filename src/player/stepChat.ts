@@ -7,8 +7,8 @@ import {
 } from "../core/codeProvenance";
 import { resolveStepContextOf, type DisplayedStepTarget } from "../core/stepContextResolution";
 import {
-  freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf, resolveEditorTarget,
-  tourWorkspaceState, visibleDocument
+  displayedDocument, freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf,
+  resolveEditorTarget, tourWorkspaceState
 } from "./stepCode";
 import {
   type AcpModelValue,
@@ -538,8 +538,8 @@ async function displayedStepTargetOf(
   }
   const resolved = await resolveEditorTarget(step, active.workspaceRoot, refs);
   const uri = rendered?.uri ?? resolved.uri;
-  const document = uri && visibleDocument(uri);
-  const displayed = document?.getText();
+  const document = uri && displayedDocument(uri);
+  const displayed = document?.getText() ?? resolved.target.text;
   return {
     kind: "target",
     classification: classifyStepContextTarget(

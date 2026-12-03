@@ -144,6 +144,17 @@ export async function resolveEditorTarget(
   }
 }
 
+/**
+ * The document that displays a target. The editor showing it wins; an open
+ * document that no editor shows any more is the next candidate, so a Step
+ * whose file the reader replaced in the code column still sends the buffer it
+ * displayed — unsaved edits included — instead of degrading to no code
+ * (#388, from #408).
+ */
+export function displayedDocument(uri: Uri): TextDocument | undefined {
+  return visibleDocument(uri) ?? documentOf(uri);
+}
+
 /** The open document of a URI, whether or not an editor still shows it. */
 function documentOf(uri: Uri): TextDocument | undefined {
   return workspace.textDocuments.find(document =>

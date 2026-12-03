@@ -1248,6 +1248,14 @@ export function createVscodeHost(options: HostOptions = {}) {
       visibleTextEditors.find(editor =>
         editor.document.uri.path.endsWith(path)
       ) as MockTextEditor | undefined,
+    // The reader opened another file in the code column: the document stays
+    // open — its buffer is still there — but no editor shows it any more.
+    hideEditorFor: (path: string) => {
+      const index = visibleTextEditors.findIndex(editor =>
+        editor.document.uri.path.endsWith(path)
+      );
+      if (index !== -1) visibleTextEditors.splice(index, 1);
+    },
     changeColorTheme: (kind: number) => {
       (window.activeColorTheme as { kind: number }).kind = kind;
       onDidChangeActiveColorTheme.fire({ kind });
