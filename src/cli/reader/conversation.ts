@@ -112,8 +112,20 @@ export class TourStepConversation {
     return this.options.responder?.refreshAgents?.();
   }
 
-  get hasAnswerInFlight(): boolean {
-    return this.store.hasAnswerInFlight();
+  /** True once any conversation of the reader holds an exchange. */
+  get hasConversations(): boolean {
+    return this.store.hasConversations();
+  }
+
+  /**
+   * Clears every conversation of the reader through the engine, which also
+   * releases the active ACP session and its child process (spec #383, ADR 0042).
+   * The next question opens a session with a complete Step Context and no
+   * history.
+   */
+  clear(): void {
+    this.store.clear();
+    this.options.onChange?.();
   }
 
   selectAgent(name: string): Promise<void> | undefined {

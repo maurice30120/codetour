@@ -291,8 +291,9 @@ class TerminalReader implements TourReader {
         narrationEnabled: narrationState.enabled,
         speechWarning: narrationState.warning,
         canOpenInVsCode: this.openInVsCode !== undefined,
-        canSelectModel: this.conversation.canSelectModel && !this.conversation.hasAnswerInFlight,
+        canSelectModel: this.conversation.canSelectModel,
         canSelectAgent: this.canOpenAgentPicker,
+        canClearConversations: this.conversation.hasConversations,
         openWarning: this.openWarning,
         modelWarning: this.modelWarning?.message,
         agent,
@@ -374,16 +375,16 @@ class TerminalReader implements TourReader {
       stepCount: this.tour.steps.length,
       pageRows: Math.max(1, this.stepViewportRows),
       canOpenInVsCode: this.openInVsCode !== undefined,
-      canSelectModel: this.conversation.canSelectModel && !this.conversation.hasAnswerInFlight,
+      canSelectModel: this.conversation.canSelectModel,
       canSelectAgent: this.canOpenAgentPicker,
+      canClearConversations: this.conversation.hasConversations,
       pickerOpen: this.picker !== undefined,
       canRefreshAgents: this.picker?.kind === "agent" && this.conversation.canRefreshAgents
     }, event);
   }
 
   private get canOpenAgentPicker(): boolean {
-    return !this.conversation.hasAnswerInFlight &&
-      (this.conversation.agentNames.length > 0 || this.conversation.canRefreshAgents);
+    return this.conversation.agentNames.length > 0 || this.conversation.canRefreshAgents;
   }
 
   resize(columns: number, rows: number): ReaderViewModel {
@@ -481,6 +482,11 @@ class TerminalReader implements TourReader {
         break;
       case "open-model-picker":
         this.openModelPicker();
+        break;
+      case "clear-conversations":
+        // Same command as the web reader's Clear button: every conversation
+        // of the reader is dropped and the active ACP session released.
+        this.conversation.clear();
         break;
       case "open-agent-picker":
         this.picker = {

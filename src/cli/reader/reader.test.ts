@@ -103,6 +103,9 @@ class FakeResponder implements ConversationResponder {
   agent: StepChatAgentIdentity | undefined = { agent: "Fake", effective: false };
   readonly requests: StepChatRequest[] = [];
   cancellations = 0;
+  /** The sessions the engine opened, and how many of them it released. */
+  sessions = 0;
+  closedSessions = 0;
   disposed = false;
   /** The answer the next question resolves with; the test can override it. */
   nextAnswer: (request: StepChatRequest, events?: StepChatAnswerEvents) => Promise<string> =
@@ -126,6 +129,7 @@ class FakeResponder implements ConversationResponder {
    */
   openSession(): AgentSession {
     const responder = this;
+    responder.sessions++;
     // The session's workspace: the one the message that opened it declared.
     // A later message of the same session omits it, as the Agent Controller's
     // sessions fall back to their controller's root (ADR 0042).
@@ -156,7 +160,9 @@ class FakeResponder implements ConversationResponder {
       cancel: () => {
         responder.cancellations++;
       },
-      close: async () => undefined
+      close: async () => {
+        responder.closedSessions++;
+      }
     };
   }
 
@@ -775,6 +781,52 @@ test("a navigation superseding a resize render wins the scroll policy", async ()
   const state = reader.getState();
   assert.equal(state.displayedStep, 1);
   assert.equal(state.scroll.stepScrollTop, 0);
+});
+
+test("the `c` key clears every conversation of the reader and releases the session", async () => {
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [
+      { title: "First", description: "Hello", file: "src/a.ts", line: 1 },
+      { title: "Second", description: "World", file: "src/b.ts", line: 1 }
+    ],
+    { responder }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>first</p>");
+  await opening;
+  await reader.ask("why?");
+  reader.navigateTo(1);
+  descriptions.commit(1, "<p>second</p>");
+  await flush();
+  await reader.ask("what next?");
+  assert.equal(responder.sessions, 2);
+  assert.equal(reader.getState().conversation.exchanges.length, 1);
+
+  // The command is identifiable on the status line while there is something
+  // to clear, exactly like the web reader's button (spec #383, #410).
+  assert.match(reader.getState().status.hints, /c clear/);
+  assert.ok(reader.wouldConsume({ key: "c" }));
+
+  const cleared = reader.pressKey({ key: "c" });
+  // Every conversation of the reader is emptied, not only the displayed one...
+  assert.deepEqual(cleared.conversation.exchanges, []);
+  assert.doesNotMatch(cleared.status.hints, /c clear/);
+  // ...and the active ACP session is released with its child process.
+  assert.equal(responder.closedSessions, 2, "the active session was closed");
+  assert.equal(cleared.conversation.responding, false);
+
+  // Returning to the Step that has been cleared shows no exchange: the reader
+  // starts its conversations over, and its next question opens a session with
+  // a complete Step Context and no history.
+  reader.navigateTo(0);
+  descriptions.commit(0, "<p>first</p>");
+  await flush();
+  assert.deepEqual(reader.getState().conversation.exchanges, []);
+  await reader.ask("again?");
+  assert.equal(responder.sessions, 3);
+  assert.deepEqual(responder.requests[2].history, []);
+  assert.ok(responder.requests[2].context, "the question is grounded in its Step again");
 });
 
 test("the status line reports the reading mode and its key hints", async () => {
