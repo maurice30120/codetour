@@ -292,3 +292,18 @@ test("the client tells a Tour that could not show its Step apart from an empty o
   });
   assert.equal(empty.elements.get("step-title")!.textContent, "Tour has no steps.");
 });
+
+test("focusing the Agent selector asks for no probe", () => {
+  const client = runClient();
+  client.stream.emit({ ...state(0), conversation: {
+    exchanges: [], responding: false, agents: { agents: [], settled: true, unavailable: false }
+  } });
+  // The Agent Probe runs when the reader starts and when the reader presses
+  // Retry; merely focusing or opening the selector starts no agent (ticket
+  // #411, story 114).
+  client.elements.get("agent-select")!.listeners.focus?.({});
+  client.elements.get("agent-select")!.listeners.pointerdown?.({});
+  assert.deepEqual(client.posts, [], "a selector's focus probed the agents");
+  client.elements.get("agent-retry")!.click();
+  assert.deepEqual(client.posts, [{ path: "/api/retry", body: {} }]);
+});

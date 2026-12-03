@@ -1,6 +1,10 @@
 // The web reader's client: it renders the state the server pushes and sends
-// the three state-changing commands. It never names a path — a Tour by id, a
-// Step by index — and it holds no Tour content of its own.
+// the state-changing commands. It never names a path — a Tour by id, a Step by
+// index — and it holds no Tour content of its own.
+//
+// Nothing here probes the agents on its own: the Agent Probe runs when the
+// reader starts and when the reader presses Retry, so focusing or opening the
+// Agent selector costs no agent process (ticket #411, story 114).
 (function () {
   "use strict";
 
@@ -174,7 +178,6 @@
   });
   byId("conversation-stop").addEventListener("click", function () { command("/api/stop", {}).catch(function () {}); });
   byId("conversation-clear").addEventListener("click", function () { command("/api/clear", {}).catch(function () {}); });
-  byId("agent-select").addEventListener("focus", function () { command("/api/agents", {}).catch(function () {}); });
   byId("agent-select").addEventListener("change", function () { command("/api/agent", { name: this.value }).catch(function () {}); });
   byId("model-select").addEventListener("change", function () { command("/api/model", { value: this.value }).catch(function () {}); });
   byId("agent-connect").addEventListener("click", function () { command("/api/connect", { name: byId("agent-select").value }).catch(function () {}); });

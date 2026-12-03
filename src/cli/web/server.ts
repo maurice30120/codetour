@@ -162,13 +162,19 @@ function pageContentSecurityPolicy(nonce: string): string {
  * - `GET /events`: one SSE stream of `event: state` frames, each carrying the
  *   whole `WebReaderState` as JSON;
  * - `GET /api/tours`: the Tour list, read-only;
- * - `POST /api/tour {"id"}`, `POST /api/step {"index"}`, `POST /api/quit {}`:
- *   the three state-changing commands, answered with the new state (quit with
- *   `{"stopping":true}`).
+ * - `POST /api/tour {"id"}`, `POST /api/step {"index"}`: navigation, answered
+ *   with the new state;
+ * - `POST /api/ask`, `/api/stop`, `/api/clear`, `/api/agent`, `/api/model`,
+ *   `/api/connect`, `/api/retry`: the Tour Step Conversation's commands;
+ * - `POST /api/quit {}`: stops the reader, answered with `{"stopping":true}`.
  *
  * Every route checks `Host`; every command also checks the cookie and the
  * Origin of the page. A command names a Tour by identity and a Step by index,
  * so no request can choose a path.
+ *
+ * The Agent Probe runs once when the reader starts, and again only on the
+ * explicit `Retry` command: focusing or opening the Agent selector starts no
+ * agent process (ticket #411, story 114).
  */
 class WebReader {
   private readonly server: Server;

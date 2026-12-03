@@ -254,6 +254,43 @@ test("a Tour change publishes one complete state and no tab sees a partial one",
   }
 });
 
+test("only the explicit Retry command probes the agents again", async () => {
+  const workspace = fixture();
+  let probes = 0;
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
+    onStateChanged: () => () => {},
+    open: async () => { probes++; },
+    refresh: async () => { probes++; },
+    probeUnverified: async () => { probes++; },
+    connect: async () => ({ kind: "ignored" }),
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => { throw new Error("must not open a session"); }
+  };
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    await stream.next();
+    stream.close();
+    await get(session, "/api/tours");
+    // Reading the reader, or opening its Agent selector, probes nothing: the
+    // probe the focus used to trigger has no route left (ticket #411).
+    assert.equal(probes, 1, "only the launch probe ran");
+    assert.equal((await post(session, "/api/agents", {})).status, 404);
+    assert.equal(probes, 1, "no request nested under the page probes the agents");
+    const retried = await post(session, "/api/retry", {});
+    assert.equal(retried.status, 200, retried.body);
+    assert.equal(probes, 2, "the Retry button is the explicit re-probe");
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
 test("a Tour whose Step cannot be rendered says so, unlike a Tour without Steps", async () => {
   const workspace = fixture();
   const empty: CodeTour = {
