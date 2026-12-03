@@ -52,6 +52,8 @@ export async function createStandaloneTourHtml(
     `.code-context{margin-top:30px;border-top:1px solid ${palette.element};padding-top:12px}`,
     ".code-context pre{white-space:pre;overflow:auto}",
     ".diff-line{min-height:1.6em}",
+    ".code-line{min-height:1.6em}",
+    `.anchor-line{background:${palette.anchorBackground};box-shadow:inset 3px 0 0 ${palette.primary}}`,
     `.diff-context{color:${palette.faint}}`,
     `.diff-add{color:${palette.diffAdded};background:${palette.diffAddedBackground}}`,
     `.diff-remove{color:${palette.diffRemoved};background:${palette.diffRemovedBackground}}`,

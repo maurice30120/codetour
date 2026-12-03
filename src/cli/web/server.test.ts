@@ -218,8 +218,11 @@ test("the displayed code, diff and Code Provenance are the shared resolver's", a
     // label, and the provenance label every reader derives.
     assert.match(project.step?.sourceHtml ?? "", /Read-only source/);
     assert.match(project.step?.sourceHtml ?? "", /<h2>src\/a\.ts<\/h2>/);
-    // The Project Tour reads the worktree, so the Step shows its current line.
+    // The Project Tour reads the worktree, so the Step shows its current line,
+    // and the shared rendering marks it as the Step's Tour Anchor — the same
+    // mark the static export prints (ticket #413).
     assert.match(project.step?.sourceHtml ?? "", /    3  const gamma = 300;/);
+    assert.match(project.step?.sourceHtml ?? "", /code-line anchor-line/);
     // The Project Tour declares no refs and its Tour Workspace is clean: the
     // shared derivation names the current code, and the page displays exactly
     // that — the server builds no label of its own.
@@ -232,6 +235,8 @@ test("the displayed code, diff and Code Provenance are the shared resolver's", a
     // Git's authoritative unified diff, tinted row by row.
     assert.match(changes.step?.sourceHtml ?? "", /diff-line diff-add/);
     assert.match(changes.step?.sourceHtml ?? "", /diff-line diff-remove/);
+    // A diff's rows are not lines of the displayed source: no anchor mark.
+    assert.doesNotMatch(changes.step?.sourceHtml ?? "", /anchor-line/);
     assert.match(changes.step?.sourceHtml ?? "", /const gamma = 300;/);
     assert.equal(
       changes.provenance,
