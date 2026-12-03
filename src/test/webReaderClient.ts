@@ -93,8 +93,15 @@ export interface WebReaderStream {
   close(): void;
 }
 
-/** One SSE stream per tab: every frame carries the whole reader state. */
-export function openStateStream(session: WebReaderSession): WebReaderStream {
+/**
+ * One SSE stream per tab: every frame carries the whole reader state. An
+ * observer sees each frame as it arrives, so a test can record everything a
+ * tab was shown instead of racing the queue `next()` drains.
+ */
+export function openStateStream(
+  session: WebReaderSession,
+  observe?: (state: WebReaderState) => void
+): WebReaderStream {
   const queue: WebReaderState[] = [];
   const waiters: ((state: WebReaderState) => void)[] = [];
   let resolveEnded!: () => void;
@@ -122,6 +129,7 @@ export function openStateStream(session: WebReaderSession): WebReaderStream {
           .join("\n");
         if (data) {
           const state = JSON.parse(data) as WebReaderState;
+          observe?.(state);
           const waiter = waiters.shift();
           if (waiter) waiter(state); else queue.push(state);
         }

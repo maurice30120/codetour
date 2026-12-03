@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
+} from "node:fs";
 import { connect } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -11,40 +13,11 @@ import {
   exchange, get, openBrowserSession, openStateStream, post,
   type WebReaderSession
 } from "../../test/webReaderClient";
+import { aliveAt, recordsOf, sessionClosed } from "../../test/fakeAgentJournal";
 import { startWebReader, type WebReaderServer, type WebReaderState } from "./server";
 
 function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-}
-
-interface FakeAgentRecord {
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-/** The records a fake ACP agent wrote, empty while its log does not exist. */
-function recordsOf(logPath: string): FakeAgentRecord[] {
-  try {
-    return readFileSync(logPath, "utf8")
-      .split("\n")
-      .filter(line => line.trim().length > 0)
-      .map(line => JSON.parse(line) as FakeAgentRecord);
-  } catch {
-    return [];
-  }
-}
-
-/** True while the process of the last agent launch the log recorded runs. */
-function aliveAt(logPath: string): boolean {
-  const launches = recordsOf(logPath).filter(record => record.method === "agent-process");
-  const pid = (launches[launches.length - 1] as { pid?: number } | undefined)?.pid;
-  if (pid === undefined) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // A minimal, valid 1x1 PNG: the shared renderer only inlines PNG/JPEG bytes.
@@ -163,6 +136,213 @@ test("the reader lists the workspace's Tours and opens the preselected one", asy
   });
 });
 
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** Waits for something a test can only observe, never for it to be quick. */
+async function waitUntil(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition() && Date.now() < deadline) await delay(10);
+  assert.ok(condition(), what);
+}
+
+/** Waits for frames a tab is being shown, so a test never races the socket. */
+async function waitForFrames(
+  frames: WebReaderState[],
+  until: (frames: WebReaderState[]) => boolean,
+  what: string
+): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!until(frames) && Date.now() < deadline) await delay(10);
+  assert.ok(until(frames), what + ": " + JSON.stringify(frames.map(frame => frame.tour.title)));
+}
+
+test("a Tour change publishes one complete state and no tab sees a partial one", async () => {
+  const workspace = fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const rendering = new Promise<void>(resolve => { entered = resolve; });
+  let holding = false;
+  const server = await startWebReader({
+    root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({
+      workspaceRoot: workspace.root, profiles: []
+    }),
+    tours: [workspace.project, workspace.changes],
+    tour: workspace.project,
+    // A render the test holds open, the way a large description holds one
+    // while its images are read.
+    renderStepDescription: async description => {
+      if (holding) { entered(); await gate; }
+      return description;
+    }
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const first: WebReaderState[] = [];
+    const second: WebReaderState[] = [];
+    const firstStream = openStateStream(session, state => first.push(state));
+    const secondStream = openStateStream(session, state => second.push(state));
+    await firstStream.next();
+    await secondStream.next();
+    const announced = first.length + second.length;
+
+    holding = true;
+    const changing = post(session, "/api/tour", { id: workspace.changes.id });
+    // A render that never reaches the shared pipeline would leave the reader
+    // without its description: the bounded wait turns that into a failure, not
+    // a hung test.
+    await Promise.race([rendering, delay(5_000)]);
+    // A second command arrives while the render is in flight: it must wait for
+    // the serialization queue, and no state may be published meanwhile.
+    let answered = false;
+    const stopping = post(session, "/api/stop", {}).then(response => {
+      answered = true;
+      return response;
+    });
+    await delay(150);
+    assert.equal(answered, false, "a mutation answered during a render in flight");
+    assert.equal(first.length + second.length, announced, "a state was published during a render");
+
+    release();
+    const changed = await changing;
+    assert.equal(changed.status, 200, changed.body);
+    await stopping;
+    const arrived = (frames: WebReaderState[]) =>
+      frames[frames.length - 1]?.tour.title === "Changes";
+    await waitForFrames(first, arrived, "the first tab never got the switched Tour");
+    await waitForFrames(second, arrived, "the second tab never got the switched Tour");
+
+    // Every frame either tab was shown carries a Step: a Tour that has Steps is
+    // never announced as one without them (stories 75 and 76).
+    for (const frame of [...first, ...second]) {
+      assert.ok(frame.step, "a tab saw a state without a Step: " +
+        JSON.stringify({ tour: frame.tour.title, message: frame.emptyMessage }));
+    }
+    const last = first[first.length - 1];
+    assert.equal(last.tour.title, "Changes");
+    assert.equal(last.step?.index, 0);
+    assert.equal(second[second.length - 1].tour.title, "Changes", "both tabs followed");
+    firstStream.close();
+    secondStream.close();
+  } finally {
+    release();
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
+test("only the explicit Retry command probes the agents again", async () => {
+  const workspace = fixture();
+  let probes = 0;
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
+    onStateChanged: () => () => {},
+    open: async () => { probes++; },
+    refresh: async () => { probes++; },
+    probeUnverified: async () => { probes++; },
+    connect: async () => ({ kind: "ignored" }),
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => { throw new Error("must not open a session"); }
+  };
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    await stream.next();
+    stream.close();
+    await get(session, "/api/tours");
+    // Reading the reader, or opening its Agent selector, probes nothing: the
+    // probe the focus used to trigger has no route left (ticket #411).
+    assert.equal(probes, 1, "only the launch probe ran");
+    assert.equal((await post(session, "/api/agents", {})).status, 404);
+    assert.equal(probes, 1, "no request nested under the page probes the agents");
+    const retried = await post(session, "/api/retry", {});
+    assert.equal(retried.status, 200, retried.body);
+    assert.equal(probes, 2, "the Retry button is the explicit re-probe");
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
+test("a Tour whose Step cannot be rendered says so, unlike a Tour without Steps", async () => {
+  const workspace = fixture();
+  const empty: CodeTour = {
+    id: pathToFileURL(path.join(workspace.root, ".tours", "empty.tour")).toString(),
+    title: "Empty",
+    steps: []
+  };
+  const broken: CodeTour = {
+    id: pathToFileURL(path.join(workspace.root, ".tours", "broken.tour")).toString(),
+    title: "Broken",
+    steps: [{ title: "Unrenderable", description: "This description cannot be rendered." }]
+  };
+  let failing = false;
+  const server = await startWebReader({
+    root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({
+      workspaceRoot: workspace.root, profiles: []
+    }),
+    tours: [workspace.project, empty, broken],
+    tour: workspace.project,
+    // The shared description pipeline is the only asynchronous part of a
+    // render, so a failure there is a Step that cannot be displayed.
+    renderStepDescription: async description => {
+      if (failing) throw new Error("The description could not be rendered.");
+      return description;
+    }
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    await stream.next();
+
+    failing = true;
+    const landed = await post(session, "/api/tour", { id: broken.id });
+    assert.equal(landed.status, 200, landed.body);
+    const brokenState = JSON.parse(landed.body) as WebReaderState;
+    assert.equal(brokenState.tour.title, "Broken");
+    assert.equal(brokenState.step, undefined);
+    // The reader landed on a Tour that HAS a Step and could show none: it says
+    // that, and never that the Tour has no steps (ticket #411).
+    assert.match(brokenState.unavailableMessage ?? "", /could not be displayed/);
+    assert.match(brokenState.unavailableMessage ?? "", /description could not be rendered/);
+    assert.equal(brokenState.emptyMessage, undefined);
+    const brokenFrame = await stream.next();
+    assert.equal(brokenFrame.unavailableMessage, brokenState.unavailableMessage);
+
+    failing = false;
+    const emptied = await post(session, "/api/tour", { id: empty.id });
+    assert.equal(emptied.status, 200, emptied.body);
+    const emptyState = JSON.parse(emptied.body) as WebReaderState;
+    assert.equal(emptyState.step, undefined);
+    assert.equal(emptyState.emptyMessage, "Tour has no steps.");
+    assert.equal(emptyState.unavailableMessage, undefined);
+    assert.notEqual(
+      emptyState.emptyMessage,
+      brokenState.unavailableMessage,
+      "an empty Tour and a Tour that could not display its Step say different things"
+    );
+
+    // Coming back to a Tour that renders clears the failure, Step and all.
+    const recovered = JSON.parse(
+      (await post(session, "/api/tour", { id: workspace.project.id })).body
+    ) as WebReaderState;
+    assert.equal(recovered.step?.title, "Introduction");
+    assert.equal(recovered.unavailableMessage, undefined);
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
 test("a Step reduced to a directory or a view keeps the shared target, and an untitled one its number", async () => {
   const workspace = fixture();
   const labels: CodeTour = {
@@ -218,8 +398,11 @@ test("the displayed code, diff and Code Provenance are the shared resolver's", a
     // label, and the provenance label every reader derives.
     assert.match(project.step?.sourceHtml ?? "", /Read-only source/);
     assert.match(project.step?.sourceHtml ?? "", /<h2>src\/a\.ts<\/h2>/);
-    // The Project Tour reads the worktree, so the Step shows its current line.
+    // The Project Tour reads the worktree, so the Step shows its current line,
+    // and the shared rendering marks it as the Step's Tour Anchor — the same
+    // mark the static export prints (ticket #413).
     assert.match(project.step?.sourceHtml ?? "", /    3  const gamma = 300;/);
+    assert.match(project.step?.sourceHtml ?? "", /code-line anchor-line/);
     // The Project Tour declares no refs and its Tour Workspace is clean: the
     // shared derivation names the current code, and the page displays exactly
     // that — the server builds no label of its own.
@@ -232,6 +415,8 @@ test("the displayed code, diff and Code Provenance are the shared resolver's", a
     // Git's authoritative unified diff, tinted row by row.
     assert.match(changes.step?.sourceHtml ?? "", /diff-line diff-add/);
     assert.match(changes.step?.sourceHtml ?? "", /diff-line diff-remove/);
+    // A diff's rows are not lines of the displayed source: no anchor mark.
+    assert.doesNotMatch(changes.step?.sourceHtml ?? "", /anchor-line/);
     assert.match(changes.step?.sourceHtml ?? "", /const gamma = 300;/);
     assert.equal(
       changes.provenance,
@@ -442,6 +627,7 @@ test("questions stream to shared tabs and stop closes the session", async () => 
   let finish: ((answer: string) => void) | undefined;
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {},
     open: async () => {}, refresh: async () => {}, probeUnverified: async () => {},
     connect: async () => ({ kind: "ignored" }), chooseAgent: () => {},
@@ -471,6 +657,13 @@ test("questions stream to shared tabs and stop closes the session", async () => 
     let state: WebReaderState;
     do { state = await second.next(); } while (!state.conversation.exchanges[0]?.answer);
     assert.equal(state.conversation.exchanges[0].answer, "A streamed answer");
+    // A refresh is a new page and a new stream: it finds the Step AND the
+    // conversation the reader had (story 14).
+    const refreshed = openStateStream(session);
+    const reloaded = await refreshed.next();
+    refreshed.close();
+    assert.equal(reloaded.step?.index, 0);
+    assert.equal(reloaded.conversation.exchanges[0]?.answer, "A streamed answer");
     await post(session, "/api/stop", {});
     assert.equal(closes, 1);
     first.close(); second.close();
@@ -480,11 +673,177 @@ test("questions stream to shared tabs and stop closes the session", async () => 
   }
 });
 
+test("reading the reader's state opens and closes no ACP session", async () => {
+  const workspace = fixture();
+  const opened: number[] = [];
+  const closed: number[] = [];
+  const models = { options: [{ value: "fast", name: "Fast" }], model: "fast" };
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({
+      agents: [{
+        name: "Fake", state: "available", selected: true, selectable: true, signIn: false
+      }],
+      settled: true,
+      unavailable: false
+    }),
+    // The engine's own read: what the probe established, without a session.
+    models: () => models,
+    onStateChanged: () => () => {}, open: async () => {}, refresh: async () => {},
+    probeUnverified: async () => {}, connect: async () => ({ kind: "ignored" }),
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => {
+      // A session would answer a different model list: anything the page shows
+      // from here proves the read went through a conversation.
+      opened.push(1);
+      return {
+        identity: () => undefined,
+        models: () => ({ options: [{ value: "session", name: "Session" }], model: "session" }),
+        prompt: async () => "",
+        cancel: () => {},
+        close: async () => { closed.push(1); }
+      };
+    }
+  };
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const page = await get(session, "/");
+    assert.equal(page.status, 200);
+    const tours = await get(session, "/api/tours");
+    assert.equal(tours.status, 200);
+    const stream = openStateStream(session);
+    const first = await stream.next();
+    stream.close();
+    const switched = await post(session, "/api/step", { index: 1 });
+    assert.equal(switched.status, 200, switched.body);
+    const refreshed = openStateStream(session);
+    const second = await refreshed.next();
+    refreshed.close();
+
+    // The Model control comes from the engine's state, never from a session
+    // opened and closed to answer the read (ticket #411).
+    assert.equal(first.conversation.models?.model, "fast");
+    assert.equal(second.conversation.models?.model, "fast");
+    assert.deepEqual(opened, [], "reading the state opened an ACP session");
+    assert.deepEqual(closed, []);
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
+test("no ACP session is held before the first question, read from the fake agent's journal", async () => {
+  const workspace = fixture();
+  // The journal lives outside the Tour Workspace: it is the agent's, not the
+  // reader's, state.
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log], cwd: workspace.root })
+  }] });
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state: WebReaderState;
+    do { state = await stream.next(); } while (!state.conversation.agents.settled);
+
+    // The journal is the source of truth, not an absent `session/prompt`: the
+    // probe opened its own session, and that process is gone — so nothing
+    // holds an ACP session before the first question.
+    const before = recordsOf(log);
+    const launched = before.filter(record => record.method === "agent-process").length;
+    const opened = before.filter(record => record.method === "session/new").length;
+    assert.ok(launched > 0, "the Agent Probe launched the fake agent at all");
+    assert.equal(opened, launched, "every session the journal shows belongs to a probe that ran");
+    await waitUntil(() => !aliveAt(log), "an agent process outlived the probe that started it");
+
+    // The observation would see a held session: a question opens one.
+    await post(session, "/api/ask", { question: "Why?" });
+    let answer: WebReaderState;
+    do { answer = await stream.next(); }
+    while (!answer.conversation.exchanges[0]?.answer || answer.conversation.responding);
+    assert.equal(
+      recordsOf(log).filter(record => record.method === "session/new").length,
+      opened + 1,
+      "the question opened the session the reader holds"
+    );
+    await waitUntil(() => aliveAt(log), "the session answering the question holds no process");
+    // …and clearing the conversations releases it, as the journal records.
+    await post(session, "/api/clear", {});
+    await waitUntil(() => !aliveAt(log), "the cleared session left its agent process behind");
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
+test("the reader never runs the terminal command an agent's connection plan declares", async () => {
+  const workspace = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  // The command the fake agent's terminal method declares, with the mark it
+  // leaves behind when a process really runs it.
+  const bin = path.join(agentHome, "bin");
+  mkdirSync(bin);
+  const mark = path.join(agentHome, "ran.txt");
+  const launcher = path.join(bin, "codetour-fake-login");
+  writeFileSync(launcher, "#!/bin/sh\nprintf '%s %s\\n' \"$0\" \"$*\" > '" + mark + "'\n");
+  chmodSync(launcher, 0o755);
+  const previousPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + (previousPath ?? "");
+  try {
+    // The launcher is on the reader's own PATH, so a server that ran the plan
+    // would find it exactly as the reader's terminal would.
+    execFileSync(launcher, ["--connect"]);
+    assert.ok(existsSync(mark), "the observed command leaves no trace when it runs");
+    rmSync(mark, { force: true });
+
+    const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+      name: "Fake", rank: 0,
+      entry: () => ({ command: process.execPath, args: [fake, log, "auth-terminal"], cwd: workspace.root })
+    }] });
+    const server = await startWebReader({
+      root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+    });
+    try {
+      const session = await openBrowserSession(server.url);
+      const connected = await post(session, "/api/connect", { name: "Fake" });
+      assert.equal(connected.status, 200, connected.body);
+      const state = JSON.parse(connected.body) as WebReaderState;
+      // The plan reached the page — the reader can copy it into a terminal —
+      // and no process of the server ran it (ADR 0044).
+      assert.match(state.conversation.notice ?? "", /codetour-fake-login/);
+      assert.match(state.conversation.notice ?? "", /--connect/);
+      await delay(500);
+      assert.equal(existsSync(mark), false, "the reader ran the agent's sign-in command itself");
+      assert.equal(aliveAt(log), false, "a process of the sign in outlived the command");
+    } finally {
+      await server.close();
+    }
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
 test("connect presents a terminal plan and retry re-probes", async () => {
   const workspace = fixture();
   let refreshes = 0;
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {}, open: async () => {}, probeUnverified: async () => {},
     refresh: async () => { refreshes++; },
     connect: async (_name, present) => {
@@ -522,7 +881,9 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
     while (!beforeQuestion.conversation.agents.settled) beforeQuestion = await stream.next();
     assert.equal(beforeQuestion.conversation.models?.model, "smart");
     assert.ok(beforeQuestion.conversation.models?.options.some(option => option.value === "fast"));
-    assert.doesNotMatch(readFileSync(log, "utf8"), /"method":"session\/prompt"/);
+    // That the reader holds no session before the question is proved on the
+    // fake agent's journal, in its own test: an absent `session/prompt` would
+    // not prove it.
     await post(session, "/api/ask", { question: "Why?" });
     let answer: WebReaderState;
     do { answer = await stream.next(); } while (!answer.conversation.exchanges[0] || answer.conversation.responding);
@@ -548,6 +909,43 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
 });
 
 
+test("Quit closes the conversation the reader held and its agent process", async () => {
+  const workspace = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  // The agent advertises `session/close`, so the journal records whether the
+  // reader closed its conversation or merely let the process die with it.
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0,
+    entry: () => ({ command: process.execPath, args: [fake, log, "session-close"], cwd: workspace.root })
+  }] });
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state: WebReaderState;
+    do { state = await stream.next(); } while (!state.conversation.agents.settled);
+    await post(session, "/api/ask", { question: "Why?" });
+    let answer: WebReaderState;
+    do { answer = await stream.next(); }
+    while (!answer.conversation.exchanges[0]?.answer || answer.conversation.responding);
+    await waitUntil(() => aliveAt(log), "no agent process answers the question");
+
+    assert.equal((await post(session, "/api/quit", {})).status, 200);
+    await server.stopped;
+    await waitUntil(() => sessionClosed(log), "the reader never closed the session it held");
+    await waitUntil(() => !aliveAt(log), "an agent process outlived the reader");
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
 test("connect invokes the fake agent's managed authentication", async () => {
   const workspace = fixture();
   const log = path.join(workspace.root, "auth.log");
@@ -571,6 +969,7 @@ test("a question uses the code displayed even if the worktree changes", async ()
   let received: import("codetour-agent-management").AgentSessionMessage | undefined;
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {}, open: async () => {}, refresh: async () => {},
     probeUnverified: async () => {}, connect: async () => ({ kind: "ignored" }),
     chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
@@ -614,6 +1013,7 @@ test("quit waits for a probe already in flight and refuses later commands", asyn
   const pending = new Promise<void>(resolve => { release = resolve; });
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {}, open: async () => {}, probeUnverified: async () => {},
     refresh: async () => { entered(); await pending; }, connect: async () => ({ kind: "ignored" }),
     chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
