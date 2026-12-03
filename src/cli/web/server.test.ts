@@ -657,6 +657,13 @@ test("questions stream to shared tabs and stop closes the session", async () => 
     let state: WebReaderState;
     do { state = await second.next(); } while (!state.conversation.exchanges[0]?.answer);
     assert.equal(state.conversation.exchanges[0].answer, "A streamed answer");
+    // A refresh is a new page and a new stream: it finds the Step AND the
+    // conversation the reader had (story 14).
+    const refreshed = openStateStream(session);
+    const reloaded = await refreshed.next();
+    refreshed.close();
+    assert.equal(reloaded.step?.index, 0);
+    assert.equal(reloaded.conversation.exchanges[0]?.answer, "A streamed answer");
     await post(session, "/api/stop", {});
     assert.equal(closes, 1);
     first.close(); second.close();
