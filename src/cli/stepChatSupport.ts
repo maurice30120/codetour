@@ -7,7 +7,7 @@ import {
   type StepChatContext
 } from "codetour-agent-management";
 import { comparisonPaths } from "../core/stepContextDiff";
-import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
+import { stepSourceCode } from "../core/stepContextWindow";
 import type { CodeTourStep } from "../store";
 import type { ReadonlyStepContext } from "./stepContext";
 
@@ -78,20 +78,24 @@ export function buildStepChatContext(
   if (context.kind === "code") {
     // The window comes from the shared policy, built on the whole displayed
     // source rather than on the reader's narrowed text, so the terminal and
-    // VS Code send byte-identical code for the same step (ADR 0043).
+    // VS Code send byte-identical code for the same step (ADR 0043). A window
+    // the transport cannot carry is a diagnostic, never a cut-down file.
     const source = context.source ?? context.text ?? "";
-    const window = stepContextWindow({
-      path: file,
-      source,
-      lineCount: sourceLineCount(source, step),
-      anchors: step
-    });
+    const code = stepSourceCode({ path: file, source, anchors: step });
+    if (code.kind === "too-large") {
+      return {
+        available: false,
+        ...(file ? { path: file } : {}),
+        diagnostic: code.diagnostic,
+        description
+      };
+    }
     return {
       available: true,
       path: file,
-      code: window.text,
+      code: code.text,
       description,
-      ...(window.diagnostic ? { diagnostic: window.diagnostic } : {})
+      ...(code.diagnostic ? { diagnostic: code.diagnostic } : {})
     };
   }
   if (context.kind === "diff" && context.comparison) {

@@ -12,9 +12,9 @@ import type { CodeTour } from "../store";
 import {
   BINARY_NOT_DISPLAYABLE,
   FILE_NOT_FOUND,
-  STEP_CONTEXT_MAX_BYTES,
   VSCODE_ONLY_NOTE
 } from "../core/stepContextTarget";
+import { STEP_CONTEXT_MAX_BYTES } from "../core/stepContextWindow";
 
 function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -556,6 +556,79 @@ test("the Tour Workspace's state labels the Tour, whatever its description says"
     assert.match(tourCodeProvenance(root, frozen), /^Snapshot [a-f0-9]{7}$/);
     assert.equal(stepCodeProvenance(root, frozen, undefined, { kind: "none" }),
       tourCodeProvenance(root, frozen));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** A source over the ceiling, one padded line each: the anchor is one line. */
+function paddedSource(count: number): string {
+  const padding = "x".repeat(1500);
+  return Array.from(
+    { length: count },
+    (_, index) => `const line${index + 1} = ${index + 1}; ${padding}`
+  ).join("\n");
+}
+
+test("an anchor inside a file over the ceiling is displayed and sent as its window", () => {
+  const { root, tour } = plainRoot();
+  try {
+    writeFileSync(path.join(root, "bundle.js"), paddedSource(3000));
+    const step = {
+      description: "The bundle is large; the anchor is one line.",
+      file: "bundle.js",
+      line: 1500
+    };
+
+    // The file is over the ceiling and still readable: the reader previews
+    // the five lines around the anchor it always previewed (#388, ADR 0043).
+    const displayed = resolveReadonlyStepContext(root, tour, step);
+    assert.equal(displayed.kind, "code");
+    assert.equal(displayed.diagnostic, undefined);
+    assert.equal(displayed.source?.split("\n").length, 3000);
+    assert.equal(displayed.text?.split("\n").length, 11);
+
+    // What the agent receives is the Context Window of that source.
+    const sent = buildStepChatContext(step, displayed);
+    assert.ok(sent.available && !("diff" in sent));
+    const rows = sent.code.split("\n");
+    assert.equal(rows[0], "bundle.js:1450-1549 (total 3000 lines)");
+    assert.equal(rows.length, 101);
+    assert.equal(sent.diagnostic, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a diff over the ceiling is reported, never cut into a partial diff", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-large-diff-"));
+  try {
+    git(root, "init", "-q");
+    git(root, "config", "user.name", "Test");
+    git(root, "config", "user.email", "test@example.invalid");
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "kept.ts"), "const kept = 1;\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "base");
+    const baseRef = git(root, "rev-parse", "HEAD");
+    writeFileSync(path.join(root, "src", "big.ts"),
+      "a".repeat(STEP_CONTEXT_MAX_BYTES + 1));
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "big");
+    const ref = git(root, "rev-parse", "HEAD");
+
+    const step = { description: "The created file is huge.", file: "src/big.ts",
+      display: "diff" as const };
+    const context = resolveReadonlyStepContext(root, changesTour(baseRef, ref), step);
+
+    // The complete diff is the transmitted content; over the ceiling it is
+    // reported as such, with the comparison it would have shown (ADR 0043).
+    assert.equal(context.kind, "unavailable");
+    assert.match(context.diagnostic ?? "", /is unavailable: context too large/);
+    assert.equal(context.text, undefined);
+    assert.deepEqual(context.comparison, {
+      baseFile: "src/big.ts", baseRef, file: "src/big.ts", ref
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

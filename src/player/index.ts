@@ -30,7 +30,7 @@ import {
   freezeTourRefs, pendingRefs, readingTourOf, resolveEditorTarget, tourWorkspaceState,
   visibleDocument
 } from "./stepCode";
-import { resolveStepAnchor } from "../core/stepContextWindow";
+import { resolveStepAnchor, stepSourceCode } from "../core/stepContextWindow";
 import { CodeTour, CodeTourStep, store } from "../store";
 import { initializeStorage } from "../store/storage";
 import {
@@ -292,8 +292,16 @@ async function renderCurrentStep() {
       if (version !== renderVersion) return;
       const source = document.getText();
       const target = classifyStepContextTarget(step, { read: () => source });
-      if (target.diagnostic) {
-        markUnavailableFile(target.diagnostic);
+      // The reader displays what the agent can receive: a target the shared
+      // classification refuses, or a Context Window the transport cannot
+      // carry, is reported instead of shown (#388, ADR 0043).
+      const code = target.kind === "code"
+        ? stepSourceCode({ path: step.file || step.uri, source: target.text ?? "", anchors: step })
+        : undefined;
+      const diagnostic = target.diagnostic
+        ?? (code?.kind === "too-large" ? code.diagnostic : undefined);
+      if (diagnostic) {
+        markUnavailableFile(diagnostic);
         diff = undefined;
       } else if (line !== undefined || step.pattern !== undefined || marker) {
         const anchor = resolveStepAnchor(source, marker ? { pattern: marker } : step);

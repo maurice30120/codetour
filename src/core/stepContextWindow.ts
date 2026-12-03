@@ -18,10 +18,36 @@
  * sends code and reports what happened in a diagnostic, which the reader
  * displays and the prompt carries to the agent. Size is never reduced
  * silently, and no other version of the code is ever substituted.
+ *
+ * Size and the window. The ceiling measures what a Step Context transmits —
+ * the numbered window, the complete diff of a comparison, or a file short
+ * enough to travel as it is — and never the file that holds the anchor. A file
+ * of any size therefore yields the hundred lines around its anchor: the
+ * ceiling never rejects a whole file before windowing, and never caps the
+ * window's line count, since an explicit selection larger than the window is
+ * sent whole. What remains is the real limit of the chain a context travels
+ * through, one prompt block and one model's context: a window or a diff over
+ * the ceiling is reported with an explicit diagnostic and nothing of it is
+ * sent, never a truncated excerpt of it.
  */
 
 /** The number of lines a Step Context Window spans, when the file allows it. */
 export const CONTEXT_WINDOW_LINES = 100;
+
+/**
+ * The largest Step Context a reader displays and sends, in bytes.
+ *
+ * It stands for the chain a Step Context travels through — one ACP prompt
+ * block, one model's context — and is applied to the text that travels, not to
+ * the target it was read from. A window or a diff at or over this size is
+ * reported, never truncated and never replaced by an excerpt.
+ */
+export const STEP_CONTEXT_MAX_BYTES = 4 * 1024 * 1024;
+
+/** What a Step Context transmits for a displayed source, or why it cannot. */
+export type StepContextCode =
+  | { kind: "code"; text: string; diagnostic?: string }
+  | { kind: "too-large"; diagnostic: string };
 
 /** An explicit selection of the displayed file, 1-based and inclusive. */
 export interface StepContextSelection {
@@ -50,8 +76,8 @@ export interface StepContextWindowInput {
   path?: string;
   /** The whole displayed source text, unsaved edits included. */
   source: string;
-  /** The file's total line count, as the reader displays it. */
-  lineCount: number;
+  /** The file's total line count, as the reader displays it; counted when absent. */
+  lineCount?: number;
   /** The step's declared anchors; absent for a step that declares none. */
   anchors?: StepContextAnchors;
 }
@@ -91,7 +117,7 @@ interface ResolvedAnchor {
 export function stepContextWindow(
   input: StepContextWindowInput
 ): StepContextWindow {
-  const total = Math.max(input.lineCount, 0);
+  const total = Math.max(input.lineCount ?? sourceLineCount(input.source, input.anchors), 0);
   const lines = input.source.split(/\r?\n/).slice(0, total);
   const anchor = resolveStepAnchor(input.source, input.anchors, total);
   const range = anchor.range
@@ -101,6 +127,35 @@ export function stepContextWindow(
     text: render(lines, range.start, range.end, total, input.path),
     diagnostic: anchor.diagnostic
   };
+}
+
+/**
+ * The code a Step Context carries for the source its host displays: the
+ * Context Window of the whole displayed text around the anchors the Step
+ * declares, measured against the ceiling as what is transmitted. A window over
+ * the ceiling is reported and none of it is sent.
+ *
+ * This is the host's one call: the terminal reader and the VS Code panel hand
+ * over the text they display and receive the exact bytes the agent receives,
+ * under the same diagnostic the reader shows (ADR 0043).
+ */
+export function stepSourceCode(input: StepContextWindowInput): StepContextCode {
+  const window = stepContextWindow(input);
+  const tooLarge = stepContextSizeDiagnostic(window.text);
+  if (tooLarge) return { kind: "too-large", diagnostic: tooLarge };
+  return {
+    kind: "code",
+    text: window.text,
+    ...(window.diagnostic ? { diagnostic: window.diagnostic } : {})
+  };
+}
+
+/** The diagnostic of a transmitted text over the ceiling, or undefined. */
+export function stepContextSizeDiagnostic(text: string): string | undefined {
+  const byteLength = new TextEncoder().encode(text).length;
+  return byteLength > STEP_CONTEXT_MAX_BYTES
+    ? `context too large: ${byteLength} bytes, the limit is ${STEP_CONTEXT_MAX_BYTES}`
+    : undefined;
 }
 
 /** The anchor a host's step declares, resolved against the displayed file. */

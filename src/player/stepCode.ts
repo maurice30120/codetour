@@ -1,12 +1,12 @@
-import { FileType, Uri, window, workspace } from "vscode";
+import { FileType, Uri, window, workspace, type TextDocument } from "vscode";
 import { realpath } from "node:fs/promises";
 import * as path from "node:path";
 import {
   codeUnavailable, COMMIT_SHA, type FrozenTourRefs, type TourWorkspaceState
 } from "../core/codeProvenance";
 import {
-  classifyStepContextTarget, FILE_NOT_FOUND, requireStepText, STEP_CONTEXT_MAX_BYTES,
-  type StepContextTargetResolution
+  classifyStepContextTarget, FILE_NOT_FOUND, requireStepText,
+  type StepContextTarget, type StepContextTargetResolution
 } from "../core/stepContextTarget";
 import { api, initializeGitApi } from "../git";
 import type { CodeTour, CodeTourStep } from "../store";
@@ -82,25 +82,29 @@ export function tourWorkspaceState(root?: Uri): TourWorkspaceState {
   }
 }
 
+/**
+ * The shared classification of a resolved file target: the buffer the reader
+ * holds — saved or not — when the document is open, the file on disk
+ * otherwise. The target's size decides nothing here: the Context Window of
+ * what was read is what the ceiling measures (#388).
+ */
 export async function classifyFileUri(
   uri: Uri,
-  step: CodeTourStep,
+  target: StepContextTarget,
   size?: number
 ): Promise<StepContextTargetResolution> {
-  const open = workspace.textDocuments.find(document =>
-    document.uri.toString() === uri.toString() && document.isDirty
-  );
-  if (open) return classifyStepContextTarget(step, { read: () => open.getText() });
+  const open = documentOf(uri);
+  if (open) return classifyStepContextTarget(target, { read: () => open.getText() });
   try {
     if (size === undefined) {
       const stat = await workspace.fs.stat(uri);
-      if (!(stat.type & FileType.File)) return classifyStepContextTarget(step);
+      if (!(stat.type & FileType.File)) return classifyStepContextTarget(target);
       size = stat.size;
     }
-    const bytes = size > STEP_CONTEXT_MAX_BYTES ? undefined : await workspace.fs.readFile(uri);
-    return classifyStepContextTarget(step, { byteLength: () => size, read: () => bytes });
+    const bytes = await workspace.fs.readFile(uri);
+    return classifyStepContextTarget(target, { byteLength: () => size, read: () => bytes });
   } catch {
-    return classifyStepContextTarget(step);
+    return classifyStepContextTarget(target);
   }
 }
 
@@ -113,7 +117,7 @@ export async function snapshotTarget(file: Uri, ref: string) {
     throw new Error("The snapshot is not a regular file.");
   }
   const uri = api.toGitUri(file, ref);
-  return { uri, target: await classifyFileUri(uri, { file: file.path, description: "" }, details.size) };
+  return { uri, target: await classifyFileUri(uri, { file: file.path }, details.size) };
 }
 
 export async function resolveEditorTarget(
@@ -138,6 +142,13 @@ export async function resolveEditorTarget(
       kind: "missing", diagnostic: error instanceof Error ? error.message : FILE_NOT_FOUND
     } };
   }
+}
+
+/** The open document of a URI, whether or not an editor still shows it. */
+function documentOf(uri: Uri): TextDocument | undefined {
+  return workspace.textDocuments.find(document =>
+    document.uri.toString() === uri.toString()
+  );
 }
 
 export function visibleDocument(uri: Uri) {
@@ -165,9 +176,9 @@ export async function readReferenceFile(
   if (actualRelative === ".." || actualRelative.startsWith(".." + path.sep) || path.isAbsolute(actualRelative)) {
     throw new Error("File is outside the workspace.");
   }
-  const open = workspace.textDocuments.find(document => document.uri.toString() === Uri.file(target).toString());
+  const open = documentOf(Uri.file(target));
   if (open) return requireStepText(relative, { read: () => open.getText() });
-  const result = await classifyFileUri(Uri.file(target), { file: relative, description: "" });
+  const result = await classifyFileUri(Uri.file(target), { file: relative });
   if (result.text === undefined) throw new Error(result.diagnostic ?? FILE_NOT_FOUND);
   return result.text;
 }
