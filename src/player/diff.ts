@@ -8,11 +8,11 @@ import { CodeTour, CodeTourStep } from "../store";
 import { getFileUri } from "../utils";
 import { COMMIT_SHA } from "../core/codeProvenance";
 import { FILE_NOT_FOUND, requireStepText } from "../core/stepContextTarget";
-import { messageOf } from "codetour-agent-management";
+import { messageOf, type ComparisonIdentity } from "codetour-agent-management";
 import { snapshotTarget } from "./stepCode";
-import { stepContextUnifiedDiff, type StepContextComparison } from "../core/stepContextDiff";
+import { stepContextUnifiedDiff } from "../core/stepContextDiff";
 
-export function comparisonOf(step: CodeTourStep, tour: CodeTour): StepContextComparison {
+export function comparisonOf(step: CodeTourStep, tour: CodeTour): ComparisonIdentity {
   return {
     baseFile: step.baseFile || step.file!, baseRef: tour.baseRef ?? "",
     file: step.file!, ref: tour.ref ?? ""

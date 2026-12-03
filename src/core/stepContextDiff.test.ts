@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
+import type { ComparisonIdentity } from "codetour-agent-management";
 import {
   comparisonPaths,
   comparisonUnavailable,
-  stepContextUnifiedDiff,
-  type StepContextComparison
+  stepContextUnifiedDiff
 } from "./stepContextDiff";
 
 /**
@@ -16,7 +16,7 @@ import {
 const BASE_REF = "a".repeat(40);
 const HEAD_REF = "b".repeat(40);
 
-function comparison(overrides: Partial<StepContextComparison> = {}): StepContextComparison {
+function comparison(overrides: Partial<ComparisonIdentity> = {}): ComparisonIdentity {
   return {
     baseFile: "src/player.ts",
     baseRef: BASE_REF,

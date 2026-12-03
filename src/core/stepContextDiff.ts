@@ -14,17 +14,7 @@
  * and send the same unavailable notice, built by `comparisonUnavailable`.
  */
 
-/** The two sides of a step's comparison, as the Tour declares them. */
-export interface StepContextComparison {
-  /** The Tour's declared path of the base side. */
-  baseFile: string;
-  /** The Git commit the base side is read at. */
-  baseRef: string;
-  /** The Tour's declared path of the arrival side. */
-  file: string;
-  /** The Git commit the arrival side is read at. */
-  ref: string;
-}
+import type { ComparisonIdentity } from "codetour-agent-management";
 
 /**
  * One side of a comparison, as its commit holds it: the exact snapshot the
@@ -42,7 +32,7 @@ export const DIFF_CONTEXT_LINES = 3;
  * commits' paths, the declared rename, and every hunk of the change.
  */
 export function stepContextUnifiedDiff(
-  comparison: StepContextComparison,
+  comparison: ComparisonIdentity,
   base: StepContextDiffSide,
   head: StepContextDiffSide
 ): string {
@@ -63,7 +53,7 @@ export function stepContextUnifiedDiff(
 }
 
 /** `src/old.ts → src/new.ts`, or the single path of an unrenamed comparison. */
-export function comparisonPaths(comparison: StepContextComparison): string {
+export function comparisonPaths(comparison: ComparisonIdentity): string {
   return comparison.baseFile === comparison.file
     ? comparison.file
     : comparison.baseFile + " → " + comparison.file;
@@ -75,7 +65,7 @@ export function comparisonPaths(comparison: StepContextComparison): string {
  * reason it could not. The reader never substitutes another version instead.
  */
 export function comparisonUnavailable(
-  comparison: StepContextComparison,
+  comparison: ComparisonIdentity,
   reason: string
 ): string {
   return `The comparison of ${comparisonPaths(comparison)} between ` +

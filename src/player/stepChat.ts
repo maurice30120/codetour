@@ -78,9 +78,9 @@ import {
 
 import {
   StepChatAgentUnavailableError,
+  type ComparisonIdentity,
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
-  type StepChatComparisonIdentity,
   type StepChatContext,
   type StepChatHistoryEntry,
   type StepChatRequest,
@@ -89,9 +89,9 @@ import {
 } from "codetour-agent-management";
 
 export type {
+  ComparisonIdentity,
   StepChatAgentIdentity,
   StepChatAnswerEvents,
-  StepChatComparisonIdentity,
   StepChatContext,
   StepChatHistoryEntry,
   StepChatRequest,
