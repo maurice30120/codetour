@@ -207,9 +207,12 @@ test("an invalid pattern leaves the file visible and shows its diagnostic before
     // ...and the reader reads the same diagnostic next to its question.
     const chat = (panel.postedMessages as {
       type?: string;
-      exchanges?: { contextDiagnostic?: string }[];
+      exchanges?: { contextNoticeHtml?: string }[];
     }[]).filter(message => message.type === "stepChat").pop();
-    assert.equal(chat?.exchanges?.[0].contextDiagnostic, diagnostic);
+    assert.equal(
+      chat?.exchanges?.[0].contextNoticeHtml,
+      '<p class="step-chat-context-notice">' + diagnostic + "</p>"
+    );
   } finally {
     setStepChatResponder(undefined);
     await host.vscode.commands.executeCommand("codetourIA.endTour");
