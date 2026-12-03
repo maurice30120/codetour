@@ -93,9 +93,10 @@ export interface TourStepChatExchange {
   interrupted?: boolean;
   // The agent that produced this answer, when the responder named one.
   agent?: StepChatAgentIdentity;
-  // What degraded while this question's Step Context was built (ADR 0043):
-  // the reader reads the same diagnostic the agent was told.
-  contextDiagnostic?: string;
+  // What degraded while this question's Step Context was built (ADR 0043),
+  // already rendered by `contextNoticeHtml`: the reader reads the same
+  // diagnostic the agent was told, and the panel never rebuilds the block.
+  contextNoticeHtml?: string;
 }
 
 /**
@@ -312,15 +313,20 @@ function renderForbiddenToolsHtml(exchange: TourStepChatExchange): string {
 }
 
 /**
- * The diagnostic of the Step Context a question was grounded in, when the
- * resolution had to degrade: the anchor that matched nothing, the line that
- * was clamped. The reader reads exactly what the prompt reported to the
- * agent, and the whole file was still sent (ADR 0043).
+ * The one render of a Step Context notice: what had to be reported about the
+ * code a Step displays or a question was grounded in — an anchor that matched
+ * nothing, a line that was clamped, a binary or missing target. The reader
+ * reads exactly what the prompt reported to the agent (ADR 0043).
+ *
+ * The reading webview displays it in three places — the displayed Step's own
+ * notice above the description, the notice a question carries in the
+ * server-rendered log, and the same notice when the panel repaints the log
+ * from a pushed message — so the block is produced here once and placed,
+ * never rebuilt. `status` marks the paragraph that appears outside the log,
+ * where nothing else announces the change to assistive technology.
  */
-function renderContextNoticeHtml(exchange: TourStepChatExchange): string {
-  return exchange.contextDiagnostic
-    ? `<p class="step-chat-context-notice">${escapeHtml(exchange.contextDiagnostic)}</p>`
-    : "";
+export function contextNoticeHtml(text: string, options: { status?: boolean } = {}): string {
+  return `<p class="step-chat-context-notice"${options.status ? ' role="status"' : ""}>${escapeHtml(text)}</p>`;
 }
 
 /** The answer caption naming the agent that produced it, when it is known. */
@@ -342,7 +348,7 @@ function renderStepChatLogHtml(
           exchange.failed ? " step-chat-error" : ""
         }${exchange.pending ? " step-chat-pending" : ""}${
           exchange.interrupted ? " step-chat-interrupted" : ""
-        }">${renderContextNoticeHtml(exchange)}${renderAgentCaptionHtml(exchange)}${renderForbiddenToolsHtml(exchange)}${exchange.activityHtml ? `<details class="step-chat-activity"${exchange.pending ? " open" : ""}><summary>Model activity</summary>${exchange.activityHtml}</details>` : ""}${exchange.answerHtml}${renderFailureActionsHtml(
+        }">${exchange.contextNoticeHtml ?? ""}${renderAgentCaptionHtml(exchange)}${renderForbiddenToolsHtml(exchange)}${exchange.activityHtml ? `<details class="step-chat-activity"${exchange.pending ? " open" : ""}><summary>Model activity</summary>${exchange.activityHtml}</details>` : ""}${exchange.answerHtml}${renderFailureActionsHtml(
           exchange,
           locked
         )}</li>`
@@ -489,7 +495,7 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
   </header>
   <article>
     <h1>${escapeHtml(model.stepTitle)}</h1>${anchor}
-    ${model.sourceDiagnostic ? `<p class="step-chat-context-notice" role="status">${escapeHtml(model.sourceDiagnostic)}</p>` : ""}
+    ${model.sourceDiagnostic ? contextNoticeHtml(model.sourceDiagnostic, { status: true }) : ""}
     ${renderMarkdownToHtml(model.description)}
     <section class="step-chat" aria-label="Step discussion">
       <h2>Ask about this step</h2>
@@ -743,12 +749,9 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
                   return '<li>' + escapeHtml(parts.join(" · ")) + '</li>';
                 }).join("")
               + '</ul></details>';
-          const contextNoticeHtml = exchange.contextDiagnostic
-            ? '<p class="step-chat-context-notice">' + escapeHtml(exchange.contextDiagnostic) + '</p>'
-            : '';
           return '<li class="step-chat-question">' + escapeHtml(exchange.question) + "</li>" +
           '<li class="step-chat-answer' + (exchange.failed ? " step-chat-error" : "") + (exchange.pending ? " step-chat-pending" : "") + (exchange.interrupted ? " step-chat-interrupted" : "") + '">'
-          + contextNoticeHtml
+          + (exchange.contextNoticeHtml ?? '')
           + agentCaptionHtml
           + forbiddenHtml
           + (exchange.activityHtml ? '<details class="step-chat-activity"' + (exchange.pending ? ' open' : '') + '><summary>Model activity</summary>' + exchange.activityHtml + '</details>' : '')

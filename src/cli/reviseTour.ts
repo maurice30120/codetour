@@ -1,5 +1,6 @@
 import { reviseTour } from "codetour-tour-generation";
 import type { CreationFailure } from "codetour-tour-generation";
+import { messageOf } from "codetour-agent-management";
 import {
   CONSOLE_IO,
   EXIT_OK,
@@ -142,7 +143,7 @@ export async function runReviseTourCommand(
     // unreadable or unparsable Tour file, a stored commit that no longer
     // resolves, a failed write. Exit 2 promises no result document: the Tour
     // was not revised, and stderr says why.
-    io.err(`CodeTour: ${error instanceof Error ? error.message : String(error)}`);
+    io.err(`CodeTour: ${messageOf(error)}`);
     if (error instanceof Error && error.stack !== undefined) {
       io.err(error.stack);
     }

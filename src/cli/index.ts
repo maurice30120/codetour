@@ -6,6 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import { Command, CommanderError } from "commander";
+import { messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../store";
 import { loadTour } from "../store/tourSchema";
 import { discoverToursFromRoot, visibleTours } from "../core/tourDiscovery";
@@ -448,6 +449,6 @@ async function main(): Promise<void> {
 }
 
 void main().catch(error => {
-  console.error("CodeTour: " + (error instanceof Error ? error.message : String(error)));
+  console.error("CodeTour: " + messageOf(error));
   process.exitCode = 1;
 });

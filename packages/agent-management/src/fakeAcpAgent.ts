@@ -3,6 +3,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { messageOf } from "./messageOf";
 
 /**
  * A deterministic fake ACP agent used by the session-layer tests. It runs as
@@ -672,7 +673,7 @@ function toRefusal(error: unknown): { code: number; message: string } {
   }
   return {
     code: -1,
-    message: error instanceof Error ? error.message : String(error)
+    message: messageOf(error)
   };
 }
 

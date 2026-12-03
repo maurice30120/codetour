@@ -1,3 +1,4 @@
+import { messageOf } from "codetour-agent-management";
 import { prepareNarrationText } from "./prepareText";
 import type { NarrationEngine } from "./SystemSpeech";
 
@@ -88,8 +89,7 @@ export class NarrationController {
     void this.options.engine.speak(text).catch(error => {
       // Only the current generation's failures are the reader's problem.
       if (this.disposed || !this.enabled || generation !== this.generation) return;
-      this.display?.onWarning("Narration failed: " +
-        (error instanceof Error ? error.message : String(error)));
+      this.display?.onWarning("Narration failed: " + messageOf(error));
     });
   }
 

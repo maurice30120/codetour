@@ -15,6 +15,11 @@ export {
   type AcpModelValue
 } from "./acpModelOptions";
 
+// The two neutral facts the package, the core and the hosts share: how to read
+// a caught value's message, and what identifies a comparison.
+export { messageOf } from "./messageOf";
+export type { ComparisonIdentity } from "./comparisonIdentity";
+
 export {
   StepChatAgentUnavailableError,
   type StepChatAgentIdentity,
@@ -22,7 +27,6 @@ export {
   type StepChatContext,
   type StepChatReference,
   type StepChatComparison,
-  type StepChatComparisonIdentity,
   type StepChatHistoryEntry,
   type StepChatRequest,
   type StepChatResponder,

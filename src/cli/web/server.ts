@@ -1,6 +1,6 @@
 import { StepConversations } from "../../agent/stepConversations";
 import { createTerminalAgentController, buildStepChatContext } from "../stepChatSupport";
-import type { AgentController, AgentTerminalConnection } from "codetour-agent-management";
+import { messageOf, type AgentController } from "codetour-agent-management";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,6 +12,8 @@ import {
 import { renderMarkdownToHtml } from "../../player/markdown";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
 import { renderStepContextHtml } from "../stepContextHtml";
+import { describeDisplayedStep } from "../displayedStep";
+import { formatConnectionPlan } from "../connectionPlan";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
 import { createWebReaderPage } from "./page";
 
@@ -319,20 +321,20 @@ class WebReader {
       await renderStepDescriptionMarkdown(this.options.root, step.description || "")
     );
     const context = resolveReadonlyStepContext(this.options.root, this.tour, step, this.refs);
-    const target = step.file || step.uri || step.directory || step.view || "";
-    const line = context.anchorLine ?? step.line;
-    const note = context.kind === "code" ? context.diagnostic : context.note;
+    // The target, the fallback title and the note are decided once for
+    // every reading surface, never re-derived by this adapter.
+    const described = describeDisplayedStep(step, this.stepIndex, context);
     this.displayedContext = context;
     this.stepProvenance = context.provenance ??
       displayedCodeProvenance(this.tour, { refs: this.refs });
     this.step = {
       index: this.stepIndex,
       count: this.tour.steps.length,
-      title: step.title || "Step " + (this.stepIndex + 1),
-      anchor: target ? target + (line ? ":" + line : "") : "",
+      title: described.title,
+      anchor: described.target,
       descriptionHtml,
       sourceHtml: renderStepContextHtml(context),
-      ...(note ? { note } : {})
+      ...(described.note ? { note: described.note } : {})
     };
   }
 
@@ -459,7 +461,7 @@ class WebReader {
         const name = body.name;
         this.notice = undefined;
         const result = await this.track(this.probing.then(() =>
-          this.controller.connect(name, plan => { this.notice = terminalCommand(plan); })) );
+          this.controller.connect(name, plan => { this.notice = formatConnectionPlan(plan); })) );
         if (result.kind === "failed") this.notice = result.message;
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
@@ -558,10 +560,6 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
   }
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** Starts the reader, with its first Step already rendered. */
 export async function startWebReader(options: WebReaderOptions): Promise<WebReaderServer> {
   const reader = new WebReader(options);
@@ -573,23 +571,4 @@ export async function startWebReader(options: WebReaderOptions): Promise<WebRead
     stopped: reader.stopped,
     close: () => reader.close()
   };
-}
-
-function terminalCommand(plan: AgentTerminalConnection): string {
-  const words = [plan.command, ...plan.args];
-  const environment = Object.entries(plan.env);
-  if (process.platform === "win32") {
-    const quote = (word: string) => `'${word.replace(/'/g, "''")}'`;
-    const setup = environment.map(([name, value]) =>
-      `[Environment]::SetEnvironmentVariable(${quote(name)}, ${quote(value)})`
-    );
-    const command = [...setup, `& ${words.map(quote).join(" ")}`].join("; ");
-    return `To connect ${plan.label}, run in PowerShell: ${command}`;
-  }
-  const quote = (word: string) => /^[\w./:@%+=,-]+$/.test(word)
-    ? word
-    : `'${word.replace(/'/g, "'\\''")}'`;
-  const assignments = environment.map(([name, value]) => quote(`${name}=${value}`));
-  const command = [...(assignments.length ? ["env", ...assignments] : []), ...words.map(quote)];
-  return `To connect ${plan.label}, run: ${command.join(" ")}`;
 }

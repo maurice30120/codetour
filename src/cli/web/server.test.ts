@@ -135,6 +135,53 @@ test("the reader lists the workspace's Tours and opens the preselected one", asy
   });
 });
 
+test("a Step reduced to a directory or a view keeps the shared target, and an untitled one its number", async () => {
+  const workspace = fixture();
+  const labels: CodeTour = {
+    id: pathToFileURL(path.join(workspace.root, ".tours", "labels.tour")).toString(),
+    title: "Labels",
+    steps: [
+      { description: "The source folder.", directory: "src" },
+      { description: "The explorer.", view: "explorer" },
+      { description: "No title and no anchor.", file: "src/a.ts" }
+    ]
+  };
+  const server = await startWebReader({
+    root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({ workspaceRoot: workspace.root, profiles: [] }),
+    tours: [labels],
+    tour: labels
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    // The target, the fallback title and the note come from the one shared
+    // description module the terminal reader reads too.
+    const first = openStateStream(session);
+    const folder = await first.next();
+    first.close();
+    assert.equal(folder.step?.anchor, "src");
+    assert.equal(folder.step?.title, "Step 1");
+
+    await post(session, "/api/step", { index: 1 });
+    const second = openStateStream(session);
+    const view = await second.next();
+    second.close();
+    assert.equal(view.step?.anchor, "explorer");
+    assert.equal(view.step?.title, "Step 2");
+    assert.equal(view.step?.note, "action available only in VS Code");
+
+    await post(session, "/api/step", { index: 2 });
+    const third = openStateStream(session);
+    const untitled = await third.next();
+    third.close();
+    assert.equal(untitled.step?.title, "Step 3");
+    assert.equal(untitled.step?.anchor, "src/a.ts");
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
 test("the displayed code, diff and Code Provenance are the shared resolver's", async () => {
   await withReader(async ({ session, workspace }) => {
     const stream = openStateStream(session);

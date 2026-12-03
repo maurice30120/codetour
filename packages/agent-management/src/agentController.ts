@@ -1,4 +1,5 @@
 import { signInPlan, type AgentSignInPlan } from "./agentAuth";
+import { messageOf } from "./messageOf";
 import {
   AgentSelection,
   isSelectable,
@@ -540,9 +541,6 @@ class LivingAgentController implements AgentController {
 
 const INTERRUPTED_MESSAGE = "The message was interrupted.";
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** One Agent Controller per reader: two instances share no state. */
 export function createAgentController(

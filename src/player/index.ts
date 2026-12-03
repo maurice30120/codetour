@@ -22,6 +22,7 @@ import {
   workspace
 } from "vscode";
 import { clearMermaidRenderCache } from "codetour-description-renderer";
+import { messageOf } from "codetour-agent-management";
 import { CONTENT_URI, SMALL_ICON_URL } from "../constants";
 import { classifyStepContextTarget, FILE_NOT_FOUND } from "../core/stepContextTarget";
 import { codeUnavailable, displayedCodeProvenance } from "../core/codeProvenance";
@@ -587,11 +588,6 @@ async function presentCurrentStepInThread(
   thread.collapsibleState =
     CommentThreadCollapsibleState.Expanded;
 
-}
-
-/** The message of a failure the reader reports instead of substituting. */
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function showDiff(diff: StepDiff, range: Range, selection: Selection, version: number) {

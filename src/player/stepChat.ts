@@ -22,6 +22,7 @@ import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
 import { classifyStepContextTarget, FILE_NOT_FOUND } from "../core/stepContextTarget";
 import { comparisonOf, getStepDiff, getStepDiffPath } from "./diff";
 import {
+  contextNoticeHtml,
   renderMarkdownToHtml,
   type TourAgentAvailability
 } from "./markdown";
@@ -78,9 +79,9 @@ import {
 
 import {
   StepChatAgentUnavailableError,
+  type ComparisonIdentity,
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
-  type StepChatComparisonIdentity,
   type StepChatContext,
   type StepChatHistoryEntry,
   type StepChatRequest,
@@ -89,9 +90,9 @@ import {
 } from "codetour-agent-management";
 
 export type {
+  ComparisonIdentity,
   StepChatAgentIdentity,
   StepChatAnswerEvents,
-  StepChatComparisonIdentity,
   StepChatContext,
   StepChatHistoryEntry,
   StepChatRequest,
@@ -337,9 +338,10 @@ export interface StepChatExchangeView {
   interrupted?: boolean;
   // The agent that produced this answer, when the responder named one.
   agent?: StepChatAgentIdentity;
-  // What degraded while this exchange's Step Context was built (ADR 0043):
-  // shown next to the question, exactly as the agent was told.
-  contextDiagnostic?: string;
+  // What degraded while this exchange's Step Context was built (ADR 0043),
+  // rendered by the shared notice so the question shows exactly what the
+  // agent was told and the panel never rebuilds the block.
+  contextNoticeHtml?: string;
 }
 
 /** The conversation of a step, with its response-in-progress state. */
@@ -447,7 +449,9 @@ function paint(
       pending: exchange.pending || undefined,
       interrupted: exchange.interrupted || undefined,
       agent: exchange.agent,
-      contextDiagnostic: exchange.contextDiagnostic
+      contextNoticeHtml: exchange.contextDiagnostic
+        ? contextNoticeHtml(exchange.contextDiagnostic)
+        : undefined
     })),
     responding: view.responding,
     capturedProvenance: view.capturedProvenance,

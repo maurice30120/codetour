@@ -8,21 +8,10 @@
  */
 
 import type { AcpModelSelector } from "./acpModelOptions";
-
-/** The commits and paths of a comparison, as the Tour declares them. */
-export interface StepChatComparisonIdentity {
-  // The tour's declared path for the base side's file.
-  baseFile: string;
-  // The Git commit the base side is read at.
-  baseRef: string;
-  // The tour's declared path for the arrival side's file.
-  file: string;
-  // The Git commit the arrival side is read at.
-  ref: string;
-}
+import type { ComparisonIdentity } from "./comparisonIdentity";
 
 /** A displayed comparison: one unified diff, with what it compares. */
-export interface StepChatComparison extends StepChatComparisonIdentity {
+export interface StepChatComparison extends ComparisonIdentity {
   // The complete unified diff the reader displays, created and deleted
   // files included (ADR 0043).
   text: string;
@@ -65,7 +54,7 @@ export type StepChatContext =
       diagnostic?: string;
       // The comparison a diff step could not resolve, so the agent still
       // learns which commits and paths the reader was missing.
-      comparison?: StepChatComparisonIdentity;
+      comparison?: ComparisonIdentity;
       description: string;
     };
 

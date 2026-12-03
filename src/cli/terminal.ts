@@ -1,10 +1,10 @@
 import type { CodeTour } from "../store";
 import type {
   AgentController,
-  AgentSession,
-  AgentTerminalConnection
+  AgentSession
 } from "codetour-agent-management";
 import { escapeHtml, renderMarkdownToHtml } from "../player/markdown";
+import { formatConnectionPlan } from "./connectionPlan";
 import { NarrationController } from "./narration/NarrationController";
 import { createSystemSpeech } from "./narration/SystemSpeech";
 import { palette } from "./palette";
@@ -107,7 +107,7 @@ export function composeConversationResponder(
       const profile = controller.state().agents.find(agent => agent.name === name);
       if (!profile?.signIn) return;
       const result = await controller.connect(name, plan => {
-        notice = connectionCommand(plan);
+        notice = formatConnectionPlan(plan);
       });
       if (result.kind === "failed") notice = result.message;
     },
@@ -147,26 +147,6 @@ export function composeConversationResponder(
       await controller.dispose();
     }
   };
-}
-
-/** The exact command a terminal connection method declared, ready to copy. */
-function connectionCommand(plan: AgentTerminalConnection): string {
-  const words = [plan.command, ...plan.args];
-  const environment = Object.entries(plan.env);
-  if (process.platform === "win32") {
-    const quote = (word: string) => `'${word.replace(/'/g, "''")}'`;
-    const setup = environment.map(([name, value]) =>
-      `[Environment]::SetEnvironmentVariable(${quote(name)}, ${quote(value)})`
-    );
-    const command = [...setup, `& ${words.map(quote).join(" ")}`].join("; ");
-    return `To connect ${plan.label}, run in PowerShell: ${command}`;
-  }
-  const quote = (word: string) => /^[\w./:@%+=,-]+$/.test(word)
-    ? word
-    : `'${word.replace(/'/g, "'\\''")}'`;
-  const assignments = environment.map(([name, value]) => quote(`${name}=${value}`));
-  const command = [...(assignments.length ? ["env", ...assignments] : []), ...words.map(quote)];
-  return `To connect ${plan.label}, run: ${command.join(" ")}`;
 }
 
 /**

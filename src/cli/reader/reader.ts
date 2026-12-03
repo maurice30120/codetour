@@ -1,10 +1,12 @@
 import type { OpenInVsCodeInvoker } from "../openInVscode";
-import type {
-  AcpModelValue,
-  StepChatAgentIdentity
+import {
+  messageOf,
+  type AcpModelValue,
+  type StepChatAgentIdentity
 } from "codetour-agent-management";
 import { displayedCodeProvenance, type FrozenTourRefs } from "../../core/codeProvenance";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
+import { describeDisplayedStep } from "../displayedStep";
 import { renderTerminalDescription } from "../terminalContent";
 import { railWindow, terminalLayout, type TerminalLayout } from "../terminalLayout";
 import type { CodeTour, CodeTourStep } from "../../store";
@@ -222,8 +224,7 @@ class TerminalReader implements TourReader {
         this.notify();
       },
       (error: unknown) => {
-        this.openWarning = "vscode: " +
-          (error instanceof Error ? error.message : String(error));
+        this.openWarning = "vscode: " + messageOf(error);
         this.notify();
       }
     );
@@ -589,9 +590,9 @@ class TerminalReader implements TourReader {
       // stay readable, no other version of the code is substituted, and the
       // session never stops on the Step the reader reached (ADR 0043).
       const context = this.resolveStepContext(this.root, this.tour, step);
-      const anchor = step.file || step.uri || step.directory || step.view || "";
-      const line = context.anchorLine ?? step.line;
-      const target = anchor ? anchor + (line ? ":" + line : "") : "";
+      // The target, the fallback title and the note are decided once for
+      // every reading surface, never re-derived by this adapter.
+      const described = describeDisplayedStep(step, this.current, context);
       this.painted = {
         tourTitle: this.tour.title,
         context,
@@ -600,11 +601,11 @@ class TerminalReader implements TourReader {
         // The anchor travels structured: the target the adapter paints and
         // the diff flag whose " · diff" suffix the adapter derives when
         // painting — the view model never carries painted text (spec #93).
-        anchor: { target, diff: context.kind === "diff" },
-        stepTitle: step.title || "Step " + (this.current + 1),
+        anchor: { target: described.target, diff: context.kind === "diff" },
+        stepTitle: described.title,
         descriptionHtml,
         source: this.sourceSection(context),
-        note: context.kind === "code" ? context.diagnostic : context.note
+        note: described.note
       };
       // The scroller is the Step box: every Step paints from the top, unless
       // this is the resize render that owns a scroll restoration (ADR 0022).
@@ -644,7 +645,7 @@ class TerminalReader implements TourReader {
    */
   private async fatal(error: unknown): Promise<void> {
     this.fatalValue = {
-      message: error instanceof Error ? error.message : String(error),
+      message: messageOf(error),
       // The typed error's identity crosses the DOM-free boundary as its
       // name; the message stays verbatim for display (spec #93).
       name: error instanceof Error ? error.name : "Error"
@@ -795,7 +796,7 @@ class TerminalReader implements TourReader {
       },
       (error: unknown) => {
         if (this.picker !== picker) return;
-        picker.notice = error instanceof Error ? error.message : String(error);
+        picker.notice = messageOf(error);
         this.notify();
       }
     );
@@ -831,7 +832,7 @@ class TerminalReader implements TourReader {
           () => this.notify(),
           (error: unknown) => {
             this.modelWarning = {
-              message: "agent: " + (error instanceof Error ? error.message : String(error)),
+              message: "agent: " + messageOf(error),
               confirmed: this.conversation.announcedModel?.value
             };
             this.notify();
@@ -871,7 +872,7 @@ class TerminalReader implements TourReader {
       },
       (error: unknown) => {
         this.modelWarning = {
-          message: "model: " + (error instanceof Error ? error.message : String(error)),
+          message: "model: " + messageOf(error),
           confirmed: this.conversation.announcedModel?.value
         };
         this.notify();

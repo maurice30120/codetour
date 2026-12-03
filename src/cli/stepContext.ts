@@ -1,3 +1,4 @@
+import { messageOf, type ComparisonIdentity } from "codetour-agent-management";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
@@ -6,7 +7,6 @@ import {
   comparisonPaths,
   comparisonUnavailable,
   stepContextUnifiedDiff,
-  type StepContextComparison,
   type StepContextDiffSide
 } from "../core/stepContextDiff";
 import {
@@ -36,7 +36,7 @@ export interface ReadonlyStepContext {
   // The comparison a diff step declares, with the commits and paths it
   // displays and sends — set whether the diff resolved or not, so the agent
   // always learns which comparison was missing.
-  comparison?: StepContextComparison;
+  comparison?: ComparisonIdentity;
   // The reader-side note of an action only VS Code can run, shown instead of
   // any code: the terminal ignores that target, it never substitutes one.
   note?: string;
@@ -91,7 +91,7 @@ export function freezeReadonlyTourRefs(root: string, tour: CodeTour): FrozenTour
  * The comparison a diff step declares, or undefined for a step that displays
  * no pending comparison of its own (embedded content, a URI, no file).
  */
-function comparisonOf(tour: CodeTour, step: CodeTourStep): StepContextComparison | undefined {
+function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | undefined {
   if (step.display !== "diff" || !step.file || step.uri || step.contents !== undefined) {
     return undefined;
   }
@@ -160,10 +160,6 @@ function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: Fro
 
 function sideAt(root: string, ref: string, file: string): StepContextDiffSide {
   return { present: true, text: requireStepText(file, snapshotContent(root, ref, file)) };
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function targetPath(root: string, step: CodeTourStep): string | undefined {
