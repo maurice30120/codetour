@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
+} from "node:fs";
 import { connect } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -165,6 +167,13 @@ test("the reader lists the workspace's Tours and opens the preselected one", asy
 
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** Waits for something a test can only observe, never for it to be quick. */
+async function waitUntil(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition() && Date.now() < deadline) await delay(10);
+  assert.ok(condition(), what);
 }
 
 /** Waits for frames a tab is being shown, so a test never races the socket. */
@@ -747,6 +756,110 @@ test("reading the reader's state opens and closes no ACP session", async () => {
   }
 });
 
+test("no ACP session is held before the first question, read from the fake agent's journal", async () => {
+  const workspace = fixture();
+  // The journal lives outside the Tour Workspace: it is the agent's, not the
+  // reader's, state.
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log], cwd: workspace.root })
+  }] });
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state: WebReaderState;
+    do { state = await stream.next(); } while (!state.conversation.agents.settled);
+
+    // The journal is the source of truth, not an absent `session/prompt`: the
+    // probe opened its own session, and that process is gone — so nothing
+    // holds an ACP session before the first question.
+    const before = recordsOf(log);
+    const launched = before.filter(record => record.method === "agent-process").length;
+    const opened = before.filter(record => record.method === "session/new").length;
+    assert.ok(launched > 0, "the Agent Probe launched the fake agent at all");
+    assert.equal(opened, launched, "every session the journal shows belongs to a probe that ran");
+    await waitUntil(() => !aliveAt(log), "an agent process outlived the probe that started it");
+
+    // The observation would see a held session: a question opens one.
+    await post(session, "/api/ask", { question: "Why?" });
+    let answer: WebReaderState;
+    do { answer = await stream.next(); }
+    while (!answer.conversation.exchanges[0]?.answer || answer.conversation.responding);
+    assert.equal(
+      recordsOf(log).filter(record => record.method === "session/new").length,
+      opened + 1,
+      "the question opened the session the reader holds"
+    );
+    await waitUntil(() => aliveAt(log), "the session answering the question holds no process");
+    // …and clearing the conversations releases it, as the journal records.
+    await post(session, "/api/clear", {});
+    await waitUntil(() => !aliveAt(log), "the cleared session left its agent process behind");
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
+test("the reader never runs the terminal command an agent's connection plan declares", async () => {
+  const workspace = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  // The command the fake agent's terminal method declares, with the mark it
+  // leaves behind when a process really runs it.
+  const bin = path.join(agentHome, "bin");
+  mkdirSync(bin);
+  const mark = path.join(agentHome, "ran.txt");
+  const launcher = path.join(bin, "codetour-fake-login");
+  writeFileSync(launcher, "#!/bin/sh\nprintf '%s %s\\n' \"$0\" \"$*\" > '" + mark + "'\n");
+  chmodSync(launcher, 0o755);
+  const previousPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + (previousPath ?? "");
+  try {
+    // The launcher is on the reader's own PATH, so a server that ran the plan
+    // would find it exactly as the reader's terminal would.
+    execFileSync(launcher, ["--connect"]);
+    assert.ok(existsSync(mark), "the observed command leaves no trace when it runs");
+    rmSync(mark, { force: true });
+
+    const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+      name: "Fake", rank: 0,
+      entry: () => ({ command: process.execPath, args: [fake, log, "auth-terminal"], cwd: workspace.root })
+    }] });
+    const server = await startWebReader({
+      root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+    });
+    try {
+      const session = await openBrowserSession(server.url);
+      const connected = await post(session, "/api/connect", { name: "Fake" });
+      assert.equal(connected.status, 200, connected.body);
+      const state = JSON.parse(connected.body) as WebReaderState;
+      // The plan reached the page — the reader can copy it into a terminal —
+      // and no process of the server ran it (ADR 0044).
+      assert.match(state.conversation.notice ?? "", /codetour-fake-login/);
+      assert.match(state.conversation.notice ?? "", /--connect/);
+      await delay(500);
+      assert.equal(existsSync(mark), false, "the reader ran the agent's sign-in command itself");
+      assert.equal(aliveAt(log), false, "a process of the sign in outlived the command");
+    } finally {
+      await server.close();
+    }
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
 test("connect presents a terminal plan and retry re-probes", async () => {
   const workspace = fixture();
   let refreshes = 0;
@@ -790,7 +903,9 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
     while (!beforeQuestion.conversation.agents.settled) beforeQuestion = await stream.next();
     assert.equal(beforeQuestion.conversation.models?.model, "smart");
     assert.ok(beforeQuestion.conversation.models?.options.some(option => option.value === "fast"));
-    assert.doesNotMatch(readFileSync(log, "utf8"), /"method":"session\/prompt"/);
+    // That the reader holds no session before the question is proved on the
+    // fake agent's journal, in its own test: an absent `session/prompt` would
+    // not prove it.
     await post(session, "/api/ask", { question: "Why?" });
     let answer: WebReaderState;
     do { answer = await stream.next(); } while (!answer.conversation.exchanges[0] || answer.conversation.responding);
