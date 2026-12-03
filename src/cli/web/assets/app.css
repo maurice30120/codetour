@@ -3,7 +3,7 @@ body{margin:0;background:var(--codetour-background);color:var(--codetour-text);f
 header{display:flex;gap:12px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--codetour-element)}
 header strong{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--codetour-primary)}
 #provenance{color:var(--codetour-muted);font-size:13px;white-space:nowrap}
-button{padding:6px 12px;background:var(--codetour-element);color:var(--codetour-text);border:1px solid var(--codetour-border-strong);border-radius:5px;cursor:pointer;font:inherit}
+button{padding:6px 12px;background:var(--codetour-element);color:var(--codetour-text);border:1px solid var(--codetour-borderStrong);border-radius:5px;cursor:pointer;font:inherit}
 button:hover{border-color:var(--codetour-primary)}
 button.active{border-color:var(--codetour-primary);color:var(--codetour-primary)}
 main{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr) minmax(220px,320px);gap:0;min-height:calc(100vh - 57px)}
@@ -27,6 +27,10 @@ td,th{border:1px solid var(--codetour-border);padding:6px 10px}
 .code-context pre{white-space:pre;overflow:auto}
 .code-context h2{color:var(--codetour-accent);text-transform:none;letter-spacing:0;font-size:15px}
 .diff-line{min-height:1.6em}
+/* A code row is a full-line block so the Tour Anchor's surface covers the
+   whole line, and never a diff tint: the anchor is not a change (ticket #413). */
+.code-line{min-height:1.6em}
+.anchor-line{background:var(--codetour-anchorBackground);box-shadow:inset 3px 0 0 var(--codetour-primary)}
 .diff-context{color:var(--codetour-faint)}
 .diff-add{color:var(--codetour-diffAdded);background:var(--codetour-diffAddedBackground)}
 .diff-remove{color:var(--codetour-diffRemoved);background:var(--codetour-diffRemovedBackground)}

@@ -41,6 +41,44 @@ test("the served page carries its style and script under one nonce and loads not
   assert.match(style, /grid-template-columns:minmax\(180px,240px\)/);
 });
 
+/** Every `--codetour-*` custom property the stylesheet reads. */
+function referencedVariables(style: string): Set<string> {
+  const names = new Set<string>();
+  for (const match of style.matchAll(/var\((--codetour-[A-Za-z0-9_-]+)\)/g)) {
+    names.add(match[1]);
+  }
+  return names;
+}
+
+test("the stylesheet reads only variables the palette emits", () => {
+  const page = createWebReaderPage({ nonce: "nonce-value" });
+  const emitted = new Set(
+    [...page.matchAll(/(--codetour-[A-Za-z0-9_-]+):/g)].map(match => match[1])
+  );
+  const referenced = referencedVariables(WEB_READER_ASSETS["app.css"]);
+  assert.ok(referenced.size > 0, "the stylesheet reads the shared palette at all");
+  const orphan = [...referenced].filter(name => !emitted.has(name));
+  assert.deepEqual(orphan, [], "the stylesheet reads variables the palette never emits");
+  // A key of the palette is emitted verbatim, so no style can rename it.
+  for (const name of Object.keys(palette)) {
+    assert.ok(emitted.has("--codetour-" + name), "the palette key " + name + " is not emitted");
+  }
+});
+
+test("a button takes the shared visual policy's border, not the text colour", () => {
+  const style = WEB_READER_ASSETS["app.css"];
+  const rule = style.match(/button\{([^}]*)\}/);
+  assert.ok(rule, "the stylesheet styles a button");
+  const border = rule[1].match(/border:1px solid var\((--codetour-[A-Za-z0-9_-]+)\)/);
+  assert.ok(border, "the button border reads one palette variable: " + rule[1]);
+  // The palette value behind that variable is the strong border of ADR 0024,
+  // and never the text colour the property falls back to.
+  const key = border[1].replace("--codetour-", "");
+  const value = (palette as Record<string, string>)[key];
+  assert.equal(value, palette.borderStrong);
+  assert.notEqual(value, palette.text);
+});
+
 interface FakeElement {
   id: string;
   tagName: string;
@@ -217,4 +255,15 @@ test("the conversation controls send commands and show streaming answers", async
   assert.deepEqual(client.posts, [
     { path: "/api/stop", body: {} }, { path: "/api/clear", body: {} }
   ]);
+});
+
+test("the web reader gives the marked Tour Anchor its own surface", () => {
+  const style = WEB_READER_ASSETS["app.css"];
+  assert.match(style, /\.code-line\{[^}]*min-height/, "a code row is a full-line block");
+  const rule = style.match(/\.anchor-line\{([^}]*)\}/);
+  assert.ok(rule, "the stylesheet styles the anchor's row");
+  const background = rule[1].match(/background:var\((--codetour-[A-Za-z0-9_-]+)\)/);
+  assert.ok(background, "the anchor's surface reads one palette variable: " + rule[1]);
+  const key = background[1].replace("--codetour-", "");
+  assert.equal((palette as Record<string, string>)[key], palette.anchorBackground);
 });
