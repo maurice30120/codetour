@@ -4,7 +4,8 @@ import { ActiveTour, CodeTourStep } from "../store";
 import { getFileUri } from "../utils";
 import { codeUnavailable, displayedCodeProvenance } from "../core/codeProvenance";
 import {
-  freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf, resolveEditorTarget, visibleDocument
+  freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf, resolveEditorTarget,
+  tourWorkspaceState, visibleDocument
 } from "./stepCode";
 import {
   type AcpModelValue,
@@ -502,10 +503,14 @@ async function captureStepContext(active: ActiveTour): Promise<CapturedStepConte
   const frozen = active.frozenRefs ?? freezeTourRefs(active.tour, active.workspaceRoot);
   const refs = pendingRefs(frozen) ? await frozen : frozen;
   const tour = readingTourOf(active.tour, refs);
+  // The Tour Workspace's state is read once, when the session opens: the label
+  // the conversation captures names the version the agent is grounded in, never
+  // a sentence of the Tour's description (#407).
+  const workspace = tourWorkspaceState(active.workspaceRoot);
   const step = tour.steps[active.step];
   const description = step?.description ?? "";
   const rendered = active.renderedSource?.step === active.step ? active.renderedSource : undefined;
-  let provenance = displayedCodeProvenance(tour, { refs });
+  let provenance = displayedCodeProvenance(workspace, { refs });
   let context: StepChatContext = { available: false, description };
   let targetPath: string | undefined;
   let source: string | undefined;
@@ -519,7 +524,7 @@ async function captureStepContext(active: ActiveTour): Promise<CapturedStepConte
       const label = getStepDiffPath(step);
       ref = refs.ref;
       if (diff.kind === "diff" && !rendered?.diagnostic) {
-        provenance = displayedCodeProvenance(tour, { comparison, refs });
+        provenance = displayedCodeProvenance(workspace, { comparison, refs });
         context = { available: true, path: label, diff: { ...comparison, text: diff.diff.text }, description };
       } else {
         inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
@@ -553,7 +558,7 @@ async function captureStepContext(active: ActiveTour): Promise<CapturedStepConte
       }
       provenance = !context.available && context.diagnostic
         ? codeUnavailable(inaccessible)
-        : displayedCodeProvenance(tour, {
+        : displayedCodeProvenance(workspace, {
             embedded: step.contents !== undefined, snapshotRef: ref, refs
           });
     } else if (step.directory) {

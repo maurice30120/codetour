@@ -225,3 +225,79 @@ test("a Tour with no declared ref reads and labels the current code", async () =
   await host.vscode.commands.executeCommand("codetourIA.endTour");
   setStepChatResponder(undefined);
 });
+
+test("two Tours of one modified workspace share its label, whatever they say", async () => {
+  registerPlayerModule(host.extensionContext);
+  const requests: { reference: { provenance: string } }[] = [];
+  setStepChatResponder({
+    answer: async (request: never) => {
+      requests.push(request);
+      return "Réponse locale.";
+    }
+  });
+
+  // One Tour Workspace, two Tours: the sentence the Tour Generator appends when
+  // it includes uncommitted changes, and the same Tour edited or translated by
+  // hand afterwards. The worktree carries uncommitted changes, and that — not
+  // the wording — is the version the reader displays (ticket #407).
+  host.setGitChanges({ workingTreeChanges: ["/workspace/src/current.ts"] });
+  try {
+    const generated = {
+      ...currentTour,
+      id: "file:///workspace/.tours/generated.tour",
+      title: "4 - Generated Tour",
+      description:
+        "Generated from the merge-base of `main` (`aaaaaaaa`) to `main` (`bbbbbbbb`), " +
+        "including uncommitted changes (non-reproducible local state)."
+    };
+    const edited = {
+      ...currentTour,
+      id: "file:///workspace/.tours/edited.tour",
+      title: "5 - Edited Tour",
+      description: "Généré, modifications locales non reproductibles."
+    };
+
+    await startReading(generated);
+    await host.waitFor(() => host.panelHtml().includes("Le code courant est affiché."));
+    assert.match(host.panelHtml(), /<small>Generated Tour · Local changes<\/small>/);
+    assert.equal(store.activeTour.codeProvenance, "Local changes");
+    await ask("Que lit-on ?");
+    assert.equal(requests[0].reference.provenance, "Local changes");
+    assert.match(
+      lastChatUpdate().capturedProvenance ?? "",
+      /^Context: Local changes, captured at /
+    );
+    await host.vscode.commands.executeCommand("codetourIA.endTour");
+
+    // The same workspace, a Tour whose description lost the sentence: the
+    // label is unchanged, so a hand-edited or translated description can no
+    // longer claim to read the current code.
+    await startReading(edited);
+    await host.waitFor(() => host.panelHtml().includes("Le code courant est affiché."));
+    assert.match(host.panelHtml(), /<small>Edited Tour · Local changes<\/small>/);
+    assert.equal(store.activeTour.codeProvenance, "Local changes");
+    await host.vscode.commands.executeCommand("codetourIA.endTour");
+  } finally {
+    host.setGitChanges({});
+    setStepChatResponder(undefined);
+  }
+});
+
+test("a clean worktree reads the current code, whatever the Tour says", async () => {
+  registerPlayerModule(host.extensionContext);
+  // The generator's sentence stays displayed on a clean worktree: the reader
+  // names the version Git confirms, never the prose it was told.
+  const stale = {
+    ...currentTour,
+    id: "file:///workspace/.tours/stale.tour",
+    title: "6 - Stale Tour",
+    description:
+      "Generated from the merge-base of `main` (`aaaaaaaa`) to `main` (`bbbbbbbb`), " +
+      "including uncommitted changes (non-reproducible local state)."
+  };
+  await startReading(stale);
+  await host.waitFor(() => host.panelHtml().includes("Le code courant est affiché."));
+  assert.match(host.panelHtml(), /<small>Stale Tour · Current code<\/small>/);
+  assert.equal(store.activeTour.codeProvenance, "Current code");
+  await host.vscode.commands.executeCommand("codetourIA.endTour");
+});

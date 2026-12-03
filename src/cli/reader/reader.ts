@@ -4,8 +4,11 @@ import {
   type AcpModelValue,
   type StepChatAgentIdentity
 } from "codetour-agent-management";
-import { displayedCodeProvenance, type FrozenTourRefs } from "../../core/codeProvenance";
-import { freezeReadonlyTourRefs, resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
+import type { FrozenTourRefs } from "../../core/codeProvenance";
+import {
+  freezeReadonlyTourRefs, resolveReadonlyStepContext, tourCodeProvenance,
+  type ReadonlyStepContext
+} from "../stepContext";
 import { describeDisplayedStep } from "../displayedStep";
 import { renderTerminalDescription } from "../terminalContent";
 import { railWindow, terminalLayout, type TerminalLayout } from "../terminalLayout";
@@ -146,6 +149,8 @@ class TerminalReader implements TourReader {
   private painted = {
     tourTitle: "",
     context: undefined as ReadonlyStepContext | undefined,
+    /** The committed Code Provenance: the displayed Step's, or the Tour's own. */
+    provenance: undefined as string | undefined,
     stepCount: { index: 0, count: 0 },
     emptyMessage: undefined as string | undefined,
     anchor: { target: "", diff: false },
@@ -257,8 +262,7 @@ class TerminalReader implements TourReader {
       rendering: this.inFlight > 0,
       finished: this.finished,
       tourTitle: this.painted.tourTitle,
-      codeProvenance: this.painted.context?.provenance ??
-        displayedCodeProvenance(this.tour, { refs: this.tourRefs }),
+      codeProvenance: this.painted.provenance,
       stepCount: this.painted.stepCount,
       emptyMessage: this.painted.emptyMessage,
       anchor: this.painted.anchor,
@@ -602,6 +606,11 @@ class TerminalReader implements TourReader {
       this.painted = {
         tourTitle: this.tour.title,
         context,
+        // The core derives the label once, from the displayed Step and the
+        // state of the Tour Workspace: a Step without code belongs to its
+        // Tour's frozen version, and never to the wording of its description.
+        provenance: context.provenance ??
+          tourCodeProvenance(this.root, this.tour, this.tourRefs),
         stepCount: { index: this.current, count: this.tour.steps.length },
         emptyMessage: undefined,
         // The anchor travels structured: the target the adapter paints and

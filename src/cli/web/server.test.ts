@@ -7,8 +7,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CodeTour } from "../../store";
-import { displayedCodeProvenance } from "../../core/codeProvenance";
-import { freezeReadonlyTourRefs } from "../stepContext";
 import {
   exchange, get, openBrowserSession, openStateStream, post,
   type WebReaderSession
@@ -222,10 +220,10 @@ test("the displayed code, diff and Code Provenance are the shared resolver's", a
     assert.match(project.step?.sourceHtml ?? "", /<h2>src\/a\.ts<\/h2>/);
     // The Project Tour reads the worktree, so the Step shows its current line.
     assert.match(project.step?.sourceHtml ?? "", /    3  const gamma = 300;/);
-    assert.equal(
-      project.provenance,
-      displayedCodeProvenance(workspace.project, { refs: freezeReadonlyTourRefs(workspace.root, workspace.project) })
-    );
+    // The Project Tour declares no refs and its Tour Workspace is clean: the
+    // shared derivation names the current code, and the page displays exactly
+    // that — the server builds no label of its own.
+    assert.equal(project.provenance, "Current code");
 
     const switched = await post(session, "/api/tour", { id: workspace.changes.id });
     assert.equal(switched.status, 200, switched.body);
@@ -635,7 +633,6 @@ test("quit waits for a probe already in flight and refuses later commands", asyn
     release(); await retry; await server.stopped;
   } finally { release(); await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });
-
 test("a change of agent or model asked while an answer streams is ignored", {
   timeout: 60_000
 }, async () => {
@@ -681,4 +678,105 @@ test("a change of agent or model asked while an answer streams is ignored", {
     assert.equal(aliveAt(copilotLog), true, "the streaming session and its child process are untouched");
     stream.close();
   } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});
+
+test("a modified Tour Workspace is labelled from its state, not from a Tour's description", async () => {
+  const workspace = fixture();
+  // An uncommitted edit: the worktree the reader displays is a local state Git
+  // cannot reproduce, and no wording of any Tour changes that (ticket #407).
+  writeFileSync(path.join(workspace.root, "src", "a.ts"), "const alpha = 1;\nconst beta = 2;\nconst gamma = 301;\nconst delta = 4;\n");
+  // Two Tours of that one Tour Workspace: the sentence the Tour Generator
+  // appends when it includes uncommitted changes, and the same Tour edited or
+  // translated by hand.
+  const generated: CodeTour = {
+    ...workspace.project,
+    id: pathToFileURL(path.join(workspace.root, ".tours", "generated.tour")).toString(),
+    title: "Generated",
+    description:
+      "Generated from the merge-base of `head~1` (`aaaaaaaa`) to `head` (`bbbbbbbb`), " +
+      "including uncommitted changes (non-reproducible local state)."
+  };
+  const translated: CodeTour = {
+    ...workspace.project,
+    id: pathToFileURL(path.join(workspace.root, ".tours", "translated.tour")).toString(),
+    title: "Translated",
+    description: "Généré, modifications locales non reproductibles."
+  };
+  const server = await startWebReader({
+    root: workspace.root,
+    controller: require("codetour-agent-management").createAgentController({
+      workspaceRoot: workspace.root, profiles: []
+    }),
+    tours: [generated, translated],
+    tour: generated
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    const first = await stream.next();
+    assert.equal(first.provenance, "Local changes");
+    assert.equal(first.step?.title, "Introduction");
+
+    const switched = await post(session, "/api/tour", { id: translated.id });
+    assert.equal(switched.status, 200, switched.body);
+    const second = await stream.next();
+    assert.equal(second.tour.title, "Translated");
+    assert.equal(
+      second.provenance,
+      first.provenance,
+      "two Tours of one Tour Workspace show the same Code Provenance"
+    );
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
+test("a conversation keeps the provenance it captured when the reader changes step", async () => {
+  const workspace = fixture();
+  // The agent's log lives outside the Tour Workspace: a reader's own untracked
+  // files would be a local state of their own.
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0, entry: () => ({ command: process.execPath, args: [fake, log], cwd: workspace.root })
+  }] });
+  writeFileSync(path.join(workspace.root, "src", "a.ts"), "const alpha = 1;\nconst beta = 2;\nconst gamma = 302;\nconst delta = 4;\n");
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state: WebReaderState;
+    do { state = await stream.next(); } while (!state.conversation.agents.settled);
+    assert.equal(state.provenance, "Local changes");
+
+    await post(session, "/api/ask", { question: "Why?" });
+    do { state = await stream.next(); } while (!state.conversation.capturedProvenance);
+    const captured = state.conversation.capturedProvenance;
+    assert.match(captured ?? "", /^Context: Local changes, captured at /);
+
+    // The reader leaves the step: its own conversation starts empty.
+    await post(session, "/api/step", { index: 1 });
+    do { state = await stream.next(); } while (state.step?.index !== 1);
+    assert.equal(state.conversation.capturedProvenance, undefined);
+
+    // The workspace is committed while the reader is away, so the worktree is
+    // clean again: the conversation still shows the version it opened on, not
+    // the one a fresh capture would produce.
+    execFileSync("git", ["commit", "-qam", "committed while reading"], { cwd: workspace.root });
+    await post(session, "/api/step", { index: 0 });
+    do { state = await stream.next(); } while (state.step?.index !== 0);
+    assert.equal(state.provenance, "Current code");
+    assert.equal(state.conversation.capturedProvenance, captured);
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
 });

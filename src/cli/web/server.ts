@@ -5,16 +5,15 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { CodeTour } from "../../store";
-import {
-  displayedCodeProvenance,
-  type FrozenTourRefs
-} from "../../core/codeProvenance";
+import type { FrozenTourRefs } from "../../core/codeProvenance";
 import { renderMarkdownToHtml } from "../../player/markdown";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
 import { renderStepContextHtml } from "../stepContextHtml";
 import { describeDisplayedStep } from "../displayedStep";
 import { formatConnectionPlan } from "../connectionPlan";
-import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
+import {
+  freezeReadonlyTourRefs, resolveReadonlyStepContext, tourCodeProvenance
+} from "../stepContext";
 import { createWebReaderPage } from "./page";
 
 /**
@@ -170,7 +169,10 @@ class WebReader {
   private stepIndex = 0;
   private step: WebReaderStep | undefined;
   private displayedContext?: ReturnType<typeof resolveReadonlyStepContext>;
+  /** The shared label of the displayed Step, fixed when the Step is rendered. */
   private stepProvenance: string | undefined;
+  /** The shared label of the Tour's own version, for a Tour without a Step. */
+  private tourProvenance: string;
   private readonly clients = new Set<ServerResponse>();
   private pending: Promise<void> = Promise.resolve();
   private closed: Promise<void> | undefined;
@@ -189,6 +191,7 @@ class WebReader {
     // The Tour's refs are frozen when it opens, and again when the reader
     // switches Tours: the page never shows a commit the Tour did not declare.
     this.refs = freezeReadonlyTourRefs(options.root, options.tour);
+    this.tourProvenance = tourCodeProvenance(options.root, options.tour, this.refs);
     this.stopped = new Promise<void>(resolve => {
       this.finish = resolve;
     });
@@ -260,8 +263,7 @@ class WebReader {
         models,
         notice: this.notice
       },
-      provenance: this.stepProvenance ??
-        displayedCodeProvenance(this.tour, { refs: this.refs })
+      provenance: this.stepProvenance ?? this.tourProvenance
     };
     if (this.step) return { ...state, step: this.step };
     return { ...state, emptyMessage: "Tour has no steps." };
@@ -283,6 +285,7 @@ class WebReader {
     if (tour.id !== this.tour.id) {
       this.tour = tour;
       this.refs = freezeReadonlyTourRefs(this.options.root, tour);
+      this.tourProvenance = tourCodeProvenance(this.options.root, tour, this.refs);
       this.stepIndex = 0;
       this.step = undefined;
       this.displayedContext = undefined;
@@ -325,8 +328,11 @@ class WebReader {
     // every reading surface, never re-derived by this adapter.
     const described = describeDisplayedStep(step, this.stepIndex, context);
     this.displayedContext = context;
+    // The label is the shared derivation's, never rebuilt here: a Step that
+    // displays no code belongs to its Tour's frozen version, read from the
+    // state of the Tour Workspace as the render sees it.
     this.stepProvenance = context.provenance ??
-      displayedCodeProvenance(this.tour, { refs: this.refs });
+      tourCodeProvenance(this.options.root, this.tour, this.refs);
     this.step = {
       index: this.stepIndex,
       count: this.tour.steps.length,

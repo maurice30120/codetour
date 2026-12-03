@@ -418,12 +418,21 @@ export interface GitObjectMock {
 // a missing object behaves like Git's UnknownPath error. `delayMs` makes
 // repository calls observable-slow so tests can interleave with in-flight
 // step resolutions.
+export interface GitChangesMock {
+  workingTreeChanges?: string[];
+  indexChanges?: string[];
+  untrackedChanges?: string[];
+}
+
 export interface GitMockOptions {
   branch?: string;
   head?: string;
   commits?: string[];
   objects?: Record<string, GitObjectMock>;
   delayMs?: number;
+  // The worktree's pending changes, as the Git extension caches them: any
+  // non-empty list makes the Tour Workspace a local state.
+  changes?: GitChangesMock;
 }
 
 export interface HostOptions {
@@ -502,14 +511,24 @@ export function createVscodeHost(options: HostOptions = {}) {
     gitOptions?.delayMs
       ? new Promise(resolve => setTimeout(resolve, gitOptions.delayMs))
       : Promise.resolve();
+  // The worktree's pending changes are mutable at runtime so one test can move
+  // a single Tour Workspace between the clean and the modified state.
+  let gitChanges: GitChangesMock = { ...(gitOptions?.changes ?? {}) };
+  const changeList = (paths?: string[]) =>
+    (paths ?? []).map(path => ({ uri: Uri.file(path) }));
   const gitRepository = {
-    state: {
-      HEAD: {
-        type: 0,
-        name: gitOptions?.branch,
-        commit: gitOptions?.head
-      },
-      refs: []
+    get state() {
+      return {
+        HEAD: {
+          type: 0,
+          name: gitOptions?.branch,
+          commit: gitOptions?.head
+        },
+        refs: [],
+        workingTreeChanges: changeList(gitChanges.workingTreeChanges),
+        indexChanges: changeList(gitChanges.indexChanges),
+        untrackedChanges: changeList(gitChanges.untrackedChanges)
+      };
     },
     async getCommit(ref: string) {
       await gitDelay();
@@ -562,6 +581,12 @@ export function createVscodeHost(options: HostOptions = {}) {
   function setFileContent(path: string, text: string): void {
     files.set(path, text);
     files.set(rootUri.path + "/" + path.replace(/^\//, ""), text);
+  }
+
+  // Moves the mocked worktree between the clean and the modified state, so a
+  // test can prove what a reader labels from it.
+  function setGitChanges(next: GitChangesMock): void {
+    gitChanges = { ...next };
   }
 
   function getFilePath(uri: Uri): string {
@@ -1199,6 +1224,7 @@ export function createVscodeHost(options: HostOptions = {}) {
     statusBarItems: () => [...statusBarItems],
     visibleTextEditors,
     setFileContent,
+    setGitChanges,
     waitFor,
     liveThreads: () =>
       commentControllers.flatMap(controller =>

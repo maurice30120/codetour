@@ -5,7 +5,9 @@ import { mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from "node:
 import * as os from "node:os";
 import * as path from "node:path";
 import { buildStepChatContext } from "./stepChatSupport";
-import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "./stepContext";
+import {
+  freezeReadonlyTourRefs, resolveReadonlyStepContext, stepCodeProvenance, tourCodeProvenance
+} from "./stepContext";
 import type { CodeTour } from "../store";
 import {
   BINARY_NOT_DISPLAYABLE,
@@ -505,6 +507,55 @@ test("a step without a displayed diff inside a Changes Tour uses the ordinary fi
     assert.equal(context.kind, "code");
     assert.match(context.text || "", /shared header/);
     assert.match(context.source || "", /shared header/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the Tour Workspace's state labels the Tour, whatever its description says", () => {
+  const { root } = fixture();
+  try {
+    // One Tour Workspace, two Tours: the sentence the Tour Generator appends
+    // when it includes uncommitted changes, and the same Tour edited or
+    // translated by hand afterwards (ticket #407).
+    const generated: CodeTour = {
+      id: "generated", title: "Generated", steps: [],
+      description:
+        "Generated from the merge-base of `main` (`aaaaaaaa`) to `feature` (`bbbbbbbb`), " +
+        "including uncommitted changes (non-reproducible local state)."
+    };
+    const translated: CodeTour = {
+      id: "translated", title: "Translated", steps: [],
+      description: "Généré, modifications locales non reproductibles."
+    };
+    const step = { description: "Le fichier courant.", file: "src/new.ts", line: 1 };
+
+    // The fixture is committed: both Tours read the current code, and the
+    // generator's sentence does not turn that into a local state.
+    assert.equal(resolveReadonlyStepContext(root, generated, step).provenance, "Current code");
+    assert.equal(tourCodeProvenance(root, generated), "Current code");
+    assert.equal(tourCodeProvenance(root, translated), "Current code");
+
+    // CodeTour's own artifacts are not the user's code: a generated Tour left
+    // untracked under `.tours/` never makes the workspace modified.
+    mkdirSync(path.join(root, ".tours"));
+    writeFileSync(path.join(root, ".tours", "generated.tour"), "{}\n");
+    assert.equal(tourCodeProvenance(root, translated), "Current code");
+
+    // One uncommitted edit, and both Tours name it — the description that
+    // carries the sentence and the one that lost it alike.
+    writeFileSync(path.join(root, "src", "new.ts"), "const locallyEdited = 1;\n");
+    assert.equal(resolveReadonlyStepContext(root, generated, step).provenance, "Local changes");
+    assert.equal(resolveReadonlyStepContext(root, translated, step).provenance, "Local changes");
+    assert.equal(tourCodeProvenance(root, generated), "Local changes");
+    assert.equal(tourCodeProvenance(root, translated), "Local changes");
+
+    // A Tour that froze a ref still reads its snapshot: the worktree's state
+    // never overrides a version the Tour declared.
+    const frozen: CodeTour = { id: "frozen", title: "Frozen", ref: git(root, "rev-parse", "HEAD"), steps: [] };
+    assert.match(tourCodeProvenance(root, frozen), /^Snapshot [a-f0-9]{7}$/);
+    assert.equal(stepCodeProvenance(root, frozen, undefined, { kind: "none" }),
+      tourCodeProvenance(root, frozen));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
