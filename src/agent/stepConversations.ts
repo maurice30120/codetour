@@ -175,13 +175,24 @@ export class StepConversations {
   }
 
   /**
-   * True while any conversation's answer is still streaming: the reader's
-   * agent or model choice is refused until it settles, so no answer is ever
-   * interrupted by a change the reader did not ask for now.
+   * True while any conversation's answer is still streaming: the engine's one
+   * flow guard, which every surface consults through {@link agentChanged} and
+   * {@link selectModel} instead of reimplementing it.
    */
   hasAnswerInFlight(): boolean {
     for (const stored of this.conversations.values()) {
       if (stored.some(exchange => exchange.pending)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * True once any conversation of the reader holds an exchange: what a surface
+   * offers to clear, and the only thing clearing removes.
+   */
+  hasConversations(): boolean {
+    for (const stored of this.conversations.values()) {
+      if (stored.length > 0) return true;
     }
     return false;
   }
@@ -196,7 +207,6 @@ export class StepConversations {
     if (this.active === conversation) return;
     this.active = conversation;
     if (this.session !== undefined && this.sessionConversation !== conversation) {
-      this.interruptPending();
       this.release();
     }
   }
@@ -224,8 +234,14 @@ export class StepConversations {
    * Requests one model change from the agent that answers: the agent applies
    * it live and keeps the session. A value it refuses releases the session, so
    * the next question opens a fresh one that replays the choice (ADR 0042).
+   *
+   * A change asked while an answer streams is ignored: the engine owns this
+   * guard, so no surface can interrupt a response by changing the model.
    */
   async selectModel(value: string): Promise<void> {
+    if (this.hasAnswerInFlight()) {
+      return;
+    }
     await this.agents?.selectModel?.(value);
     const session = this.session;
     if (session && session.models()?.model !== value) {
@@ -241,9 +257,14 @@ export class StepConversations {
    * The reader chose another Agent Profile: the session it proved is released
    * and its history stays (ADR 0042). The next question opens a session of the
    * newly chosen agent, with the Step Context and the completed exchanges.
+   *
+   * A change asked while an answer streams is ignored: the engine owns this
+   * guard, so a reader's choice never interrupts a response (spec #383).
    */
   agentChanged(): void {
-    this.interruptPending();
+    if (this.hasAnswerInFlight()) {
+      return;
+    }
     this.release();
   }
 
@@ -449,10 +470,6 @@ export class StepConversations {
       return this.view(conversation);
     }
 
-    // The stopped answer keeps its streamed part, marked as interrupted.
-    exchange.pending = false;
-    exchange.interrupted = true;
-
     const session = this.session;
     // The session cancels its in-flight turn before its child is released.
     try {
@@ -460,6 +477,9 @@ export class StepConversations {
     } catch {
       // Stopping must never disturb the reader.
     }
+    // The release marks the stopped answer interrupted, once: it keeps its
+    // streamed part and the late completion of the cancelled answer is
+    // ignored.
     this.release();
 
     return this.view(conversation);
@@ -486,18 +506,6 @@ export class StepConversations {
     this.sessionConversation = undefined;
     this.epoch++;
     await session?.close().catch(() => undefined);
-  }
-
-  /** Marks the answer in flight as interrupted: the session is leaving it. */
-  private interruptPending(): void {
-    for (const stored of this.conversations.values()) {
-      for (const exchange of stored) {
-        if (exchange.pending) {
-          exchange.pending = false;
-          exchange.interrupted = true;
-        }
-      }
-    }
   }
 
   /**

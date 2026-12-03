@@ -443,17 +443,20 @@ class WebReader {
       }
       if (url.pathname === "/api/agent") {
         if (typeof body.name !== "string") throw new WebRequestError(400, "Agent required.");
-        if (!this.conversations.hasAnswerInFlight()) {
-          const before = this.controller.state().agents.find(agent => agent.selected)?.name;
-          this.controller.chooseAgent(body.name);
-          const after = this.controller.state().agents.find(agent => agent.selected)?.name;
-          if (before !== after) this.conversations.agentChanged();
-        }
+        // The engine owns the flow guard: a change asked while an answer
+        // streams is ignored there, so the server never reimplements the rule.
+        // Only a choice that really changed the Agent Profile releases the
+        // session that answers (ADR 0042).
+        const before = this.controller.state().agents.find(agent => agent.selected)?.name;
+        this.controller.chooseAgent(body.name);
+        const after = this.controller.state().agents.find(agent => agent.selected)?.name;
+        if (before !== after) this.conversations.agentChanged();
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/model") {
         if (typeof body.value !== "string") throw new WebRequestError(400, "Model required.");
-        if (!this.conversations.hasAnswerInFlight()) await this.track(this.conversations.selectModel(body.value));
+        // Same guard, held by the engine: no model change mid-answer.
+        await this.track(this.conversations.selectModel(body.value));
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
       if (url.pathname === "/api/connect") {

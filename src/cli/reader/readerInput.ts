@@ -35,6 +35,8 @@ export interface ReaderKeyState {
    */
   canSelectModel: boolean;
   canSelectAgent?: boolean;
+  /** Whether the reader holds conversations to clear; without them `c` stays terminal-owned. */
+  canClearConversations?: boolean;
   /**
    * Whether the model picker is up: it is modal, so it owns every unmodified
    * key until it closes (ticket #266).
@@ -54,6 +56,7 @@ export type ReaderKeyAction =
   | { type: "open-in-vscode" }
   | { type: "open-model-picker" }
   | { type: "open-agent-picker" }
+  | { type: "clear-conversations" }
   | { type: "refresh-agents" }
   | { type: "picker-move"; delta: number }
   | { type: "picker-accept" }
@@ -143,6 +146,12 @@ export function translateKey(state: ReaderKeyState, event: ReaderKeyEvent): Read
     // never a modified `m`.
     if (event.ctrl || event.meta || event.alt) return { type: "unhandled" };
     return { type: "open-model-picker" };
+  }
+  if (event.key === "c" && state.canClearConversations) {
+    // The unmodified `c` clears every conversation of the reader, exactly like
+    // the web reader's Clear button; a modified `c` stays the terminal's.
+    if (event.ctrl || event.meta || event.alt) return { type: "unhandled" };
+    return { type: "clear-conversations" };
   }
   if (event.key === "h" && state.canSelectAgent && !responding) {
     if (event.ctrl || event.meta || event.alt) return { type: "unhandled" };

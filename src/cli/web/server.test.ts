@@ -19,6 +19,36 @@ function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 }
 
+interface FakeAgentRecord {
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+/** The records a fake ACP agent wrote, empty while its log does not exist. */
+function recordsOf(logPath: string): FakeAgentRecord[] {
+  try {
+    return readFileSync(logPath, "utf8")
+      .split("\n")
+      .filter(line => line.trim().length > 0)
+      .map(line => JSON.parse(line) as FakeAgentRecord);
+  } catch {
+    return [];
+  }
+}
+
+/** True while the process of the last agent launch the log recorded runs. */
+function aliveAt(logPath: string): boolean {
+  const launches = recordsOf(logPath).filter(record => record.method === "agent-process");
+  const pid = (launches[launches.length - 1] as { pid?: number } | undefined)?.pid;
+  if (pid === undefined) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // A minimal, valid 1x1 PNG: the shared renderer only inlines PNG/JPEG bytes.
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -604,4 +634,51 @@ test("quit waits for a probe already in flight and refuses later commands", asyn
     assert.equal(stopped, false);
     release(); await retry; await server.stopped;
   } finally { release(); await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
+});
+
+test("a change of agent or model asked while an answer streams is ignored", {
+  timeout: 60_000
+}, async () => {
+  const workspace = fixture();
+  const copilotLog = path.join(workspace.root, "copilot.log");
+  const vibeLog = path.join(workspace.root, "vibe.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  // Copilot streams one chunk and keeps its turn open, so the answer is
+  // visibly in progress when the browser asks for another agent or model.
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [
+    { name: "Copilot", rank: 0, entry: (cwd: string) => ({ command: process.execPath, args: [fake, copilotLog, "slow"], cwd }) },
+    { name: "Vibe", rank: 1, entry: (cwd: string) => ({ command: process.execPath, args: [fake, vibeLog], cwd }) }
+  ] });
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state = await stream.next();
+    while (!state.conversation.agents.settled) state = await stream.next();
+
+    await post(session, "/api/ask", { question: "Why?" });
+    // The agent streamed its first chunk: the answer is really in flight when
+    // the browser asks for another agent and another model.
+    do { state = await stream.next(); } while (!state.conversation.exchanges[0]?.answer.includes("Working"));
+
+    // The engine owns the flow guard, so the two commands change nothing: the
+    // answer keeps streaming and the session answering it is untouched.
+    const agent = JSON.parse((await post(session, "/api/agent", { name: "Vibe" })).body) as WebReaderState;
+    assert.equal(agent.conversation.responding, true, "the answer still streams");
+    assert.equal(agent.conversation.agents.agents.find(entry => entry.selected)?.name, "Copilot");
+    const model = JSON.parse((await post(session, "/api/model", { value: "fast" })).body) as WebReaderState;
+    assert.equal(model.conversation.responding, true, "the answer still streams");
+    assert.equal(model.conversation.exchanges[0].interrupted, false, "the answer was not interrupted");
+    assert.equal(model.conversation.exchanges[0].pending, true, "the exchange is still streaming");
+    assert.deepEqual(
+      recordsOf(vibeLog).filter(record => record.method === "initialize"),
+      [],
+      "nothing of the other Agent Profile was started"
+    );
+    assert.equal(aliveAt(copilotLog), true, "the streaming session and its child process are untouched");
+    stream.close();
+  } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });

@@ -9,6 +9,7 @@ import { loadTour } from "../store/tourSchema";
 import { NarrationController } from "./narration/NarrationController";
 import type { NarrationEngine } from "./narration/SystemSpeech";
 import type { ConversationResponder } from "./reader/collaborators";
+import { TourStepConversation } from "./reader/conversation";
 import { createReader, type TourReader } from "./reader/reader";
 import { composeConversationResponder, composeTerminalReader } from "./terminal";
 import { createTerminalAgentController } from "./stepChatSupport";
@@ -107,6 +108,37 @@ interface FakeAgentLogRecord {
   method: string;
   params?: Record<string, unknown>;
   outcome?: string;
+}
+
+function logRecords(logPath: string): FakeAgentLogRecord[] {
+  try {
+    return readFileSync(logPath, "utf8")
+      .split("\n")
+      .filter(line => line.trim().length > 0)
+      .map(line => (JSON.parse(line) as FakeAgentLogRecord));
+  } catch {
+    return [];
+  }
+}
+
+/** True while the process of the last agent launch the log recorded runs. */
+function agentAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The message blocks the agent received, oldest first. */
+function promptBlocks(logPath: string): string[][] {
+  return logRecords(logPath)
+    .filter(record => record.method === "session/prompt")
+    .map(record => {
+      const params = record.params as { prompt: { text: string }[] };
+      return params.prompt.map(block => block.text);
+    });
 }
 
 function logMethods(logPath: string): string[] {
@@ -361,6 +393,111 @@ test("a terminal connection plan is displayed with its exact command and never r
   } finally {
     process.env.PATH = previousPath;
     await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("the terminal reader clears every conversation and releases its ACP session", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-clear-"));
+  const logPath = path.join(root, "agent.log");
+  const reader = composedReader(root, fakeAgentEnv(logPath));
+  try {
+    await reader.open();
+    await waitUntil(() => reader.getState().conversation.agent, "the probed agent");
+    await reader.ask("Why?");
+    assert.equal(reader.getState().conversation.exchanges.length, 1);
+    const launches = logMethods(logPath).filter(method => method === "initialize").length;
+    assert.equal(promptBlocks(logPath).length, 1);
+
+    // The command the web reader offers as a button: `c clear`.
+    assert.match(reader.getState().status.hints, /c clear/);
+    reader.pressKey({ key: "c" });
+
+    const cleared = reader.getState();
+    assert.deepEqual(cleared.conversation.exchanges, []);
+    assert.equal(cleared.conversation.responding, false);
+    assert.equal(cleared.conversation.capturedProvenance, undefined);
+    assert.doesNotMatch(cleared.status.hints, /c clear/);
+
+    // The active session and its child process are released: the next question
+    // starts a new one with the whole Step Context and no history.
+    await reader.ask("Fresh start?");
+    assert.ok(
+      logMethods(logPath).filter(method => method === "initialize").length > launches,
+      "a new ACP session answers the question after the clear"
+    );
+    const prompts = promptBlocks(logPath);
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts[1].length >= 2, "the new session is grounded in its Step Context");
+    assert.equal(prompts[1][prompts[1].length - 1], "Fresh start?");
+  } finally {
+    await reader.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("a change of agent or model asked while an answer streams is ignored", {
+  timeout: 60_000
+}, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-guard-"));
+  const copilotLog = path.join(root, "copilot.log");
+  const vibeLog = path.join(root, "vibe.log");
+  const controller = createTerminalAgentController(root, {
+    profiles: [
+      // Copilot streams one chunk and keeps its turn open: the answer is
+      // visibly in progress when the reader asks for another agent or model.
+      fakeProfile("Copilot", 0, root, copilotLog, "slow"),
+      fakeProfile("Vibe", 1, root, vibeLog)
+    ]
+  });
+  const responder = composeConversationResponder(controller, controller.openSession());
+  // The conversation the composition root wires into the reader.
+  const conversation = new TourStepConversation({
+    tour,
+    root,
+    responder,
+    resolveStepContext: () => ({ kind: "none" })
+  });
+  try {
+    await controller.open();
+    conversation.activate(0);
+    const asking = conversation.ask(0, "Why?");
+    asking.catch(() => undefined);
+    await waitUntil(
+      () => (logMethods(copilotLog).includes("session/prompt") ? true : undefined),
+      "the question to reach the agent"
+    );
+    const pid = logRecords(copilotLog)
+      .filter(record => record.method === "agent-process")
+      .map(record => (record as { pid?: number }).pid)
+      .pop();
+    assert.ok(pid !== undefined, "the answering agent process was launched");
+
+    // The engine owns the flow guard: the reader's two requests change nothing.
+    await conversation.selectAgent("Vibe");
+    await conversation.selectModel("fast");
+
+    assert.equal(conversation.isResponding(0), true, "the answer still streams");
+    assert.equal(
+      controller.state().agents.find(agent => agent.selected)?.name,
+      "Copilot",
+      "the answering Agent Profile is unchanged"
+    );
+    assert.ok(
+      !logMethods(vibeLog).includes("session/prompt"),
+      "the other Agent Profile never answered"
+    );
+    assert.deepEqual(logMethods(copilotLog).filter(method => method === "session/prompt").length, 1);
+    assert.equal(agentAlive(pid!), true, "the streaming session and its child process are untouched");
+
+    // The stop releases the session, so the composition leaves nothing behind.
+    conversation.stop(0);
+    assert.deepEqual(conversation.exchangesFor(0).map(exchange => exchange.interrupted), [true]);
+  } finally {
+    await conversation.dispose();
+    await controller.dispose();
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
