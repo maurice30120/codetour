@@ -1,6 +1,6 @@
 import { StepConversations } from "../../agent/stepConversations";
 import { createTerminalAgentController, buildStepChatContext } from "../stepChatSupport";
-import { messageOf, type AgentController, type AgentTerminalConnection } from "codetour-agent-management";
+import { messageOf, type AgentController } from "codetour-agent-management";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,6 +12,7 @@ import {
 import { renderMarkdownToHtml } from "../../player/markdown";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
 import { renderStepContextHtml } from "../stepContextHtml";
+import { formatConnectionPlan } from "../connectionPlan";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
 import { createWebReaderPage } from "./page";
 
@@ -459,7 +460,7 @@ class WebReader {
         const name = body.name;
         this.notice = undefined;
         const result = await this.track(this.probing.then(() =>
-          this.controller.connect(name, plan => { this.notice = terminalCommand(plan); })) );
+          this.controller.connect(name, plan => { this.notice = formatConnectionPlan(plan); })) );
         if (result.kind === "failed") this.notice = result.message;
         this.broadcast(); this.sendJson(response, 200, this.state()); return;
       }
@@ -569,23 +570,4 @@ export async function startWebReader(options: WebReaderOptions): Promise<WebRead
     stopped: reader.stopped,
     close: () => reader.close()
   };
-}
-
-function terminalCommand(plan: AgentTerminalConnection): string {
-  const words = [plan.command, ...plan.args];
-  const environment = Object.entries(plan.env);
-  if (process.platform === "win32") {
-    const quote = (word: string) => `'${word.replace(/'/g, "''")}'`;
-    const setup = environment.map(([name, value]) =>
-      `[Environment]::SetEnvironmentVariable(${quote(name)}, ${quote(value)})`
-    );
-    const command = [...setup, `& ${words.map(quote).join(" ")}`].join("; ");
-    return `To connect ${plan.label}, run in PowerShell: ${command}`;
-  }
-  const quote = (word: string) => /^[\w./:@%+=,-]+$/.test(word)
-    ? word
-    : `'${word.replace(/'/g, "'\\''")}'`;
-  const assignments = environment.map(([name, value]) => quote(`${name}=${value}`));
-  const command = [...(assignments.length ? ["env", ...assignments] : []), ...words.map(quote)];
-  return `To connect ${plan.label}, run: ${command.join(" ")}`;
 }
