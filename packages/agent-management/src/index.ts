@@ -15,6 +15,10 @@ export {
   type AcpModelValue
 } from "./acpModelOptions";
 
+// The two neutral facts the package, the core and the hosts share: how to read
+// a caught value's message, and what identifies a comparison.
+export { messageOf } from "./messageOf";
+
 export {
   StepChatAgentUnavailableError,
   type StepChatAgentIdentity,

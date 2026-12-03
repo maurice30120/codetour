@@ -1,3 +1,4 @@
+import { messageOf } from "codetour-agent-management";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
@@ -160,10 +161,6 @@ function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: Fro
 
 function sideAt(root: string, ref: string, file: string): StepContextDiffSide {
   return { present: true, text: requireStepText(file, snapshotContent(root, ref, file)) };
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function targetPath(root: string, step: CodeTourStep): string | undefined {

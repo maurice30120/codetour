@@ -4,6 +4,7 @@ import type { AskSession, TourStepContext } from "./acpSession";
 import { openAskSession } from "./acpSession";
 import type { AcpAgentProfile } from "./agentCatalogue";
 import type { AcpModelSelector, AcpModelValue } from "./acpModelOptions";
+import { messageOf } from "./messageOf";
 import {
   StepChatAgentUnavailableError,
   type StepChatAgentIdentity,
@@ -347,9 +348,6 @@ export function createAcpStepChatResponder(
   };
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Maps the resolver-captured step context onto the prompt context. An

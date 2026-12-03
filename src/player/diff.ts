@@ -8,6 +8,7 @@ import { CodeTour, CodeTourStep } from "../store";
 import { getFileUri } from "../utils";
 import { COMMIT_SHA } from "../core/codeProvenance";
 import { FILE_NOT_FOUND, requireStepText } from "../core/stepContextTarget";
+import { messageOf } from "codetour-agent-management";
 import { snapshotTarget } from "./stepCode";
 import { stepContextUnifiedDiff, type StepContextComparison } from "../core/stepContextDiff";
 
@@ -157,8 +158,4 @@ async function checkedSnapshotUri(file: Uri, ref: string): Promise<Uri> {
   if (target.kind !== "code") throw new Error(target.diagnostic ?? FILE_NOT_FOUND);
   await workspace.openTextDocument(uri, { encoding: "utf8" });
   return uri;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

@@ -1,6 +1,6 @@
 import { StepConversations } from "../../agent/stepConversations";
 import { createTerminalAgentController, buildStepChatContext } from "../stepChatSupport";
-import type { AgentController, AgentTerminalConnection } from "codetour-agent-management";
+import { messageOf, type AgentController, type AgentTerminalConnection } from "codetour-agent-management";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -556,10 +556,6 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
   } catch {
     throw new WebRequestError(400, "Invalid JSON body.");
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Starts the reader, with its first Step already rendered. */

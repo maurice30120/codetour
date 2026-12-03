@@ -7,7 +7,8 @@ import {
   type StepChatContext,
   type StepChatReference,
   type StepChatHistoryEntry,
-  type StepChatToolUse
+  type StepChatToolUse,
+  messageOf
 } from "codetour-agent-management";
 
 /**
@@ -416,7 +417,7 @@ export class StepConversations {
       // The failing exchange is settled below as a failure, not abandoned:
       // the release must not mark it interrupted.
       this.release(conversation);
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = messageOf(error);
       if (error instanceof StepChatAgentUnavailableError) {
         settle(
           `${reason} A new question will restart the agent; tour reading stays usable.`,

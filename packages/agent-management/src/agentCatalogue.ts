@@ -3,6 +3,7 @@ import { accessSync, constants } from "node:fs";
 import * as path from "node:path";
 import type { AcpAgentEntry } from "./acpAgentProcess";
 import { findModelSelector, type AcpModelValue } from "./acpModelOptions";
+import { messageOf } from "./messageOf";
 import { piAcpEntry } from "./piReadonlyLauncher";
 import { vibeAcpEntry } from "./vibeAcpEntry";
 
@@ -532,7 +533,7 @@ export class AgentSelection {
       return {
         availability: {
           state: "connection-error",
-          reason: error instanceof Error ? error.message : String(error)
+          reason: messageOf(error)
         }
       };
     }

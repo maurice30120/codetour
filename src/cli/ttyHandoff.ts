@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
+import { messageOf } from "codetour-agent-management";
 
 export interface TtySessionToken {
   readonly owner: string;
@@ -170,7 +171,7 @@ export async function handOffTtyToTourReader(
         resumed: true,
         reason:
           "The experimental reader could not be started in this terminal (" +
-          (spawnError instanceof Error ? spawnError.message : String(spawnError)) + ")."
+          messageOf(spawnError) + ")."
       });
     }
     spawned = true;
@@ -188,7 +189,7 @@ export async function handOffTtyToTourReader(
     if (childError !== null && childError !== undefined) {
       childInterruptReason =
         "The reader was interrupted in this terminal (" +
-        (childError instanceof Error ? childError.message : String(childError)) + ").";
+        messageOf(childError) + ").";
     }
   } catch (error) {
     return handoffResult(startedAt, {
@@ -201,7 +202,7 @@ export async function handOffTtyToTourReader(
       reason:
         childInterruptReason ??
         ("The experimental reader could not be started in this terminal (" +
-        (error instanceof Error ? error.message : String(error)) + ").")
+        messageOf(error) + ").")
     });
   } finally {
     // The safe return happens whatever the reader's outcome: success, a

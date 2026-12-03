@@ -1,7 +1,8 @@
 import type { OpenInVsCodeInvoker } from "../openInVscode";
-import type {
-  AcpModelValue,
-  StepChatAgentIdentity
+import {
+  messageOf,
+  type AcpModelValue,
+  type StepChatAgentIdentity
 } from "codetour-agent-management";
 import { displayedCodeProvenance, type FrozenTourRefs } from "../../core/codeProvenance";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
@@ -222,8 +223,7 @@ class TerminalReader implements TourReader {
         this.notify();
       },
       (error: unknown) => {
-        this.openWarning = "vscode: " +
-          (error instanceof Error ? error.message : String(error));
+        this.openWarning = "vscode: " + messageOf(error);
         this.notify();
       }
     );
@@ -644,7 +644,7 @@ class TerminalReader implements TourReader {
    */
   private async fatal(error: unknown): Promise<void> {
     this.fatalValue = {
-      message: error instanceof Error ? error.message : String(error),
+      message: messageOf(error),
       // The typed error's identity crosses the DOM-free boundary as its
       // name; the message stays verbatim for display (spec #93).
       name: error instanceof Error ? error.name : "Error"
@@ -795,7 +795,7 @@ class TerminalReader implements TourReader {
       },
       (error: unknown) => {
         if (this.picker !== picker) return;
-        picker.notice = error instanceof Error ? error.message : String(error);
+        picker.notice = messageOf(error);
         this.notify();
       }
     );
@@ -831,7 +831,7 @@ class TerminalReader implements TourReader {
           () => this.notify(),
           (error: unknown) => {
             this.modelWarning = {
-              message: "agent: " + (error instanceof Error ? error.message : String(error)),
+              message: "agent: " + messageOf(error),
               confirmed: this.conversation.announcedModel?.value
             };
             this.notify();
@@ -871,7 +871,7 @@ class TerminalReader implements TourReader {
       },
       (error: unknown) => {
         this.modelWarning = {
-          message: "model: " + (error instanceof Error ? error.message : String(error)),
+          message: "model: " + messageOf(error),
           confirmed: this.conversation.announcedModel?.value
         };
         this.notify();

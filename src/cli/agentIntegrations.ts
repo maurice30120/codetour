@@ -2,6 +2,7 @@ import { execFile, spawnSync } from "child_process";
 import { promises as fs, readdirSync, existsSync } from "fs";
 import * as os from "os";
 import * as path from "path";
+import { messageOf } from "codetour-agent-management";
 import { COPILOT_PLUGIN_FILES } from "./copilot-plugin.generated";
 import { PI_PLUGIN_FILES } from "./pi-plugin.generated";
 
@@ -449,7 +450,7 @@ const copilotIntegration: AgentIntegration = {
       }
       if (unrestored.length) {
         throw new Error(
-          `${error instanceof Error ? error.message : String(error)} ` +
+          `${messageOf(error)} ` +
           `The previous integration files could not be fully restored (${unrestored.join(", ")}); ` +
           "re-run 'codetour --install copilot' once the cause is fixed."
         );
@@ -576,7 +577,7 @@ async function readPiSettings(file: string): Promise<PiSettings> {
     // silently replaced by an empty configuration.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw new Error(
-      `Could not read ${file} (${error instanceof Error ? error.message : String(error)}). ` +
+      `Could not read ${file} (${messageOf(error)}). ` +
       "Fix its path or permissions and run the command again; the file was left untouched so no configured package is lost."
     );
   }
@@ -603,7 +604,7 @@ async function writePiSettings(file: string, settings: PiSettings): Promise<void
     await fs.writeFile(file, content, "utf8");
   } catch (error) {
     throw new Error(
-      `Could not write ${file} (${error instanceof Error ? error.message : String(error)}). ` +
+      `Could not write ${file} (${messageOf(error)}). ` +
       "Fix its path or permissions and run the command again."
     );
   }
@@ -722,7 +723,7 @@ const piIntegration: AgentIntegration = {
     } catch (error) {
       return {
         state: "incomplete" as const,
-        detail: error instanceof Error ? error.message : String(error),
+        detail: messageOf(error),
       };
     }
     if (states.every((file) => file.state === "missing") && !declared) {
@@ -982,10 +983,6 @@ function selectedIntegrations(id: string | string[] | undefined): AgentIntegrati
   if (id && id !== ALL_AGENTS) return [findAgentIntegration(id)];
   const disabled = disabledAgents();
   return agentIntegrations.filter((integration) => !disabled.has(integration.id));
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function reportOutcomes(outcomes: AgentOutcome[]): void {

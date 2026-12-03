@@ -1,3 +1,4 @@
+import { messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
 import { resolveTourSelection } from "../tourResolution";
 import { startWebReader } from "./server";
@@ -46,8 +47,7 @@ export async function runWebTour(options: RunWebTourOptions): Promise<void> {
     } catch (error) {
       // A missing or blocked browser launcher must not end the reading: the
       // URL above is the documented fallback.
-      console.error("CodeTour: could not open the default browser: " +
-        (error instanceof Error ? error.message : String(error)));
+      console.error("CodeTour: could not open the default browser: " + messageOf(error));
     }
   }
   const stop = () => void reader.close();
