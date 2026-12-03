@@ -160,6 +160,13 @@ export interface AgentController {
   /** The catalogue, its probed availability and whether anything can answer. */
   state(): AgentControllerState;
   /**
+   * The Model control's values and selection, read from what the probe
+   * established and what the reader chose — never from a session. A surface
+   * that paints its state must be able to announce the models without opening
+   * a conversation, so a plain read mutates nothing.
+   */
+  models(): AgentSessionModels | undefined;
+  /**
    * Observes every change of the controller's state — a probe that settled, the
    * reader's selection, a degraded profile, a confirmed model. Returns the
    * unsubscribe.
@@ -358,6 +365,10 @@ class LivingAgentController implements AgentController {
         this.selection.initialProbeSettled() &&
         this.selection.selectedProfile() === undefined
     };
+  }
+
+  models(): AgentSessionModels | undefined {
+    return modelsOf(this.selection, undefined);
   }
 
   onStateChanged(listener: (state: AgentControllerState) => void): () => void {

@@ -238,13 +238,10 @@ class WebReader {
   }
 
   state(): WebReaderState {
-    let models = this.conversations.models();
-    if (!models && this.controller.state().agents.some(agent => agent.selected)) {
-      // A lazy handle exposes the probe's model list without starting a process.
-      const handle = this.controller.openSession();
-      models = handle.models();
-      void handle.close();
-    }
+    // Reading the state mutates nothing: the model list the engine announces
+    // comes from the probe's state, never from a session opened and closed
+    // just to answer the read (ticket #411).
+    const models = this.conversations.models() ?? this.controller.models();
     const state: WebReaderState = {
       tours: this.options.tours.map(tour => ({
         id: tour.id,

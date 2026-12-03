@@ -447,6 +447,7 @@ test("questions stream to shared tabs and stop closes the session", async () => 
   let finish: ((answer: string) => void) | undefined;
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {},
     open: async () => {}, refresh: async () => {}, probeUnverified: async () => {},
     connect: async () => ({ kind: "ignored" }), chooseAgent: () => {},
@@ -485,11 +486,73 @@ test("questions stream to shared tabs and stop closes the session", async () => 
   }
 });
 
+test("reading the reader's state opens and closes no ACP session", async () => {
+  const workspace = fixture();
+  const opened: number[] = [];
+  const closed: number[] = [];
+  const models = { options: [{ value: "fast", name: "Fast" }], model: "fast" };
+  const controller: import("codetour-agent-management").AgentController = {
+    state: () => ({
+      agents: [{
+        name: "Fake", state: "available", selected: true, selectable: true, signIn: false
+      }],
+      settled: true,
+      unavailable: false
+    }),
+    // The engine's own read: what the probe established, without a session.
+    models: () => models,
+    onStateChanged: () => () => {}, open: async () => {}, refresh: async () => {},
+    probeUnverified: async () => {}, connect: async () => ({ kind: "ignored" }),
+    chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
+    openSession: () => {
+      // A session would answer a different model list: anything the page shows
+      // from here proves the read went through a conversation.
+      opened.push(1);
+      return {
+        identity: () => undefined,
+        models: () => ({ options: [{ value: "session", name: "Session" }], model: "session" }),
+        prompt: async () => "",
+        cancel: () => {},
+        close: async () => { closed.push(1); }
+      };
+    }
+  };
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const page = await get(session, "/");
+    assert.equal(page.status, 200);
+    const tours = await get(session, "/api/tours");
+    assert.equal(tours.status, 200);
+    const stream = openStateStream(session);
+    const first = await stream.next();
+    stream.close();
+    const switched = await post(session, "/api/step", { index: 1 });
+    assert.equal(switched.status, 200, switched.body);
+    const refreshed = openStateStream(session);
+    const second = await refreshed.next();
+    refreshed.close();
+
+    // The Model control comes from the engine's state, never from a session
+    // opened and closed to answer the read (ticket #411).
+    assert.equal(first.conversation.models?.model, "fast");
+    assert.equal(second.conversation.models?.model, "fast");
+    assert.deepEqual(opened, [], "reading the state opened an ACP session");
+    assert.deepEqual(closed, []);
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+  }
+});
+
 test("connect presents a terminal plan and retry re-probes", async () => {
   const workspace = fixture();
   let refreshes = 0;
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {}, open: async () => {}, probeUnverified: async () => {},
     refresh: async () => { refreshes++; },
     connect: async (_name, present) => {
@@ -576,6 +639,7 @@ test("a question uses the code displayed even if the worktree changes", async ()
   let received: import("codetour-agent-management").AgentSessionMessage | undefined;
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {}, open: async () => {}, refresh: async () => {},
     probeUnverified: async () => {}, connect: async () => ({ kind: "ignored" }),
     chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
@@ -619,6 +683,7 @@ test("quit waits for a probe already in flight and refuses later commands", asyn
   const pending = new Promise<void>(resolve => { release = resolve; });
   const controller: import("codetour-agent-management").AgentController = {
     state: () => ({ agents: [], settled: true, unavailable: false }),
+    models: () => undefined,
     onStateChanged: () => () => {}, open: async () => {}, probeUnverified: async () => {},
     refresh: async () => { entered(); await pending; }, connect: async () => ({ kind: "ignored" }),
     chooseAgent: () => {}, chooseModel: async () => {}, dispose: async () => {},
