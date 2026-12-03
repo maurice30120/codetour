@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
+} from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { get, openBrowserSession, openStateStream, post } from "../../test/webReaderClient";
+import { aliveAt, sessionClosed } from "../../test/fakeAgentJournal";
 
 // The built CLI, as `npm test` leaves it: the web reader is a process-level
 // contract, so these tests drive the real executable and its real HTTP/SSE
@@ -71,6 +74,12 @@ async function waitForUrl(running: Running): Promise<string> {
     await delay(20);
   }
   throw new Error("the reader never printed a URL: " + JSON.stringify(running.output()));
+}
+
+async function waitUntil(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + WAIT_MS;
+  while (!condition() && Date.now() < deadline) await delay(20);
+  if (!condition()) throw new Error(what);
 }
 
 async function waitForExit(running: Running): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
@@ -210,6 +219,48 @@ test("SIGINT, SIGTERM and SIGHUP stop the reader cleanly", {
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a signal stops the reader and closes the agent it was holding", {
+  skip: process.platform === "win32" ? "Windows has no POSIX signals" : false
+}, async () => {
+  const root = fixture();
+  // The agent's journal lives outside the Tour Workspace: it is the agent's
+  // state, and the reader's provenance must not see it.
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-cli-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const running = launch(root, ["Architecture", "--renderer", "web", "--no-open"], {
+    CODETOUR_ACP_COMMAND: process.execPath,
+    CODETOUR_ACP_ARGS: [fake, log, "session-close"].join(" ")
+  });
+  try {
+    const session = await openBrowserSession(await waitForUrl(running));
+    const stream = openStateStream(session);
+    await stream.next();
+    await post(session, "/api/ask", { question: "Why?" });
+    // Wait for the answer, as a reader would: the reader then holds an idle
+    // conversation, and the agent process answering it.
+    let answer;
+    do { answer = await stream.next(); }
+    while (!answer.conversation.exchanges[0]?.answer || answer.conversation.responding);
+    await waitUntil(() => aliveAt(log), "the question never reached the fake agent");
+
+    running.child.kill("SIGTERM");
+    const exit = await waitForExit(running);
+    assert.equal(exit.signal, null, "the signal killed the reader instead of stopping it");
+    assert.equal(exit.code, 0, running.output().stderr);
+    assert.match(running.output().stdout, /CodeTour: web reader stopped\./);
+    // The reader closed the conversation it held, and nothing it started
+    // outlives it.
+    await waitUntil(() => sessionClosed(log), "the reader never closed the session it held");
+    await waitUntil(() => !aliveAt(log), "an agent process outlived the reader");
+    stream.close();
+  } finally {
+    stopQuietly(running);
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
   }
 });
 

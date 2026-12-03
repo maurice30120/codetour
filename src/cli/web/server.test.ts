@@ -13,40 +13,11 @@ import {
   exchange, get, openBrowserSession, openStateStream, post,
   type WebReaderSession
 } from "../../test/webReaderClient";
+import { aliveAt, recordsOf, sessionClosed } from "../../test/fakeAgentJournal";
 import { startWebReader, type WebReaderServer, type WebReaderState } from "./server";
 
 function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-}
-
-interface FakeAgentRecord {
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-/** The records a fake ACP agent wrote, empty while its log does not exist. */
-function recordsOf(logPath: string): FakeAgentRecord[] {
-  try {
-    return readFileSync(logPath, "utf8")
-      .split("\n")
-      .filter(line => line.trim().length > 0)
-      .map(line => JSON.parse(line) as FakeAgentRecord);
-  } catch {
-    return [];
-  }
-}
-
-/** True while the process of the last agent launch the log recorded runs. */
-function aliveAt(logPath: string): boolean {
-  const launches = recordsOf(logPath).filter(record => record.method === "agent-process");
-  const pid = (launches[launches.length - 1] as { pid?: number } | undefined)?.pid;
-  if (pid === undefined) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // A minimal, valid 1x1 PNG: the shared renderer only inlines PNG/JPEG bytes.
@@ -930,6 +901,43 @@ test("HTTP questions reach the real ACP transport and isolate steps", async () =
   } finally { await server.close(); rmSync(workspace.root, { recursive: true, force: true }); }
 });
 
+
+test("Quit closes the conversation the reader held and its agent process", async () => {
+  const workspace = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  // The agent advertises `session/close`, so the journal records whether the
+  // reader closed its conversation or merely let the process die with it.
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0,
+    entry: () => ({ command: process.execPath, args: [fake, log, "session-close"], cwd: workspace.root })
+  }] });
+  const server = await startWebReader({
+    root: workspace.root, tours: [workspace.project], tour: workspace.project, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state: WebReaderState;
+    do { state = await stream.next(); } while (!state.conversation.agents.settled);
+    await post(session, "/api/ask", { question: "Why?" });
+    let answer: WebReaderState;
+    do { answer = await stream.next(); }
+    while (!answer.conversation.exchanges[0]?.answer || answer.conversation.responding);
+    await waitUntil(() => aliveAt(log), "no agent process answers the question");
+
+    assert.equal((await post(session, "/api/quit", {})).status, 200);
+    await server.stopped;
+    await waitUntil(() => sessionClosed(log), "the reader never closed the session it held");
+    await waitUntil(() => !aliveAt(log), "an agent process outlived the reader");
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
 
 test("connect invokes the fake agent's managed authentication", async () => {
   const workspace = fixture();
