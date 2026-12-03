@@ -12,6 +12,7 @@ import {
 import { renderMarkdownToHtml } from "../../player/markdown";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
 import { renderStepContextHtml } from "../stepContextHtml";
+import { describeDisplayedStep } from "../displayedStep";
 import { formatConnectionPlan } from "../connectionPlan";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
 import { createWebReaderPage } from "./page";
@@ -320,20 +321,20 @@ class WebReader {
       await renderStepDescriptionMarkdown(this.options.root, step.description || "")
     );
     const context = resolveReadonlyStepContext(this.options.root, this.tour, step, this.refs);
-    const target = step.file || step.uri || step.directory || step.view || "";
-    const line = context.anchorLine ?? step.line;
-    const note = context.kind === "code" ? context.diagnostic : context.note;
+    // The target, the fallback title and the note are decided once for
+    // every reading surface, never re-derived by this adapter.
+    const described = describeDisplayedStep(step, this.stepIndex, context);
     this.displayedContext = context;
     this.stepProvenance = context.provenance ??
       displayedCodeProvenance(this.tour, { refs: this.refs });
     this.step = {
       index: this.stepIndex,
       count: this.tour.steps.length,
-      title: step.title || "Step " + (this.stepIndex + 1),
-      anchor: target ? target + (line ? ":" + line : "") : "",
+      title: described.title,
+      anchor: described.target,
       descriptionHtml,
       sourceHtml: renderStepContextHtml(context),
-      ...(note ? { note } : {})
+      ...(described.note ? { note: described.note } : {})
     };
   }
 

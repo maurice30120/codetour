@@ -313,6 +313,36 @@ test("a Step without a title falls back to its number and its anchor carries the
   assert.equal(state.anchor.diff, true);
 });
 
+test("a Step reduced to a directory displays the folder as its target", async () => {
+  const { reader, descriptions } = harness(
+    [{ description: "The source folder.", directory: "src" }],
+    { context: () => ({ kind: "directory", label: "src" }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  const state = reader.getState();
+  // The target, the fallback title and the note come from the one shared
+  // description module the web server reads too.
+  assert.equal(state.anchor.target, "src");
+  assert.equal(state.stepTitle, "Step 1");
+  assert.equal(state.note, undefined);
+});
+
+test("a Step reduced to a view displays the view and its VS Code-only note", async () => {
+  const { reader, descriptions } = harness(
+    [{ description: "The explorer.", view: "explorer" }],
+    { context: () => ({ kind: "none", label: "explorer", note: VSCODE_ONLY_NOTE }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  const state = reader.getState();
+  assert.equal(state.anchor.target, "explorer");
+  assert.equal(state.stepTitle, "Step 1");
+  assert.equal(state.note, VSCODE_ONLY_NOTE);
+});
+
 test("a code Step context becomes the source section with its label stripped", async () => {
   const { reader, descriptions } = harness([{ description: "Hello", file: "src/a.ts" }], {
     context: () => ({ kind: "code", label: "src/a.ts (irrelevant)", text: "one\ntwo" })
