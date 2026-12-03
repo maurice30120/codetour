@@ -295,8 +295,9 @@ function openAuthTerminal(
 /**
  * Makes the reader's chosen Agent Profile answer this panel: the conversation
  * releases the current agent and the next question opens a new session, so the
- * step history stays. A profile the reader cannot pick and a choice made while
- * an answer streams are both ignored.
+ * step history stays. A profile the reader cannot pick is ignored, and a
+ * choice made while an answer streams is ignored by the engine's one flow
+ * guard — this host never reimplements that rule (spec #383, #409).
  */
 export function chooseStepChatAgent(name: string): void {
   controller?.chooseAgent(name);
@@ -309,7 +310,8 @@ export function chooseStepChatAgent(name: string): void {
  * Remembers the reader's model for the Agent Profile that answers: replayed on
  * every new session of that profile and applied live on an open one, where
  * only the agent's confirmation makes it effective. A change asked while an
- * answer streams is ignored, exactly like a change of agent.
+ * answer streams is ignored by the engine's one flow guard, exactly like a
+ * change of agent.
  */
 export async function chooseStepChatModel(value: string): Promise<void> {
   // A value the agent refuses releases the session: the next question opens

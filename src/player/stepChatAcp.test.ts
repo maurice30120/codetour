@@ -162,6 +162,22 @@ function readLog(logPath: string): FakeAgentLogRecord[] {
   }
 }
 
+/** True while the process a fake agent launch recorded is still running. */
+function agentAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The process of the last agent launch the fake agent logged. */
+function launchedPid(logPath: string): number | undefined {
+  const launches = readLog(logPath).filter(record => record.method === "agent-process");
+  return launches.length ? (launches[launches.length - 1] as { pid?: number }).pid : undefined;
+}
+
 async function waitForLog(
   logPath: string,
   predicate: (records: FakeAgentLogRecord[]) => boolean
@@ -1722,6 +1738,106 @@ test("the selector follows the agent that answered, and choosing the failed one 
       promptCount(readLog(vibe.logPath)),
       1,
       "the agent that answered is never asked again after the reader changed agent"
+    );
+  } finally {
+    setStepChatAgentController(undefined);
+    chatPanel().dispose();
+    await copilot.cleanup();
+    await vibe.cleanup();
+    agents.selection.dispose();
+  }
+});
+
+test("a change of agent asked while an answer streams is ignored", async () => {
+  resetChatState();
+  const copilot = createAgentWorkspace();
+  const vibe = createAgentWorkspace();
+  // Copilot streams one chunk and keeps its turn open: the answer is visibly
+  // in progress while the reader asks for another agent.
+  const agents = registerAgentChoice(copilot, vibe, "slow");
+  try {
+    registerPlayerModule(host.extensionContext);
+    await startTour();
+
+    chatPanel().receive({ type: "askQuestion", question: "Qui répond ?" });
+    await host.waitFor(() =>
+      stepChatUpdates().some(
+        update => update.responding === true && update.exchanges[0]?.answerHtml?.includes("Working")
+      )
+    );
+    const pid = launchedPid(copilot.logPath);
+    assert.ok(pid !== undefined && agentAlive(pid), "the answering agent process runs");
+
+    const before = stepChatUpdates().length;
+    chatPanel().receive({ type: "chooseAgent", agent: "Vibe" });
+    // The reader's choice is a request to the engine, which owns the guard: it
+    // is ignored while an answer streams, so nothing is interrupted and no
+    // session is released (spec #383, #409). A catalogue refresh repaints the
+    // conversation without the reader having asked for anything else.
+    chatPanel().receive({ type: "refreshAgents" });
+    await host.waitFor(() => stepChatUpdates().length > before);
+    // A request the engine refused releases nothing: give the release a chance
+    // to happen before asserting it never did.
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    const streaming = lastChatUpdate();
+    assert.equal(streaming.agent?.agent, "Copilot", "the answering agent is unchanged");
+    assert.equal(streaming.agent?.effective, true, "its session still answers");
+    assert.equal(streaming.exchanges[0].pending, true, "the answer still streams");
+    assert.equal(streaming.exchanges[0].interrupted, undefined, "the answer was not interrupted");
+    assert.equal(agentAlive(pid), true, "the session and its child process are untouched");
+    assert.deepEqual(
+      readLog(vibe.logPath).filter(record => record.method === "initialize"),
+      [],
+      "nothing of the other Agent Profile was started"
+    );
+  } finally {
+    setStepChatAgentController(undefined);
+    chatPanel().dispose();
+    await copilot.cleanup();
+    await vibe.cleanup();
+    agents.selection.dispose();
+  }
+});
+
+test("a change of model asked while an answer streams is ignored", async () => {
+  resetChatState();
+  const copilot = createAgentWorkspace();
+  const vibe = createAgentWorkspace();
+  const agents = registerAgentChoice(copilot, vibe, "slow");
+  try {
+    registerPlayerModule(host.extensionContext);
+    await startTour();
+
+    chatPanel().receive({ type: "askQuestion", question: "Quel modèle ?" });
+    await host.waitFor(() =>
+      stepChatUpdates().some(
+        update => update.responding === true && update.exchanges[0]?.answerHtml?.includes("Working")
+      )
+    );
+    const pid = launchedPid(copilot.logPath);
+    assert.ok(pid !== undefined && agentAlive(pid), "the answering agent process runs");
+
+    // The reader asks for another model mid-answer. The engine owns the guard,
+    // so the request never reaches the agent and never releases the session it
+    // is answering on (spec #383, #409).
+    const before = stepChatUpdates().length;
+    chatPanel().receive({ type: "chooseModel", model: "fast" });
+    chatPanel().receive({ type: "refreshAgents" });
+    await host.waitFor(() => stepChatUpdates().length > before);
+    // A request the engine refused starts nothing and closes nothing: give the
+    // release a chance to happen before asserting it never did.
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    const streaming = lastChatUpdate();
+    assert.equal(streaming.responding, true, "the answer still streams");
+    assert.equal(streaming.exchanges[0].pending, true);
+    assert.equal(streaming.exchanges[0].interrupted, undefined, "the answer was not interrupted");
+    assert.equal(agentAlive(pid), true, "the streaming session and its child process are untouched");
+    assert.equal(
+      readLog(copilot.logPath).filter(record => record.method === "initialize").length,
+      1,
+      "no replacement session answers"
     );
   } finally {
     setStepChatAgentController(undefined);
