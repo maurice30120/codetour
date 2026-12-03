@@ -1,7 +1,9 @@
 import { FileType, Uri, window, workspace } from "vscode";
 import { realpath } from "node:fs/promises";
 import * as path from "node:path";
-import { codeUnavailable, COMMIT_SHA, type FrozenTourRefs } from "../core/codeProvenance";
+import {
+  codeUnavailable, COMMIT_SHA, type FrozenTourRefs, type TourWorkspaceState
+} from "../core/codeProvenance";
 import {
   classifyStepContextTarget, FILE_NOT_FOUND, requireStepText, STEP_CONTEXT_MAX_BYTES,
   type StepContextTargetResolution
@@ -58,6 +60,26 @@ export function readingTourOf(tour: CodeTour, refs: FrozenTourRefs): CodeTour {
     ref: refs.ref ?? refs.unavailableRef,
     baseRef: refs.baseRef ?? refs.unavailableBaseRef
   };
+}
+
+/**
+ * The Tour Workspace's state, as the Code Provenance derivation reads it: a
+ * worktree with staged, unstaged or untracked changes is a local state Git
+ * cannot reproduce, so that — not `HEAD` — is the version the reader displays.
+ * Read synchronously from the Git extension's cached repository state: opening
+ * a Step pays no round-trip, and a workspace Git does not serve is never
+ * claimed to be modified (ADR 0043).
+ */
+export function tourWorkspaceState(root?: Uri): TourWorkspaceState {
+  try {
+    const state = root ? api?.getRepository(root)?.state : undefined;
+    const localChanges = Boolean(state) && [
+      state?.workingTreeChanges, state?.indexChanges, state?.untrackedChanges
+    ].some(changes => (changes?.length ?? 0) > 0);
+    return { localChanges };
+  } catch {
+    return {};
+  }
 }
 
 export async function classifyFileUri(

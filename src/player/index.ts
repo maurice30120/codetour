@@ -26,7 +26,8 @@ import { CONTENT_URI, SMALL_ICON_URL } from "../constants";
 import { classifyStepContextTarget, FILE_NOT_FOUND } from "../core/stepContextTarget";
 import { codeUnavailable, displayedCodeProvenance } from "../core/codeProvenance";
 import {
-  freezeTourRefs, pendingRefs, readingTourOf, resolveEditorTarget, visibleDocument
+  freezeTourRefs, pendingRefs, readingTourOf, resolveEditorTarget, tourWorkspaceState,
+  visibleDocument
 } from "./stepCode";
 import { resolveStepAnchor } from "../core/stepContextWindow";
 import { CodeTour, CodeTourStep, store } from "../store";
@@ -383,7 +384,7 @@ async function renderCurrentStep() {
     : refs.unavailableBaseRef || refs.unavailableRef;
   active.codeProvenance = unavailableFile
     ? codeUnavailable(inaccessible)
-    : displayedCodeProvenance(tour, {
+    : displayedCodeProvenance(tourWorkspaceState(workspaceRoot), {
         comparison: diff ? { baseRef: tour.baseRef!, ref: tour.ref! } : undefined,
         embedded: step.contents !== undefined,
         snapshotRef: !diff && step.display !== "diff" && file?.uri?.scheme === "git"
