@@ -11,7 +11,7 @@ import {
 } from "../core/stepContextDiff";
 import {
   codeUnavailable, COMMIT_SHA, comparisonProvenance, displayedCodeProvenance,
-  type FrozenTourRefs
+  type FrozenTourRefs, type TourWorkspaceState
 } from "../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../store";
 import { resolveStepAnchor, sourceLineCount } from "../core/stepContextWindow";
@@ -43,6 +43,51 @@ export interface ReadonlyStepContext {
   // The Code Provenance of the displayed text; the label belongs to #390.
   provenance?: string;
   readFile?: (absolutePath: string) => Promise<string>;
+}
+
+/**
+ * The state of the Tour Workspace, as the Code Provenance derivation reads it:
+ * staged, unstaged and untracked changes make the worktree a local state Git
+ * cannot reproduce. CodeTour's own artifacts under `.tours/` are not the user's
+ * code, so a workspace that only generated Tours stays clean. A directory Git
+ * cannot answer for is never claimed to be modified.
+ */
+export function tourWorkspaceState(root: string): TourWorkspaceState {
+  try {
+    const status = git(root, [
+      "status", "--porcelain=v1", "--untracked-files=normal", "--", ".", ":(exclude).tours"
+    ]);
+    return { localChanges: status.trim().length > 0 };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The Code Provenance of a Tour whose displayed Step carries no code of its
+ * own: the Tour's frozen refs, or the state of its Tour Workspace. The terminal
+ * reader and the web server share it, so neither builds the label itself.
+ */
+export function tourCodeProvenance(
+  root: string,
+  tour: CodeTour,
+  refs: FrozenTourRefs = freezeReadonlyTourRefs(root, tour)
+): string {
+  return displayedCodeProvenance(tourWorkspaceState(root), { refs });
+}
+
+/**
+ * The Code Provenance a reader shows for one resolved Step: the label the
+ * shared resolution carries, and the Tour's own version when the Step displays
+ * no code at all.
+ */
+export function stepCodeProvenance(
+  root: string,
+  tour: CodeTour,
+  refs: FrozenTourRefs | undefined,
+  context: ReadonlyStepContext
+): string {
+  return context.provenance ?? tourCodeProvenance(root, tour, refs);
 }
 
 const CONTEXT_LINES = 5;
@@ -235,7 +280,7 @@ export function resolveReadonlyStepContext(
   }
   const provenance = context.kind === "unavailable"
     ? context.provenance ?? codeUnavailable(inaccessible)
-    : context.provenance ?? displayedCodeProvenance(tour, {
+    : context.provenance ?? displayedCodeProvenance(tourWorkspaceState(root), {
         embedded: step.contents !== undefined, snapshotRef: snapshot, refs
       });
   return {

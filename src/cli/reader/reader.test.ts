@@ -1,4 +1,8 @@
 import * as assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type {
@@ -196,13 +200,14 @@ function harness(
     columns?: number;
     rows?: number;
     tour?: Partial<CodeTour>;
+    root?: string;
   } = {}
 ): Harness {
   const speech = new FakeSpeechEngine();
   const descriptions = new FakeDescriptionRenderer();
   const reader = createReader({
     tour: tourWith(steps, options.tour),
-    root: "/workspace",
+    root: options.root ?? "/workspace",
     // The engine seam, composed as the entry point composes it (spec #93).
     speech: new NarrationController({ engine: speech }),
     descriptionRenderer: descriptions.render,
@@ -1879,4 +1884,55 @@ test("the panel and the status line follow the effective agent once the handshak
     effective: true
   });
   assert.deepEqual(state.status.rightSegments, ["VOICE OFF", "copilot · gpt-5 (effective)"]);
+});
+
+test("the reader labels the Tour Workspace, not the Tour's description", async () => {
+  // A real Tour Workspace, so the state the label comes from is Git's.
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-reader-provenance-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    writeFileSync(path.join(root, "a.ts"), "export const a = 1;\n");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+
+    // The two descriptions that used to disagree: the sentence the Tour
+    // Generator appends when it includes uncommitted changes, and the same
+    // Tour translated by hand.
+    const generated = {
+      description:
+        "Generated from the merge-base of `main` (`aaaaaaaa`) to `feature` (`bbbbbbbb`), " +
+        "including uncommitted changes (non-reproducible local state)."
+    };
+    const translated = { description: "Généré, modifications locales non reproductibles." };
+    for (const tour of [generated, translated]) {
+      const { reader, descriptions } = harness(
+        [
+          { title: "Folder", description: "Le dossier.", directory: "src" },
+          { title: "Folder again", description: "Encore.", directory: "src" }
+        ],
+        { root, tour }
+      );
+      const opening = reader.open();
+      descriptions.commit(0, "<p>le dossier</p>");
+      await opening;
+      // The worktree is committed: the reader names the current code, and the
+      // generator's sentence does not turn that into a local state.
+      assert.equal(reader.getState().codeProvenance, "Current code");
+
+      // One uncommitted edit, and the reader names the local state it reads.
+      writeFileSync(path.join(root, "a.ts"), "export const a = 2;\n");
+      reader.navigateTo(1);
+      descriptions.commit(1, "<p>encore</p>");
+      await flush();
+      assert.equal(reader.getState().codeProvenance, "Local changes");
+      git("checkout", "--", "a.ts");
+      await reader.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
