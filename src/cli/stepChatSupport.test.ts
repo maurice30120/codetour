@@ -7,9 +7,9 @@ import { createAcpStepChatResponder } from "codetour-agent-management";
 import {
   BINARY_NOT_DISPLAYABLE,
   FILE_NOT_FOUND,
-  STEP_CONTEXT_MAX_BYTES,
   VSCODE_ONLY_NOTE
 } from "../core/stepContextTarget";
+import { STEP_CONTEXT_MAX_BYTES } from "../core/stepContextWindow";
 import { resolveReadonlyStepContext } from "./stepContext";
 import {
   buildStepChatContext,

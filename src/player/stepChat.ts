@@ -1,11 +1,14 @@
 import { Uri, window } from "vscode";
 import * as path from "node:path";
-import { ActiveTour, CodeTourStep } from "../store";
+import { ActiveTour, CodeTour, CodeTourStep } from "../store";
 import { getFileUri } from "../utils";
-import { codeUnavailable, displayedCodeProvenance } from "../core/codeProvenance";
 import {
-  freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf, resolveEditorTarget,
-  tourWorkspaceState, visibleDocument
+  displayedCodeProvenance, type FrozenTourRefs
+} from "../core/codeProvenance";
+import { resolveStepContextOf, type DisplayedStepTarget } from "../core/stepContextResolution";
+import {
+  displayedDocument, freezeTourRefs, pendingRefs, readReferenceFile, readingTourOf,
+  resolveEditorTarget, tourWorkspaceState
 } from "./stepCode";
 import {
   type AcpModelValue,
@@ -19,7 +22,6 @@ import {
   type StepConversationView
 } from "../agent/stepConversations";
 import { comparisonUnavailable } from "../core/stepContextDiff";
-import { sourceLineCount, stepContextWindow } from "../core/stepContextWindow";
 import { classifyStepContextTarget, FILE_NOT_FOUND } from "../core/stepContextTarget";
 import { comparisonOf, getStepDiff, getStepDiffPath } from "./diff";
 import {
@@ -498,7 +500,82 @@ function interruptedAnswerHtml(streamedAnswer: string): string {
   return `${streamedAnswer}<p class="step-chat-interrupted" role="status">Answer interrupted.</p>`;
 }
 
-/** Captures the displayed target and the file view ACP will use for this conversation. */
+/**
+ * What the reader displays of the Step's target, resolved before any context
+ * is built: the complete comparison of a diff Step, or the shared
+ * classification of the document the reader holds — the editor that shows it,
+ * else any open document, else the text the target was read as (#408).
+ *
+ * A target that is really gone, a comparison the commits do not hold and a
+ * document the host could not open all keep their explicit diagnostic here, so
+ * the resolution below never has to guess and never substitutes another file.
+ */
+async function displayedStepTargetOf(
+  active: ActiveTour,
+  step: CodeTourStep,
+  tour: CodeTour,
+  refs: FrozenTourRefs,
+  rendered: ActiveTour["renderedSource"] | undefined
+): Promise<DisplayedStepTarget> {
+  const diff = await getStepDiff(step, tour, active.workspaceRoot);
+  if (diff.kind !== "none") {
+    const comparison = comparisonOf(step, tour);
+    const label = getStepDiffPath(step);
+    if (diff.kind === "diff" && !rendered?.diagnostic) {
+      return { kind: "comparison", comparison, diff: diff.diff.text, label };
+    }
+    return {
+      kind: "comparison-unavailable",
+      comparison,
+      label,
+      diagnostic: diff.kind === "unavailable"
+        ? comparisonUnavailable(comparison, diff.reason)
+        : rendered?.diagnostic ?? FILE_NOT_FOUND
+    };
+  }
+  if (!step.file && !step.uri && step.contents === undefined) {
+    return { kind: "target", classification: classifyStepContextTarget(step) };
+  }
+  const resolved = await resolveEditorTarget(step, active.workspaceRoot, refs);
+  const uri = rendered?.uri ?? resolved.uri;
+  const document = uri && displayedDocument(uri);
+  const displayed = document?.getText() ?? resolved.target.text;
+  return {
+    kind: "target",
+    classification: classifyStepContextTarget(
+      step,
+      displayed === undefined ? undefined : { read: () => displayed }
+    ),
+    diagnostic: rendered?.diagnostic ?? resolved.target.diagnostic
+  };
+}
+
+/** The absolute path of the file a Step declares, when it declares one. */
+function declaredFilePath(step: CodeTourStep, root: Uri | undefined): string | undefined {
+  if (step.display === "diff" || step.contents !== undefined) return undefined;
+  if (step.file && !step.uri) {
+    const file = root && getFileUri(step.file, root);
+    return file?.scheme === "file" ? file.fsPath : undefined;
+  }
+  if (!step.uri) return undefined;
+  try {
+    const declared = Uri.parse(step.uri);
+    return declared.scheme === "file" ? declared.fsPath : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Captures the Step Context of the displayed Step and the file view the ACP
+ * session reads it through.
+ *
+ * What the reader displays is resolved here; what the agent receives, and the
+ * version that context names, are decided once by the shared resolution of
+ * `core/stepContextResolution.ts`, so the host supplies a target and never
+ * decides a case itself (#388). The file view serves the captured buffer, or
+ * the frozen commit the reading belongs to.
+ */
 async function captureStepContext(active: ActiveTour): Promise<CapturedStepContext> {
   const frozen = active.frozenRefs ?? freezeTourRefs(active.tour, active.workspaceRoot);
   const refs = pendingRefs(frozen) ? await frozen : frozen;
@@ -508,77 +585,33 @@ async function captureStepContext(active: ActiveTour): Promise<CapturedStepConte
   // a sentence of the Tour's description (#407).
   const workspace = tourWorkspaceState(active.workspaceRoot);
   const step = tour.steps[active.step];
-  const description = step?.description ?? "";
-  const rendered = active.renderedSource?.step === active.step ? active.renderedSource : undefined;
-  let provenance = displayedCodeProvenance(workspace, { refs });
-  let context: StepChatContext = { available: false, description };
-  let targetPath: string | undefined;
-  let source: string | undefined;
-  let ref: string | undefined;
-  let inaccessible: string | undefined;
-
-  if (step) {
-    const diff = await getStepDiff(step, tour, active.workspaceRoot);
-    if (diff.kind !== "none") {
-      const comparison = comparisonOf(step, tour);
-      const label = getStepDiffPath(step);
-      ref = refs.ref;
-      if (diff.kind === "diff" && !rendered?.diagnostic) {
-        provenance = displayedCodeProvenance(workspace, { comparison, refs });
-        context = { available: true, path: label, diff: { ...comparison, text: diff.diff.text }, description };
-      } else {
-        inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
-        provenance = codeUnavailable(inaccessible);
-        context = {
-          available: false, path: label, description, comparison,
-          diagnostic: diff.kind === "unavailable"
-            ? comparisonUnavailable(comparison, diff.reason)
-            : rendered?.diagnostic
-        };
+  if (!step) {
+    return {
+      context: { available: false, description: "" },
+      reference: {
+        provenance: displayedCodeProvenance(workspace, { refs }),
+        readFile: target => readReferenceFile(active.workspaceRoot, target)
       }
-    } else if (step.file || step.uri || step.contents !== undefined) {
-      const resolved = rendered ? undefined : await resolveEditorTarget(step, active.workspaceRoot, refs);
-      const uri = rendered?.uri ?? resolved?.uri;
-      const diagnostic = rendered?.diagnostic ?? resolved?.target.diagnostic;
-      const document = uri && visibleDocument(uri);
-      source = document?.getText();
-      context = diagnostic
-        ? { available: false, path: step.file || step.uri, description, diagnostic }
-        : displayedStepContext(step, description, source);
-      if (step.file && !step.uri && active.workspaceRoot) {
-        const file = getFileUri(step.file, active.workspaceRoot);
-        if (file.scheme === "file") targetPath = file.fsPath;
-      } else if (step.uri) {
-        const declared = Uri.parse(step.uri);
-        if (declared.scheme === "file") targetPath = declared.fsPath;
-      }
-      if (targetPath && step.contents === undefined && step.display !== "diff") {
-        ref = refs.ref;
-        inaccessible = refs.unavailableRef;
-      }
-      provenance = !context.available && context.diagnostic
-        ? codeUnavailable(inaccessible)
-        : displayedCodeProvenance(workspace, {
-            embedded: step.contents !== undefined, snapshotRef: ref, refs
-          });
-    } else if (step.directory) {
-      context = { available: false, path: step.directory, description };
-    }
+    };
   }
-
+  const rendered = active.renderedSource?.step === active.step ? active.renderedSource : undefined;
+  const target = await displayedStepTargetOf(active, step, tour, refs, rendered);
+  const resolved = resolveStepContextOf(step, target, { refs, workspace });
+  const targetPath = declaredFilePath(step, active.workspaceRoot);
+  const { context, provenance, reference } = resolved;
   return {
     context,
     reference: {
       provenance,
-      async readFile(target) {
-        if (inaccessible || ("comparison" in context && !context.available)) {
+      async readFile(file) {
+        if (reference.inaccessible || ("comparison" in context && !context.available)) {
           throw new Error("diagnostic" in context ? context.diagnostic ?? provenance : provenance);
         }
-        if (targetPath && path.relative(targetPath, target) === "") {
-          if (context.available && source !== undefined) return source;
+        if (targetPath && path.relative(targetPath, file) === "") {
+          if (context.available && reference.source !== undefined) return reference.source;
           throw new Error("diagnostic" in context ? context.diagnostic ?? FILE_NOT_FOUND : FILE_NOT_FOUND);
         }
-        return readReferenceFile(active.workspaceRoot, target, ref);
+        return readReferenceFile(active.workspaceRoot, file, reference.snapshotRef);
       }
     }
   };
@@ -586,62 +619,6 @@ async function captureStepContext(active: ActiveTour): Promise<CapturedStepConte
 
 export async function resolveStepContext(active: ActiveTour): Promise<StepChatContext> {
   return (await captureStepContext(active)).context;
-}
-
-/**
- * The Step Context of a target the reader displays, classified once by the
- * shared policy (ADR 0043, #388). A binary, oversized or absent target is
- * reported with the diagnostic the reader shows and no code at all, exactly
- * like the terminal; a readable one sends the Context Window of the whole
- * displayed text — the unsaved buffer here, never the file on disk.
- */
-function displayedStepContext(
-  step: CodeTourStep,
-  description: string,
-  displayed: string | undefined
-): StepChatContext {
-  const target = classifyStepContextTarget(
-    step,
-    displayed === undefined ? undefined : { read: () => displayed }
-  );
-  if (target.kind === "code") {
-    return {
-      available: true,
-      path: step.file || step.uri,
-      description,
-      ...stepWindowOf(step, step.file || step.uri, target.text ?? "")
-    };
-  }
-  const declared = step.file || step.uri;
-  return {
-    available: false,
-    ...(declared ? { path: declared } : {}),
-    ...(target.diagnostic ? { diagnostic: target.diagnostic } : {}),
-    description
-  };
-}
-
-/**
- * The code sent for a step: the shared Context Window of the whole displayed
- * source (ADR 0043) — the unsaved buffer here, never the file on disk — with
- * the diagnostic a degraded anchor produced. VS Code no longer sends the
- * whole document: one policy builds the window for every reader.
- */
-function stepWindowOf(
-  step: CodeTourStep,
-  path: string | undefined,
-  source: string
-): { code: string; diagnostic?: string } {
-  const window = stepContextWindow({
-    path,
-    source,
-    lineCount: sourceLineCount(source, step),
-    anchors: step
-  });
-  return {
-    code: window.text,
-    ...(window.diagnostic ? { diagnostic: window.diagnostic } : {})
-  };
 }
 
 /**

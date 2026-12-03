@@ -2,9 +2,12 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import {
   CONTEXT_WINDOW_LINES,
+  STEP_CONTEXT_MAX_BYTES,
   sourceLineCount,
-  stepContextWindow
+  stepContextWindow,
+  stepSourceCode
 } from "./stepContextWindow";
+import { classifyStepContextTarget } from "./stepContextTarget";
 
 /**
  * The one Step Context Window policy (ADR 0043): a hundred lines centred on
@@ -285,4 +288,67 @@ test("a selection entirely past the end of the file keeps its last line", () => 
     window.diagnostic,
     "The selected lines 600-700 extend outside the file's 500 lines; lines 500-500 are used."
   );
+});
+
+/**
+ * The ceiling and the Context Window. The ceiling is the size of what a Step
+ * Context transmits — the window, never the file that holds the anchor — so a
+ * file over it still sends the anchor's window, and only a window that cannot
+ * travel is reported.
+ */
+
+/** A source whose bytes are over the ceiling, one padded line each. */
+function paddedSource(count: number): string {
+  const padding = "x".repeat(1500);
+  return Array.from({ length: count }, (_, index) => `const line${index + 1} = ${index + 1}; ${padding}`)
+    .join("\n");
+}
+
+test("an anchor inside a file over the ceiling still receives its Context Window", () => {
+  const source = paddedSource(3000);
+  assert.ok(new TextEncoder().encode(source).length > STEP_CONTEXT_MAX_BYTES);
+
+  // The file is over the ceiling; the window the anchor produces is not.
+  const target = classifyStepContextTarget({ file: "build/bundle.js" },
+    { read: () => source });
+  assert.equal(target.kind, "code");
+
+  const window = stepContextWindow({
+    path: "build/bundle.js",
+    source: target.text ?? "",
+    lineCount: sourceLineCount(target.text ?? ""),
+    anchors: { line: 1500 }
+  });
+  const lines = rows(window.text);
+  // Fifty lines before the anchor (1500 - 50) and forty-nine after it.
+  assert.equal(lines[0], "build/bundle.js:1450-1549 (total 3000 lines)");
+  assert.equal(lines.length, CONTEXT_WINDOW_LINES + 1);
+  assert.ok(lines[1].startsWith(" 1450  const line1450 = 1450;"), lines[1].slice(0, 40));
+});
+
+test("a window that cannot fit the transport is reported, never truncated", () => {
+  // One line over the ceiling: the anchor's window is that line, and no
+  // hundred-line rule can shrink it. The whole context is refused, and the
+  // agent is told why instead of receiving a cut-down file.
+  const line = "a".repeat(STEP_CONTEXT_MAX_BYTES);
+  const code = stepSourceCode({ path: "dist/min.js", source: line, anchors: { line: 1 } });
+
+  assert.equal(code.kind, "too-large");
+  assert.match(code.kind === "too-large" ? code.diagnostic : "", /context too large/);
+  assert.equal("text" in code, false);
+});
+
+test("an explicit selection larger than the window is still sent whole", () => {
+  const code = stepSourceCode({
+    path: "src/long.ts",
+    source: source(500),
+    anchors: { selection: { start: { line: 100 }, end: { line: 349 } } }
+  });
+
+  assert.equal(code.kind, "code");
+  const lines = code.kind === "code" ? rows(code.text) : [];
+  // The ceiling caps nothing: 250 numbered lines travel, not the window's 100.
+  assert.equal(lines.length, 251);
+  assert.equal(lines[0], "src/long.ts:100-349 (total 500 lines)");
+  assert.equal(lines[lines.length - 1], "  349  const line349 = 349;");
 });

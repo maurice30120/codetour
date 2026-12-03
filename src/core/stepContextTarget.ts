@@ -11,20 +11,12 @@
  * hands over the buffer it displays.
  *
  * Nothing is ever truncated and nothing is ever replaced: a target that
- * cannot be shown — binary, too large, absent — comes back with a diagnostic
- * the reader displays and the prompt reports to the agent.
+ * cannot be shown — binary or absent — comes back with a diagnostic the reader
+ * displays and the prompt reports to the agent. Size is not decided here: the
+ * ceiling belongs to what a Step Context transmits, so a file of any size is
+ * classified on its content and the window of `stepContextWindow.ts` decides
+ * whether the code can travel.
  */
-
-/**
- * The largest Step Context a reader displays and sends, in bytes.
- *
- * The limit stands for the whole chain a target travels through: Git reads
- * blobs and diffs with a 20 MiB buffer, the ACP transport carries one prompt
- * block, and no model context accepts megabytes of code. A target at or over
- * this size is reported, never truncated and never replaced by an excerpt;
- * hosts probe the size before reading the whole target or diffing it.
- */
-export const STEP_CONTEXT_MAX_BYTES = 4 * 1024 * 1024;
 
 /** The diagnostic of a target that contains a NUL byte. */
 export const BINARY_NOT_DISPLAYABLE = "binary file not displayable";
@@ -35,8 +27,12 @@ export const FILE_NOT_FOUND = "file not found";
 /** The reader-side note of an action only VS Code can run. */
 export const VSCODE_ONLY_NOTE = "action available only in VS Code";
 
-/** The declared target of a Tour Step, as the `.tour` schema stores it. */
-export interface StepContextTargetStep {
+/**
+ * The resolved target of a Tour Step, as the `.tour` schema declares it. A
+ * `CodeTourStep` satisfies this shape, so a host passes the declared target it
+ * resolved instead of fabricating a Tour Step to call the classifier.
+ */
+export interface StepContextTarget {
   /** The tour-relative file the step opens. */
   file?: string;
   /** A URI to open instead of a file; only `file:` is a file outside VS Code. */
@@ -71,14 +67,7 @@ export interface StepContextTargetContent {
 
 /** What a target displays, and what had to be reported instead. */
 export interface StepContextTargetResolution {
-  kind:
-    | "code"
-    | "binary"
-    | "too-large"
-    | "missing"
-    | "directory"
-    | "none"
-    | "vscode-only";
+  kind: "code" | "binary" | "missing" | "directory" | "none" | "vscode-only";
   /** The path the reader shows for the target. */
   label?: string;
   /** The whole displayed text the Step Context Window is built from. */
@@ -93,7 +82,7 @@ export interface StepContextTargetResolution {
 
 /** The single classification of one Tour Step target. */
 export function classifyStepContextTarget(
-  step: StepContextTargetStep,
+  step: StepContextTarget,
   content?: StepContextTargetContent
 ): StepContextTargetResolution {
   if (step.contents !== undefined) {
@@ -122,21 +111,11 @@ export function classifyStepContextTarget(
       }
       return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
     }
-    // The size is decided before the content is read or diffed: a target
-    // over the limit never loads. A host that cannot probe the size without
-    // reading — VS Code already holds the displayed buffer — is classified
-    // on the size of what it read.
-    const byteLength = content.byteLength?.();
-    if (content.byteLength && byteLength === undefined) {
+    // The probe answers for the target's presence, and nothing else: a host
+    // that can stat without reading reports an absent target as such, while
+    // the size of a present one no longer rejects it before its window.
+    if (content.byteLength && content.byteLength() === undefined) {
       return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
-    }
-    if (byteLength !== undefined && byteLength > STEP_CONTEXT_MAX_BYTES) {
-      return {
-        kind: "too-large",
-        label,
-        diagnostic: `context too large: ${byteLength} bytes, ` +
-          `the limit is ${STEP_CONTEXT_MAX_BYTES}`
-      };
     }
     const displayed = content.read();
     if (displayed === undefined) {
@@ -156,21 +135,12 @@ export function requireStepText(file: string, content: StepContextTargetContent)
   return target.text;
 }
 
-/** The size and shape decisions of an available text target. */
+/** The shape decision of an available text target. */
 function classifyText(
   label: string,
   text: string,
   provenance?: "embedded content"
 ): StepContextTargetResolution {
-  const byteLength = utf8ByteLength(text);
-  if (byteLength > STEP_CONTEXT_MAX_BYTES) {
-    return {
-      kind: "too-large",
-      label,
-      diagnostic: `context too large: ${byteLength} bytes, ` +
-        `the limit is ${STEP_CONTEXT_MAX_BYTES}`
-    };
-  }
   if (text.includes("\u0000")) {
     return { kind: "binary", label, diagnostic: BINARY_NOT_DISPLAYABLE };
   }
@@ -194,8 +164,4 @@ function isFileUri(uri: string): boolean {
  */
 function decodeUtf8(bytes: Uint8Array): string {
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-}
-
-function utf8ByteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
 }

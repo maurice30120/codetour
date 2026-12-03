@@ -14,7 +14,9 @@ import {
   type FrozenTourRefs, type TourWorkspaceState
 } from "../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../store";
-import { resolveStepAnchor, sourceLineCount } from "../core/stepContextWindow";
+import {
+  resolveStepAnchor, sourceLineCount, stepContextSizeDiagnostic, stepSourceCode
+} from "../core/stepContextWindow";
 import {
   classifyStepContextTarget,
   type StepContextTargetContent,
@@ -184,6 +186,11 @@ function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: Fro
       headPresent ? sideAt(root, comparison.ref, head) : { present: false }
     );
     requireStepText(comparison.file, { read: () => text });
+    // The complete diff is what the agent receives: over the ceiling it is
+    // reported like any other size failure, never cut into hunks it does
+    // not hold (ADR 0043).
+    const tooLarge = stepContextSizeDiagnostic(text);
+    if (tooLarge) throw new Error(tooLarge);
     return {
       kind: "diff",
       provenance: comparisonProvenance(comparison.baseRef, comparison.ref),
@@ -235,9 +242,11 @@ function contextForCode(source: string, step: CodeTourStep) {
 
 /**
  * The one resolution both the reader's display and its Step Context use. The
- * classification of the target — a readable file, binary, too large, absent,
- * a directory, a VS Code-only action, or no target at all — is the shared
- * one of ADR 0043; this module only reads what the terminal displays.
+ * classification of the target — a readable file, binary, absent, a directory,
+ * a VS Code-only action, or no target at all — is the shared one of ADR 0043,
+ * and the Context Window it produces is measured against the ceiling on what
+ * is transmitted, never against the size of the file; this module only reads
+ * what the terminal displays.
  */
 export function resolveReadonlyStepContext(
   root: string,
@@ -339,17 +348,25 @@ function toReadonlyStepContext(
   resolution: StepContextTargetResolution
 ): ReadonlyStepContext {
   switch (resolution.kind) {
-    case "code":
+    case "code": {
+      // The whole displayed text yields the Context Window the agent
+      // receives; only a window the transport cannot carry is refused, and
+      // the reader then shows the diagnostic instead of the code (#388).
+      const source = resolution.text ?? "";
+      const code = stepSourceCode({ path: resolution.label, source, anchors: step });
+      if (code.kind === "too-large") {
+        return { kind: "unavailable", label: resolution.label, diagnostic: code.diagnostic };
+      }
       return {
         kind: "code",
         label: resolution.label,
-        ...contextForCode(resolution.text ?? "", step),
-        source: resolution.text
+        ...contextForCode(source, step),
+        source
       };
+    }
     case "directory":
       return { kind: "directory", label: resolution.label };
     case "binary":
-    case "too-large":
     case "missing":
       return {
         kind: "unavailable",

@@ -3,12 +3,12 @@ import * as assert from "node:assert/strict";
 import {
   BINARY_NOT_DISPLAYABLE,
   FILE_NOT_FOUND,
-  STEP_CONTEXT_MAX_BYTES,
   VSCODE_ONLY_NOTE,
   classifyStepContextTarget,
-  type StepContextTargetContent,
-  type StepContextTargetStep
+  type StepContextTarget,
+  type StepContextTargetContent
 } from "./stepContextTarget";
+import { STEP_CONTEXT_MAX_BYTES, stepSourceCode } from "./stepContextWindow";
 
 /** A probe over in-memory bytes, counting the reads the classifier asks for. */
 function probeOf(bytes: Uint8Array | string | undefined): StepContextTargetContent & {
@@ -29,7 +29,7 @@ function probeOf(bytes: Uint8Array | string | undefined): StepContextTargetConte
   return probe;
 }
 
-const step = (target: Partial<StepContextTargetStep>): StepContextTargetStep => ({
+const step = (target: Partial<StepContextTarget>): StepContextTarget => ({
   ...target
 });
 
@@ -42,7 +42,7 @@ test("a binary target is reported, never returned as text", () => {
   assert.equal(result.diagnostic, BINARY_NOT_DISPLAYABLE);
 });
 
-test("a target over the Git and transport limit is reported before it is read", () => {
+test("a target over the ceiling is read and windowed, never rejected whole", () => {
   let reads = 0;
   const result = classifyStepContextTarget(step({ file: "dist/bundle.js" }), {
     byteLength: () => STEP_CONTEXT_MAX_BYTES + 1,
@@ -51,12 +51,24 @@ test("a target over the Git and transport limit is reported before it is read", 
       return "const bundled = true;";
     }
   });
-  assert.equal(result.kind, "too-large");
+
+  // The file's own size decides nothing: the anchor still gets its window,
+  // and the ceiling is applied to what is transmitted (#388, ADR 0043).
+  assert.equal(reads, 1, "the target is read whatever its size");
+  assert.equal(result.kind, "code");
+  assert.equal(result.text, "const bundled = true;");
+  const code = stepSourceCode({ path: "dist/bundle.js", source: result.text ?? "" });
+  assert.equal(code.kind, "code");
+});
+
+test("a probe that cannot answer for an absent target reports it as missing", () => {
+  const result = classifyStepContextTarget(step({ file: "src/gone.ts" }), {
+    byteLength: () => undefined,
+    read: () => "const gone = true;"
+  });
+  assert.equal(result.kind, "missing");
+  assert.equal(result.diagnostic, FILE_NOT_FOUND);
   assert.equal(result.text, undefined);
-  assert.equal(reads, 0, "an oversized target is never read");
-  assert.match(result.diagnostic ?? "", /context too large/);
-  assert.match(result.diagnostic ?? "", new RegExp(String(STEP_CONTEXT_MAX_BYTES + 1)));
-  assert.match(result.diagnostic ?? "", new RegExp(String(STEP_CONTEXT_MAX_BYTES)));
 });
 
 test("invalid UTF-8 decodes to the one replacement character", () => {
