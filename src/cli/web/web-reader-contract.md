@@ -40,9 +40,11 @@ Every frame carries the whole state, never a patch:
   sanitized description and code/diff HTML, and the note of a diagnostic or an
   action only VS Code can run;
 - `conversation` — the exchanges with their pending, interrupted and failed
-  marks, the responding flag, the provenance each conversation captured when
-  its session opened, the Agent Profiles and their availability, the models the
-  agent announced, and the notice of the last sign-in plan;
+  marks, the Agent Profile and Effective Model each answer names, the
+  diagnostic of a Step Context that degraded under that question, the
+  responding flag, the provenance each conversation captured when its session
+  opened, the Agent Profiles and their availability, the models the agent
+  announced, and the notice of the last sign-in plan;
 - `emptyMessage` or `unavailableMessage` — a Tour without Steps and a Tour whose
   Step could not be displayed never say the same thing.
 

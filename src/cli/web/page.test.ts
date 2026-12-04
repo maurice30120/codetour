@@ -257,6 +257,32 @@ test("the conversation controls send commands and show streaming answers", async
   ]);
 });
 
+test("an answer names its agent with the model, and what the question was grounded in", () => {
+  const client = runClient();
+  client.stream.emit({ ...state(0), conversation: {
+    exchanges: [{
+      question: "Why?",
+      answer: "Because.",
+      agent: { agent: "Vibe", model: "mistral-large", effective: true },
+      contextDiagnostic: "The anchor was not found; the whole file is sent."
+    }],
+    responding: false, agents: { agents: [], settled: true, unavailable: false }
+  } });
+  const [block] = client.elements.get("conversation-history")!.children;
+  // The pair the terminal reader's role line and the VS Code panel name, not
+  // the agent alone (stories 48 and 65).
+  assert.equal(block.children[0].textContent, "You: Why?");
+  assert.equal(block.children[2].textContent, "Vibe · mistral-large: Because.");
+  // A Step Context that degraded stays a visible diagnostic beside the question
+  // it grounded, as the terminal reader and the VS Code panel display it
+  // (stories 43 and 66).
+  assert.equal(block.children[1].className, "context-notice");
+  assert.equal(
+    block.children[1].textContent,
+    "⚠ The anchor was not found; the whole file is sent."
+  );
+});
+
 test("the web reader gives the marked Tour Anchor its own surface", () => {
   const style = WEB_READER_ASSETS["app.css"];
   assert.match(style, /\.code-line\{[^}]*min-height/, "a code row is a full-line block");

@@ -786,6 +786,51 @@ test("no ACP session is held before the first question, read from the fake agent
   }
 });
 
+test("a degraded Step Context and the answering agent reach the page", async () => {
+  const workspace = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const fake = path.join(path.dirname(require.resolve("codetour-agent-management")), "fakeAcpAgent.js");
+  const { createAgentController } = require("codetour-agent-management");
+  const controller = createAgentController({ workspaceRoot: workspace.root, profiles: [{
+    name: "Fake", rank: 0,
+    entry: () => ({ command: process.execPath, args: [fake, log, "model-option"], cwd: workspace.root })
+  }] });
+  // The Step's anchor matches nothing: the question is grounded in the whole
+  // file, and the diagnostic the prompt reported to the agent travels with the
+  // exchange so the page can display it (stories 43 and 66).
+  const anchored: CodeTour = {
+    ...workspace.project,
+    steps: [{
+      title: "Introduction", description: "Welcome to **CodeTour**.", file: "src/a.ts", pattern: "nowhere"
+    }]
+  };
+  const server = await startWebReader({
+    root: workspace.root, tours: [anchored], tour: anchored, controller
+  });
+  try {
+    const session = await openBrowserSession(server.url);
+    const stream = openStateStream(session);
+    let state: WebReaderState;
+    do { state = await stream.next(); } while (!state.conversation.agents.settled);
+    await post(session, "/api/ask", { question: "Why?" });
+    let answer: WebReaderState;
+    do { answer = await stream.next(); }
+    while (!answer.conversation.exchanges[0]?.answer || answer.conversation.responding);
+
+    const exchange = answer.conversation.exchanges[0];
+    assert.match(exchange.contextDiagnostic ?? "", /anchor was not found/);
+    // The pair the page captions the answer with: the Agent Profile the
+    // handshake confirmed and the model it announced (stories 48 and 65).
+    assert.deepEqual(exchange.agent, { agent: "Fake", model: "smart", effective: true });
+    stream.close();
+  } finally {
+    await server.close();
+    rmSync(workspace.root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
 test("the reader never runs the terminal command an agent's connection plan declares", async () => {
   const workspace = fixture();
   const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-web-agent-"));

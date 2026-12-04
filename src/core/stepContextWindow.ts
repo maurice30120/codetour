@@ -2,11 +2,12 @@
  * The Step Context Window: the one construction of the code a Tour Step
  * Conversation sends to the agent (ADR 0043).
  *
- * Every reading surface — the VS Code panel, the terminal reader, and later
- * the web reader — displays its own text and delegates the window to this
- * module, so no host can build a different context for the same step. The
+ * Every reading surface — the VS Code panel, the terminal reader and the local
+ * web reader of ADR 0044 — displays its own text and delegates the window to
+ * this module, so no host can build a different context for the same step. The
  * host supplies the text it displays: the unsaved buffer in VS Code, the Git
- * snapshot or the embedded content in the terminal.
+ * snapshot served by the CLI's shared resolver in the terminal and on the page,
+ * or the embedded content.
  *
  * The window is one hundred lines centred on the Tour Anchor, with the lines
  * missing at one edge of the file carried to the other. A file without an

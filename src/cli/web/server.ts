@@ -1,5 +1,5 @@
 import { StepConversations } from "../../agent/stepConversations";
-import { createTerminalAgentController, buildStepChatContext } from "../stepChatSupport";
+import { createReaderAgentController, buildStepChatContext } from "../stepChatSupport";
 import { messageOf, type AgentController } from "codetour-agent-management";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -220,7 +220,7 @@ class WebReader {
 
   constructor(private readonly options: WebReaderOptions) {
     this.tour = options.tour;
-    this.controller = options.controller ?? createTerminalAgentController(options.root);
+    this.controller = options.controller ?? createReaderAgentController(options.root);
     this.conversations = new StepConversations({
       openSession: () => this.controller.openSession(),
       selectModel: value => this.controller.chooseModel(value)

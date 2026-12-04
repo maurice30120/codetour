@@ -2,7 +2,7 @@ import { FileType, Uri, window, workspace, type TextDocument } from "vscode";
 import { realpath } from "node:fs/promises";
 import * as path from "node:path";
 import {
-  codeUnavailable, COMMIT_SHA, type FrozenTourRefs, type TourWorkspaceState
+  codeUnavailable, COMMIT_SHA, isCodeTourArtifact, type FrozenTourRefs, type TourWorkspaceState
 } from "../core/codeProvenance";
 import {
   classifyStepContextTarget, FILE_NOT_FOUND, requireStepText,
@@ -69,17 +69,27 @@ export function readingTourOf(tour: CodeTour, refs: FrozenTourRefs): CodeTour {
  * Read synchronously from the Git extension's cached repository state: opening
  * a Step pays no round-trip, and a workspace Git does not serve is never
  * claimed to be modified (ADR 0043).
+ *
+ * A change under `.tours/` is a CodeTour artifact, not the user's code, so it
+ * leaves the label alone: the same rule `git status` applies for the terminal
+ * and the web readers, held here by one shared predicate (ticket #407).
  */
 export function tourWorkspaceState(root?: Uri): TourWorkspaceState {
   try {
     const state = root ? api?.getRepository(root)?.state : undefined;
     const localChanges = Boolean(state) && [
       state?.workingTreeChanges, state?.indexChanges, state?.untrackedChanges
-    ].some(changes => (changes?.length ?? 0) > 0);
+    ].some(changes => (changes ?? []).some(change => isUserCodeChange(root, change.uri)));
     return { localChanges };
   } catch {
     return {};
   }
+}
+
+/** True for a changed file that is the user's code, not a CodeTour artifact. */
+function isUserCodeChange(root: Uri | undefined, uri: Uri): boolean {
+  if (!root) return true;
+  return !isCodeTourArtifact(path.relative(root.fsPath, uri.fsPath));
 }
 
 /**

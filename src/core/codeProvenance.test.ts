@@ -2,7 +2,8 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import {
   CAPTURED_PROVENANCE_SEPARATOR, capturedProvenance, codeUnavailable, comparisonProvenance,
-  displayedCodeProvenance, shortRef, snapshotProvenance, workspaceCodeProvenance
+  displayedCodeProvenance, isCodeTourArtifact, shortRef, snapshotProvenance,
+  workspaceCodeProvenance
 } from "./codeProvenance";
 
 const SHA = "abc1234def567890abc1234def567890abc12345";
@@ -108,4 +109,18 @@ test("the label's separator is spelled once, for the three readers", () => {
     1,
     "the separator appears exactly once"
   );
+});
+
+test("CodeTour's own artifact directory is one path rule, spelled once", () => {
+  // The directory the reading surfaces exclude from the Tour Workspace's
+  // state: the CLI's `git status` and the Git extension's cached changes both
+  // ask this predicate, so a generated or hand-edited Tour never claims to be
+  // the user's code (ticket #407).
+  assert.equal(isCodeTourArtifact(".tours"), true);
+  assert.equal(isCodeTourArtifact(".tours/project.tour"), true);
+  assert.equal(isCodeTourArtifact(".tours\\project.tour"), true, "a Windows separator is normalized");
+  assert.equal(isCodeTourArtifact(".tours-notes/project.tour"), false);
+  assert.equal(isCodeTourArtifact("src/.tours/project.tour"), false);
+  assert.equal(isCodeTourArtifact("src/a.ts"), false);
+  assert.equal(isCodeTourArtifact("../elsewhere/.tours/project.tour"), false);
 });

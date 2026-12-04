@@ -9,7 +9,7 @@ import { NarrationController } from "./narration/NarrationController";
 import { createSystemSpeech } from "./narration/SystemSpeech";
 import { palette } from "./palette";
 import {
-  createTerminalAgentController,
+  createReaderAgentController,
   NO_AGENT_INSTALLED_MESSAGE
 } from "./stepChatSupport";
 import { fit, tail, wrapLine } from "./terminalLayout";
@@ -160,7 +160,7 @@ function terminalAgentResponder(
   env: NodeJS.ProcessEnv | undefined,
   onViewChange: (() => void) | undefined
 ): ConversationResponder {
-  const controller = createTerminalAgentController(root, { env });
+  const controller = createReaderAgentController(root, { env });
   const session = controller.openSession();
   const responder = composeConversationResponder(controller, session, onViewChange);
   // The probe runs behind the paint: the catalogue's states land when they

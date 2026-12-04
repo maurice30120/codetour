@@ -9,7 +9,7 @@ import { createVscodeHost } from "../test/vscodeHost";
 import { NarrationController } from "./narration/NarrationController";
 import type { NarrationEngine } from "./narration/SystemSpeech";
 import { createReader } from "./reader/reader";
-import { createTerminalAgentController } from "./stepChatSupport";
+import { createReaderAgentController } from "./stepChatSupport";
 import { composeConversationResponder } from "./terminal";
 
 /**
@@ -97,7 +97,7 @@ test("the terminal and VS Code pick the same Agent Profile from one catalogue", 
     { name: "Vibe", rank: 1, entry: entry(vibeLog) }
   ];
 
-  const terminalController = createTerminalAgentController(root, { profiles });
+  const terminalController = createReaderAgentController(root, { profiles });
   const reader = createReader({
     tour: { id: "parity", title: "Parity", steps: [{ title: "Only", description: "Step" }] },
     root,

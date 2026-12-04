@@ -6,7 +6,7 @@ Status: accepted (spec #383)
 
 **One server, one reader.** All tabs of one server share one reader state, so a reader never holds two ACP sessions. Closing or refreshing a tab does not stop the server. Ctrl+C, closing the terminal, or the Quit button stops it and kills every ACP child process. There is no daemon, no idle shutdown, and no remote access.
 
-**Local security.** A random token in the opened URL is exchanged for an `HttpOnly`, `SameSite=Strict` cookie. Every request checks `Host` (against DNS rebinding), and every state-changing request checks `Origin`. The CSP is strict and nothing loads from a CDN. The browser never names a path: it asks for a step, and the server resolves the file. Media are served only when their real path stays inside the workspace.
+**Local security.** A random token in the opened URL is exchanged for an `HttpOnly`, `SameSite=Strict` cookie. Every request checks `Host` (against DNS rebinding), and every state-changing request checks `Origin`. The CSP is strict and nothing loads from a CDN. The browser never names a path: it asks for a step, and the server resolves the file. No route serves a file: images and Mermaid diagrams are inlined as data URIs when the Step is rendered, so the page needs no network and no path into the workspace, and the CSP allows `img-src data:` alone.
 
 **Sign-in.** The server may call ACP `authenticate`, but it never runs an agent's terminal sign-in command. A login command needs an interactive terminal that a background server cannot provide, so the browser shows the command to copy, then offers Retry, which re-probes the agent.
 

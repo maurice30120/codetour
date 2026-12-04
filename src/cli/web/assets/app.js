@@ -94,6 +94,36 @@
     article.hidden = false;
   }
 
+  // The agent that produced an answer, with the model it confirmed: the same
+  // pair the terminal reader's role line and the VS Code panel name. An
+  // exchange whose identity is not known yet keeps the neutral word.
+  function agentCaption(agent) {
+    if (!agent) return "Agent";
+    return agent.model ? agent.agent + " · " + agent.model : agent.agent;
+  }
+
+  function exchangeBlock(exchange) {
+    var block = document.createElement("div");
+    var question = document.createElement("p");
+    question.textContent = "You: " + exchange.question;
+    block.appendChild(question);
+    // A question may have been grounded in a Step Context that had to degrade
+    // — an anchor that matched nothing, a line out of bounds. The diagnostic
+    // the prompt reported to the agent stays visible next to it, as the
+    // terminal reader and the VS Code panel display it (ADR 0043).
+    if (exchange.contextDiagnostic) {
+      var notice = document.createElement("p");
+      notice.className = "context-notice";
+      notice.textContent = "⚠ " + exchange.contextDiagnostic;
+      block.appendChild(notice);
+    }
+    var answer = document.createElement("p");
+    answer.textContent = agentCaption(exchange.agent) + ": " +
+      (exchange.answer || (exchange.pending ? "…" : "")) + (exchange.interrupted ? " (interrupted)" : "");
+    block.appendChild(answer);
+    return block;
+  }
+
   function renderConversation(conversation) {
     if (!conversation) return;
     text("captured-provenance", conversation.capturedProvenance);
@@ -115,16 +145,7 @@
       option.selected = model.value === models.model;
       return option;
     }));
-    replaceChildren(byId("conversation-history"), conversation.exchanges.map(function (exchange) {
-      var block = document.createElement("div");
-      var question = document.createElement("p");
-      question.textContent = "You: " + exchange.question;
-      var answer = document.createElement("p");
-      answer.textContent = (exchange.agent ? exchange.agent.agent : "Agent") + ": " +
-        (exchange.answer || (exchange.pending ? "…" : "")) + (exchange.interrupted ? " (interrupted)" : "");
-      block.appendChild(question); block.appendChild(answer);
-      return block;
-    }));
+    replaceChildren(byId("conversation-history"), conversation.exchanges.map(exchangeBlock));
     byId("conversation-send").disabled = conversation.responding;
     byId("conversation-stop").disabled = !conversation.responding;
   }

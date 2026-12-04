@@ -52,3 +52,4 @@ td,th{border:1px solid var(--codetour-border);padding:6px 10px}
 #conversation button{margin:4px 4px 4px 0}
 #conversation-history{white-space:pre-wrap;overflow-wrap:anywhere}
 #captured-provenance,#connection-notice{color:var(--codetour-muted);font-size:13px}
+#conversation-history .context-notice{color:var(--codetour-warning);font-size:13px}

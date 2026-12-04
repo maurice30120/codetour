@@ -6,12 +6,13 @@ import { fileURLToPath } from "node:url";
 import {
   comparisonPaths,
   comparisonUnavailable,
+  declaredComparison,
   stepContextUnifiedDiff,
   type StepContextDiffSide
 } from "../core/stepContextDiff";
 import {
-  codeUnavailable, COMMIT_SHA, comparisonProvenance, displayedCodeProvenance,
-  type FrozenTourRefs, type TourWorkspaceState
+  CODE_TOUR_ARTIFACT_DIRECTORY, codeUnavailable, COMMIT_SHA, comparisonProvenance,
+  displayedCodeProvenance, type FrozenTourRefs, type TourWorkspaceState
 } from "../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../store";
 import {
@@ -51,13 +52,15 @@ export interface ReadonlyStepContext {
  * The state of the Tour Workspace, as the Code Provenance derivation reads it:
  * staged, unstaged and untracked changes make the worktree a local state Git
  * cannot reproduce. CodeTour's own artifacts under `.tours/` are not the user's
- * code, so a workspace that only generated Tours stays clean. A directory Git
- * cannot answer for is never claimed to be modified.
+ * code, so a workspace that only generated Tours stays clean — the one rule
+ * the three readers share (ticket #407). A directory Git cannot answer for is
+ * never claimed to be modified.
  */
 export function tourWorkspaceState(root: string): TourWorkspaceState {
   try {
     const status = git(root, [
-      "status", "--porcelain=v1", "--untracked-files=normal", "--", ".", ":(exclude).tours"
+      "status", "--porcelain=v1", "--untracked-files=normal", "--", ".",
+      `:(exclude)${CODE_TOUR_ARTIFACT_DIRECTORY}`
     ]);
     return { localChanges: status.trim().length > 0 };
   } catch {
@@ -142,12 +145,7 @@ function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | 
   if (step.display !== "diff" || !step.file || step.uri || step.contents !== undefined) {
     return undefined;
   }
-  return {
-    baseFile: step.baseFile || step.file,
-    baseRef: tour.baseRef ?? "",
-    file: step.file,
-    ref: tour.ref ?? ""
-  };
+  return declaredComparison(tour, { file: step.file, baseFile: step.baseFile });
 }
 
 /**

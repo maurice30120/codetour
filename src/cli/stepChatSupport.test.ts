@@ -13,7 +13,7 @@ import { STEP_CONTEXT_MAX_BYTES } from "../core/stepContextWindow";
 import { resolveReadonlyStepContext } from "./stepContext";
 import {
   buildStepChatContext,
-  createTerminalAgentController,
+  createReaderAgentController,
   NO_AGENT_INSTALLED_MESSAGE,
   terminalAgentProfiles
 } from "./stepChatSupport";
@@ -31,7 +31,7 @@ test("the terminal's controller probes the catalogue instead of trusting PATH", 
     // Copilot answers the Agent Probe; Vibe's command is not on this machine.
     // Availability is established by speaking ACP, not by the executable
     // being present: the catalogue is the same one VS Code probes.
-    const controller = createTerminalAgentController(directory, {
+    const controller = createReaderAgentController(directory, {
       profiles: [
         { name: "Vibe", rank: 1, entry: cwd => ({ command: path.join(directory, "absent-vibe"), cwd }) },
         {
@@ -85,7 +85,7 @@ test("an explicit ACP command replaces the catalogue behind the controller", { t
     });
 
     // And the controller the terminal composes runs that command for real.
-    const controller = createTerminalAgentController(directory, { env });
+    const controller = createReaderAgentController(directory, { env });
     try {
       await controller.open();
       assert.deepEqual(
