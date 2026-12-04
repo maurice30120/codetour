@@ -440,20 +440,28 @@ Use Edit in the CodeTour tree or comment toolbar. The extension opens an untitle
 
 From a workspace containing Tours, run `codetour --renderer web` to open the
 interactive reader in your browser. Specify a Tour title after `codetour` to
-open that Tour directly. The CLI prints the local URL; use `--no-open` to copy
-it into a browser yourself. Quit from the page or press Ctrl+C in the terminal
-that launched it. The standalone CLI includes the web assets and Mermaid
-renderer, so the reader itself does not need an external network connection.
+open that Tour directly: `codetour "Tour title" --renderer web`. The CLI prints
+the local URL; use `--no-open` to copy it into a browser yourself. Quit from the
+page or press Ctrl+C in the terminal that launched it. Every tab reads the same
+session, so a refreshed tab lands on the Tour step you had reached. The
+standalone CLI includes the web assets and Mermaid renderer, so the reader
+itself does not need an external network connection.
 
-The reader shows the provenance of the code alongside the Tour. A conversation
-captures the Step Context when its agent session opens; edits made afterward
-are not automatically resynchronized during that session. An agent's own
-native tools are outside this context guarantee and can access other data.
+Next to the Tour title, the reader names the Code Provenance of the code it
+displays — `Current code`, `Snapshot <sha>`, `Comparison <base> → <sha>`,
+`Embedded content`, `Local changes`, or `Code unavailable (<ref> inaccessible)`
+— exactly as the terminal reader and VS Code name it for the same step (see
+[Versioning Tours](#versioning-tours)). A conversation captures the Step
+Context when its agent session opens; edits made afterward are not automatically
+resynchronized during that session. An agent's own native tools are outside this
+context guarantee and can access other data.
 
 In **Conversation**, select an available Agent Profile and, when offered, a
 model. Type a question and choose **Send**; **Stop** interrupts an answer and
 **Clear** forgets the step conversations. **Retry** refreshes agent availability;
 **Connect** starts the selected agent's supported sign-in flow when it needs
-authentication. Install and sign in to a compatible ACP agent separately; its
+authentication. The reader probes your agents when it starts and again on
+**Retry**, not when you open the selector, so looking at the list starts no
+agent process. Install and sign in to a compatible ACP agent separately; its
 model service may require network access. The conversation remains available
 only while the reader is open.
