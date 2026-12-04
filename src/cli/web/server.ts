@@ -28,7 +28,7 @@ import { createWebReaderPage } from "./page";
  * description pipeline, the provenance label and the code/diff HTML come from
  * the shared modules the terminal reader and the static HTML export already
  * use; the conversation lifecycle, its flow guard, the sign-in plans and the
- * Agent Probe belong to `StepConversations` and the agent controller. Serving
+ * Agent Probe belong to `StepConversations` and the Agent Controller. Serving
  * `/api/ask`, `/api/stop`, `/api/clear`, `/api/agent`, `/api/model`,
  * `/api/connect` and `/api/retry` makes this module the surface where a
  * conversation that cannot answer is reported: its failure lands in the

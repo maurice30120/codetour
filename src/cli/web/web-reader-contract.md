@@ -133,8 +133,8 @@ It **delegates**:
   of a session and its child process when the Step or Tour changes, and the
   one-answer-at-a-time flow guard that ignores an agent or model change asked
   while an answer streams;
-- availability, sign-in plans, the announced models, ACP sessions and their
-  child processes to the agent controller (`codetour-agent-management`), which
+- availability, sign-in plans, the announced models, its ACP Sessions and their
+  child processes to the Agent Controller (`codetour-agent-management`), which
   this module never reaches around;
 - the Step Context to the shared builder over the Step the reader already
   resolved, including the reference that makes the agent read the displayed

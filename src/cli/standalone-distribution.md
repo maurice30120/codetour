@@ -81,13 +81,13 @@ Select an available profile and a model when the agent offers one, enter a
 question, and choose Send. Stop interrupts an answer; Clear forgets the step
 conversations. Retry refreshes availability, and Connect starts a supported
 sign-in flow for the selected profile when authentication is required. The
-reader probes the installed agents once when it starts and again on Retry, not
-when the selector is opened, so looking at the list starts no agent process.
+reader runs the Agent Probe once when it starts and again on Retry, not when
+the selector is opened, so looking at the list starts no agent process.
 Install and authenticate a compatible ACP agent separately: its model service
 can need a network connection even though the reader assets and diagram
-rendering are offline. The Step Context is captured when the agent session opens
-and is not automatically resynchronized after a file changes; the agent's own
-native tools are outside that context guarantee.
+rendering are offline. The Step Context is captured when the agent session
+opens and is not automatically resynchronized after a file changes; the
+agent's own native tools are outside that context guarantee.
 
 ### Install agent integrations with `codetour --install`
 
