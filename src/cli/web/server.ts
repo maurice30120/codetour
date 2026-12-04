@@ -20,13 +20,25 @@ import { createWebReaderPage } from "./page";
  * The read-only local web reader (ADR 0044): a `node:http` server bound to
  * `127.0.0.1` on a random port that owns exactly one reading state. Tabs send
  * commands as HTTP JSON and receive the whole state on one SSE stream each, so
- * every tab of the process shows the same Tour, the same Step and the same
- * Code Provenance, and a refresh lands on the Step the reader had reached.
+ * every tab of the process shows the same Tour, the same Step, the same Code
+ * Provenance and the same Tour Step Conversations, and a refresh lands on the
+ * Step the reader had reached.
  *
- * It is a thin adapter: the Step Context, the description pipeline, the
- * provenance label and the code/diff HTML all come from the shared modules
- * the terminal reader and the static HTML export already use. It renders
- * nothing about the conversation (ticket #393 owns that pane).
+ * It is a thin adapter on both sides of that state. The Step Context, the
+ * description pipeline, the provenance label and the code/diff HTML come from
+ * the shared modules the terminal reader and the static HTML export already
+ * use; the conversation lifecycle, its flow guard, the sign-in plans and the
+ * Agent Probe belong to `StepConversations` and the Agent Controller. Serving
+ * `/api/ask`, `/api/stop`, `/api/clear`, `/api/agent`, `/api/model`,
+ * `/api/connect` and `/api/retry` makes this module the surface where a
+ * conversation that cannot answer is reported: its failure lands in the
+ * exchange and its notice in the state every tab receives, and no other module
+ * is left to explain it.
+ *
+ * What this module owns is the reading state itself — its serialization, the
+ * render-then-adopt order, the routes, the loopback checks and the publication
+ * of one complete state to every tab. `web-reader-contract.md` states that
+ * contract, the commands it serves and what it does not rebuild.
  */
 
 /** One Step of the displayed Tour, ready to place in the page. */
