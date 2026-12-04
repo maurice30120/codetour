@@ -1180,3 +1180,49 @@ test("a conversation keeps the provenance it captured when the reader changes st
     rmSync(agentHome, { recursive: true, force: true });
   }
 });
+
+/**
+ * The routes this module serves, read from its own source: a GET check spells
+ * its method inline, and every other path is a POST command. The source is the
+ * only enumeration, so a route added or removed there shows up here.
+ */
+function servedRoutes(): { method: "GET" | "POST"; route: string }[] {
+  const source = readFileSync(path.resolve(__dirname, "../../../../src/cli/web/server.ts"), "utf8");
+  const gets = new Set(
+    [...source.matchAll(/request\.method === "GET" && url\.pathname === "([^"]+)"/g)].map(match => match[1])
+  );
+  const routes = new Set([...source.matchAll(/url\.pathname === "([^"]+)"/g)].map(match => match[1]));
+  return [...routes]
+    .map(route => ({ method: (gets.has(route) ? "GET" : "POST") as "GET" | "POST", route }))
+    .sort((left, right) => (left.method + " " + left.route).localeCompare(right.method + " " + right.route));
+}
+
+test("the contract's command list is exactly the routes the reader serves", async () => {
+  const contract = readFileSync(
+    path.resolve(__dirname, "../../../../src/cli/web/web-reader-contract.md"), "utf8"
+  );
+  const mentioned = [...contract.matchAll(/`(GET|POST) (\/[a-z/]*)`/g)]
+    .map(match => match[1] + " " + match[2]);
+  const documented = [...new Set(mentioned)].sort((left, right) => left.localeCompare(right));
+  const served = servedRoutes().map(entry => entry.method + " " + entry.route);
+  assert.deepEqual(documented, served, "the contract and the server disagree on the commands");
+
+  // A documented command is a command that answers, and nothing else is one:
+  // Quit stops the reader, so it is proved last.
+  const commands = servedRoutes().filter(entry => entry.method === "POST" && entry.route !== "/api/quit");
+  await withReader(async ({ session }) => {
+    for (const command of commands) {
+      const answer = await post(session, command.route, {});
+      assert.notEqual(
+        JSON.parse(answer.body).error,
+        "Unknown route.",
+        command.route + " is documented but not served"
+      );
+    }
+    const unknown = await post(session, "/api/resync", {});
+    assert.equal(unknown.status, 404);
+    assert.equal(JSON.parse(unknown.body).error, "Unknown route.");
+    const quit = await post(session, "/api/quit", {});
+    assert.equal(quit.status, 200, quit.body);
+  });
+});
