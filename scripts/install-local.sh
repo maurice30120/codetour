@@ -107,6 +107,8 @@ fi
 # The `codetour` binary this run installs. The hosts are installed through that
 # path rather than through PATH, which may still resolve an older revision.
 codetour_bin=""
+# The staging directory of the global install; the EXIT trap removes it.
+stage_dir=""
 
 prepare_codetour_dependencies() {
   local dir
@@ -153,16 +155,19 @@ install_codetour_cli() {
   # bundle (webpack.config.js: `@b9g/termdom` and `punycode/`; the rasterizer
   # travels inside dist/resvg-runtime). The `--help` probe proves the closure is
   # complete before the hosts are installed.
-  local stage bin
+  local bin
   if (( dry )); then
     printf 'would install the CodeTour CLI in the global npm prefix from %s\n' "$ct/dist"
     codetour_bin="codetour"
     return 0
   fi
-  stage="$(mktemp -d)"
-  trap 'rm -rf "$stage"' EXIT
-  mkdir -p "$stage/package"
-  cp -R "$ct/dist" "$stage/package/dist"
+  # The staging directory outlives this function only long enough for the EXIT
+  # trap to remove it, so it is a global: a `local` is already unbound when the
+  # trap runs under `set -u`, and the script would fail after a full install.
+  stage_dir="$(mktemp -d)"
+  trap '[ -z "${stage_dir:-}" ] || rm -rf "$stage_dir"' EXIT
+  mkdir -p "$stage_dir/package"
+  cp -R "$ct/dist" "$stage_dir/package/dist"
   node -e '
     const fs = require("fs"), path = require("path");
     const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
@@ -180,10 +185,12 @@ install_codetour_cli() {
       }
     };
     fs.writeFileSync(process.argv[3], JSON.stringify(staged, null, 2) + "\n");
-  ' "$ct/package.json" "$ct" "$stage/package/package.json" \
+  ' "$ct/package.json" "$ct" "$stage_dir/package/package.json" \
     || fail 'could not prepare the global CodeTour package'
-  npm install -g --install-links --no-audit --no-fund "$stage/package" >/dev/null \
+  npm install -g --install-links --no-audit --no-fund "$stage_dir/package" >/dev/null \
     || fail 'could not install codetour globally; check that the global npm prefix is writable'
+  rm -rf "$stage_dir"
+  stage_dir=""
   # The binary this run installed, not whatever `codetour` happens to resolve
   # to: an earlier installation from another Node version can sit ahead of the
   # global prefix on PATH, and the hosts must receive the revision just built.
