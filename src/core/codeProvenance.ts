@@ -36,6 +36,30 @@ export interface TourWorkspaceState {
   localChanges?: boolean;
 }
 
+/**
+ * The directory CodeTour writes its own artifacts to — the Tours the CLI
+ * generates and the journal of their creation (ticket #407).
+ */
+export const CODE_TOUR_ARTIFACT_DIRECTORY = ".tours";
+
+/**
+ * True for a workspace-relative path that belongs to CodeTour's own artifacts:
+ * the directory itself, or anything below it. A change there is not the user's
+ * code, so it never makes the Tour Workspace a local state Git cannot
+ * reproduce. The three readers obey this one rule from their own probe: the
+ * Git extension's cached changes are filtered by this predicate, and the CLI
+ * hands `git status` the same directory to exclude. A path outside the
+ * workspace — a relative path starting with `..`, or an absolute one — is
+ * never CodeTour's.
+ */
+export function isCodeTourArtifact(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, "/");
+  return (
+    normalized === CODE_TOUR_ARTIFACT_DIRECTORY ||
+    normalized.startsWith(CODE_TOUR_ARTIFACT_DIRECTORY + "/")
+  );
+}
+
 export const COMMIT_SHA = /^[a-f0-9]{40}$/i;
 
 /** The label of a Tour Workspace whose worktree carries no local change. */

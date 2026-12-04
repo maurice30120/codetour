@@ -301,3 +301,37 @@ test("a clean worktree reads the current code, whatever the Tour says", async ()
   assert.equal(store.activeTour.codeProvenance, "Current code");
   await host.vscode.commands.executeCommand("codetourIA.endTour");
 });
+
+test("a change under .tours is a CodeTour artifact, not a change to the code", async () => {
+  registerPlayerModule(host.extensionContext);
+  // The worktree's only edit is a hand-edited Tour. That is CodeTour's own
+  // artifact, not the user's code, so the reader still displays the current
+  // code — the rule `git status` applies for the terminal and the web readers
+  // is the one the Git extension's cached changes obey here (ticket #407).
+  host.setGitChanges({ workingTreeChanges: ["/workspace/.tours/current.tour"] });
+  try {
+    await startReading(currentTour);
+    await host.waitFor(() => host.panelHtml().includes("<small>Current Tour"));
+    assert.match(host.panelHtml(), /<small>Current Tour · Current code<\/small>/);
+    assert.equal(store.activeTour.codeProvenance, "Current code");
+    await host.vscode.commands.executeCommand("codetourIA.endTour");
+
+    // The other side of the rule: one file of the user's code changed as well,
+    // and the workspace is again the local state Git cannot reproduce. The
+    // Tour's own file is still edited, and decides nothing.
+    host.setGitChanges({
+      workingTreeChanges: ["/workspace/.tours/current.tour", "/workspace/src/current.ts"]
+    });
+    await startReading({
+      ...currentTour,
+      id: "file:///workspace/.tours/artifact.tour",
+      title: "8 - Artifact Tour"
+    });
+    await host.waitFor(() => host.panelHtml().includes("<small>Artifact Tour"));
+    assert.match(host.panelHtml(), /<small>Artifact Tour · Local changes<\/small>/);
+    assert.equal(store.activeTour.codeProvenance, "Local changes");
+    await host.vscode.commands.executeCommand("codetourIA.endTour");
+  } finally {
+    host.setGitChanges({});
+  }
+});
