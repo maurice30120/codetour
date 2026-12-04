@@ -396,3 +396,23 @@ test("no agent process outlives the reader", { timeout: 60_000 }, async () => {
     await engine.cleanup();
   }
 });
+
+test("an answer names the agent and the model that produced it", { timeout: 60_000 }, async () => {
+  const engine = harness("model-option");
+  try {
+    await engine.controller.open();
+    const answered = await engine.conversations.ask("tour::0", "Who answers?", grounding(engine.root));
+
+    // The exchange carries what the page and the terminal paint under an
+    // answer: the Agent Profile the handshake confirmed, effective, and the
+    // model it announced.
+    assert.deepEqual(answered.exchanges[0].agent, {
+      agent: "Fake",
+      model: "smart",
+      effective: true
+    });
+  } finally {
+    await engine.conversations.dispose();
+    await engine.cleanup();
+  }
+});
