@@ -1,7 +1,7 @@
 {
   "name": "codetour-agent-management",
   "version": "0.1.0",
-  "description": "Host-neutral Agent Profile management for CodeTour: process, probe, catalogue, selection, ACP session and the Step Chat responders shared by every reader",
+  "description": "Host-neutral Agent Profile management for CodeTour: process, probe, catalogue, selection, ACP session and the Tour Step Conversation responders shared by every reader",
   "license": "MIT",
   "author": {
     "name": "Microsoft Corporation"

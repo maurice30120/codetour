@@ -146,6 +146,14 @@ _Avoid_: Auto model, hidden model
 The one bounded handshake that turns an Agent Profile's unknown or unverified availability into a state the reader can act on, without asking a question.
 _Avoid_: Health check, ping, preflight
 
+**Agent Controller**:
+The one object a Playback Surface owns to select, probe, launch and release the Agent Profiles that answer its Tour Step Conversations — the selection rules, the Agent Probe and its refresh, the confirmed Effective Agent and Effective Model, the reader's model memory, and the connection plan the host presents — with one instance per reader and never a singleton.
+_Avoid_: Conversation controller, agent manager, agent stack
+
+**ACP Session**:
+One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash or a change of agent releases the session with its process.
+_Avoid_: Chat session, Step Chat session, ACP connection
+
 ### Distribution
 
 **Host**:
