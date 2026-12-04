@@ -21,8 +21,10 @@ Design constraints:
   fails on any of them.
 - **Neutral towards CodeTour** — the package knows neither Tour, nor Tour Step,
   nor Code Provenance. A description, a display path, code and an opaque
-  provenance label cross its boundary as plain strings; it interprets none of
-  them, and it carries no Tour file, no step identifier and no provenance rule.
+  provenance label cross its boundary as plain strings, in `TourStepContext`: a
+  display path, a description, the code, an optional notice and an optional
+  opaque provenance label. It interprets none of them, and it carries no Tour
+  file, no step identifier and no provenance rule.
 - **One copy** — the three readers compose this package instead of duplicating
   the ACP process, the catalogue, the probe or the session layer. It is built by
   the root build before webpack, resolved through the root `tsconfig` paths and
