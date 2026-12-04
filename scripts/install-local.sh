@@ -104,6 +104,10 @@ else
   done
 fi
 
+# The `codetour` binary this run installs. The hosts are installed through that
+# path rather than through PATH, which may still resolve an older revision.
+codetour_bin=""
+
 prepare_codetour_dependencies() {
   local dir
   for dir in "$ct" "$ct/packages/description-renderer" "$ct/packages/tour-generation"; do
@@ -152,6 +156,7 @@ install_codetour_cli() {
   local stage bin
   if (( dry )); then
     printf 'would install the CodeTour CLI in the global npm prefix from %s\n' "$ct/dist"
+    codetour_bin="codetour"
     return 0
   fi
   stage="$(mktemp -d)"
@@ -179,10 +184,19 @@ install_codetour_cli() {
     || fail 'could not prepare the global CodeTour package'
   npm install -g --install-links --no-audit --no-fund "$stage/package" >/dev/null \
     || fail 'could not install codetour globally; check that the global npm prefix is writable'
-  bin="$(command -v codetour || true)"
-  [ -n "$bin" ] || fail 'codetour is not on PATH after the global install; check the global npm bin directory'
+  # The binary this run installed, not whatever `codetour` happens to resolve
+  # to: an earlier installation from another Node version can sit ahead of the
+  # global prefix on PATH, and the hosts must receive the revision just built.
+  bin="$(npm prefix -g)/bin/codetour"
+  [ -x "$bin" ] || fail "the global install did not produce $bin; check the global npm bin directory"
   "$bin" --help >/dev/null || fail "the installed command $bin does not start: its runtime dependencies are incomplete"
+  codetour_bin="$bin"
   printf 'CodeTour CLI: %s\n' "$bin"
+  local on_path
+  on_path="$(command -v codetour || true)"
+  if [ -n "$on_path" ] && [ "$on_path" != "$bin" ]; then
+    note "your PATH resolves codetour to $on_path, not to this build; the hosts are installed through $bin"
+  fi
 }
 
 if (( vscode_only )); then
@@ -238,11 +252,11 @@ printf '\n'
 install_codetour_cli
 if (( pi )); then
   printf '\nInstalling CodeTour in Pi...\n'
-  run codetour --install pi
+  run "$codetour_bin" --install pi
 fi
 if (( copilot )); then
   printf '\nInstalling CodeTour in Copilot CLI...\n'
-  run codetour --install copilot
+  run "$codetour_bin" --install copilot
 fi
 if [ -n "$vscode" ]; then install_codetour_vscode; fi
 
