@@ -458,7 +458,10 @@ context guarantee and can access other data.
 
 In **Conversation**, select an available Agent Profile and, when offered, a
 model. Type a question and choose **Send**; **Stop** interrupts an answer and
-**Clear** forgets the step conversations. **Retry** refreshes agent availability;
+**Clear** forgets the step conversations. Each answer names the Agent Profile
+that produced it with the model it confirmed, and a question whose Step Context
+had to degrade — an anchor that matched nothing, a line out of bounds — shows
+the same diagnostic VS Code and the terminal reader display. **Retry** refreshes agent availability;
 **Connect** starts the selected agent's supported sign-in flow when it needs
 authentication. The reader probes your agents when it starts and again on
 **Retry**, not when you open the selector, so looking at the list starts no
