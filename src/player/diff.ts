@@ -10,13 +10,15 @@ import { COMMIT_SHA } from "../core/codeProvenance";
 import { FILE_NOT_FOUND, requireStepText } from "../core/stepContextTarget";
 import { messageOf, type ComparisonIdentity } from "codetour-agent-management";
 import { snapshotTarget } from "./stepCode";
-import { stepContextUnifiedDiff } from "../core/stepContextDiff";
+import { declaredComparison, stepContextUnifiedDiff } from "../core/stepContextDiff";
 
+/**
+ * The comparison a diff Step declares, in the shared core derivation's terms.
+ * The Step's file is the caller's guard: both call sites reach this only for a
+ * diff Step that has one.
+ */
 export function comparisonOf(step: CodeTourStep, tour: CodeTour): ComparisonIdentity {
-  return {
-    baseFile: step.baseFile || step.file!, baseRef: tour.baseRef ?? "",
-    file: step.file!, ref: tour.ref ?? ""
-  };
+  return declaredComparison(tour, { file: step.file!, baseFile: step.baseFile });
 }
 
 /** The workspace-relative label of the compared paths, shown in the diff title. */

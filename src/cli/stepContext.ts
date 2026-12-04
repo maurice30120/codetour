@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   comparisonPaths,
   comparisonUnavailable,
+  declaredComparison,
   stepContextUnifiedDiff,
   type StepContextDiffSide
 } from "../core/stepContextDiff";
@@ -144,12 +145,7 @@ function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | 
   if (step.display !== "diff" || !step.file || step.uri || step.contents !== undefined) {
     return undefined;
   }
-  return {
-    baseFile: step.baseFile || step.file,
-    baseRef: tour.baseRef ?? "",
-    file: step.file,
-    ref: tour.ref ?? ""
-  };
+  return declaredComparison(tour, { file: step.file, baseFile: step.baseFile });
 }
 
 /**

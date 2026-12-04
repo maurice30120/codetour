@@ -12,6 +12,9 @@
  * here, so a side reported absent was confirmed missing, never merely
  * unreadable. When the comparison cannot be resolved at all, the hosts show
  * and send the same unavailable notice, built by `comparisonUnavailable`.
+ *
+ * What a comparison names is derived here too: the four facts a Tour declares
+ * are read once, so no host can invent a base file or a ref of its own.
  */
 
 import type { ComparisonIdentity } from "codetour-agent-management";
@@ -26,6 +29,30 @@ export type StepContextDiffSide =
 
 /** The context lines a hunk keeps around its changes. */
 export const DIFF_CONTEXT_LINES = 3;
+
+/**
+ * The four facts of a comparison, as the Tour declares them: the base side's
+ * file and commit, and the arrival side's. A Step that declares no `baseFile`
+ * compares the arrival file with itself, and a Tour that declares no ref
+ * carries the empty string the readers refuse rather than a version nobody
+ * named.
+ *
+ * The derivation is one, here, so the VS Code panel and the CLI cannot
+ * disagree on what a Step compares. Each caller keeps its own guard: VS Code
+ * asks only for a diff Step that has a file, the CLI checks the Step's shape
+ * before it asks.
+ */
+export function declaredComparison(
+  tour: { ref?: string; baseRef?: string },
+  step: { file: string; baseFile?: string }
+): ComparisonIdentity {
+  return {
+    baseFile: step.baseFile || step.file,
+    baseRef: tour.baseRef ?? "",
+    file: step.file,
+    ref: tour.ref ?? ""
+  };
+}
 
 /**
  * The complete unified diff of the comparison: the file headers with their
