@@ -64,11 +64,13 @@ blocks, never asks for a continuation and never changes the exit status
 **Migration removes only what CodeTour can prove it owns.** `--install` and
 `--uninstall` of either generation agent carry the migration; no new command is
 introduced. The ownership predicates were frozen literals in
-`src/cli/agentMigration.ts`, because the writers they compared against no longer
-exist: the two launch shapes of the retired server (`codetour mcp`, and the
-absolute Node launcher with the `mcp` subcommand), the byte-exact adapter files
-of the previous release, the retired on-disk run state (`codetour-run-<runId>.json`
-satisfying the removed contract, with its lock) and the retired Pi launcher
+`src/cli/agentMigration.ts`, dropped with the pre-release migration in release
+0.2.0, because the writers they compared against no longer exist: the two
+launch shapes of the retired server (`codetour mcp`, and the absolute Node
+launcher with the `mcp` subcommand), the byte-exact adapter files of the
+previous release, the retired on-disk run state
+(`codetour-run-<runId>.json` satisfying the removed contract, with its lock)
+and the retired Pi launcher
 shape. Anything else is reported and preserved — a modified adapter file, a
 same-named server launched another way, a corrupt run state — because deleting
 a file whose bytes are not ours is worse than leaving a dead one. `.tours/*.tour`,

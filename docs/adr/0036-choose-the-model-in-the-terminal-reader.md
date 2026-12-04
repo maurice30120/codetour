@@ -15,7 +15,7 @@ Ticket #266 shows the cost. On Copilot ACP an option announcing `gpt-6-luna`
 existed while the reader could only use the configured `gpt-5-mini`, and a
 question failed because that model was unavailable. The values are not a
 catalogue to be built: an open ACP session announces them in `configOptions`,
-which `src/agent/acpModelOptions.ts` already reads and
+which `packages/agent-management/src/acpModelOptions.ts` already reads and
 `session/set_config_option` already applies.
 
 ## Decision
@@ -117,7 +117,7 @@ forced into the current session": the terminal now sends that request through
 confirms, so the choice is applied live to the open session and remembered
 nowhere beyond it. The terminal still selects no **agent** — the failover does — and
 nothing here replaces the environment escape hatches. Everything else in ADR
-0048 (catalogue, availability, probe, selection and display rules) stands.
+0033 (catalogue, availability, probe, selection and display rules) stands.
 
 ## Considered options
 
