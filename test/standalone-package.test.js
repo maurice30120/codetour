@@ -115,11 +115,24 @@ test("packaged web reader serves its embedded assets and Mermaid without externa
   fs.writeFileSync(path.join(repo, ".tours", "web.tour"), JSON.stringify({
     title: "Offline web", steps: [{ title: "Diagram", description: "**Diagram — Flow**\n\n```mermaid\nflowchart TD\nA[Start] --> B[End]\n```" }]
   }));
+  // The reader travels inside the bundle: the archive carries no separate
+  // stylesheet, client or page file for it to load from disk, so the document
+  // the reader serves is the whole reading surface of this artifact.
+  const bundle = fs.readFileSync(path.join(shared.artifact, "dist", "cli.js"), "utf8");
+  assert.match(bundle, /grid-template-columns:minmax\(180px,240px\)/, "the archive carries the reader's stylesheet");
+  assert.match(bundle, /EventSource/, "the archive carries the reader's client");
+  assert.equal(
+    listFilesRecursively(shared.artifact).filter(entry => /\.(?:css|html)$/.test(entry)).join(", "),
+    "",
+    "the archive must serve its page and assets from the bundle, not from files"
+  );
   // Record all outgoing TCP connections from the packaged process. The HTTP
   // requests below originate in the test process and do not appear in this log.
+  // The recorder reports its own load first, so its silence stays meaningful.
   const log = path.join(shared.tmp, "web-connections.log");
   const preload = path.join(shared.tmp, "record-connections.cjs");
   fs.writeFileSync(preload, `const net = require("node:net"), fs = require("node:fs");
+fs.appendFileSync(process.env.CODETOUR_CONNECTION_LOG, "loaded\\n");
 const original = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.env.CODETOUR_CONNECTION_LOG, "connect\\n"); return original.apply(this, args); };
 `);
@@ -146,9 +159,11 @@ net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.en
     const page = await fetch(url.origin + "/", { headers });
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /<style nonce=/);
-    assert.match(html, /<script nonce=/);
-    assert.match(html, /EventSource\("\/events"\)/);
+    // The document carries the reader's own stylesheet and client, inlined
+    // from the bundle under the response nonce: neither is fetched.
+    assert.match(html, /<style nonce="[^"]+">:root\{--codetour-background:/);
+    assert.match(html, /grid-template-columns:minmax\(180px,240px\)/);
+    assert.match(html, /<script nonce="[^"]+">[\s\S]*EventSource\("\/events"\)/);
     assert.match(page.headers.get("content-security-policy"), /connect-src 'self'/);
     assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)=["']https?:/i);
     const controller = new AbortController();
@@ -170,7 +185,14 @@ net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.en
     assert.equal(quit.status, 200);
     const code = await exited;
     assert.equal(code, 0, errors);
-    assert.equal(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "", "", "packaged reader made an outgoing TCP connection");
+    // The log must exist and carry the recorder's own load marker, alone: a
+    // recorder that never loaded (a rejected NODE_OPTIONS, a path the launcher
+    // could not reach) would otherwise report no connection and prove nothing.
+    assert.equal(
+      fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "",
+      "loaded\n",
+      "packaged reader made an outgoing TCP connection, or the recorder never loaded"
+    );
   } finally {
     if (child.exitCode === null) child.kill();
   }
