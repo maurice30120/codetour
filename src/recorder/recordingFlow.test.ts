@@ -116,7 +116,9 @@ test("editing and previewing the active tour keep working next to the webview mo
   await host.waitFor(() => host.visibleTextEditors.some(editor => editor.document.uri.scheme === "untitled"));
   assert.equal(store.isRecording, false);
   assert.equal(store.isEditing, true);
-  assert.equal(host.liveThreads().length, 1);
+  // The native presentation is restored asynchronously, once the reading
+  // step is re-rendered for the recorder's surface.
+  await host.waitFor(() => host.liveThreads().length === 1);
 
   await host.vscode.commands.executeCommand("codetourIA.previewTour");
   await host.waitFor(() => host.liveThreads()[0]?.comments[0]?.body.value.includes("Registered editable content."));

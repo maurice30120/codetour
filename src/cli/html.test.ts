@@ -111,3 +111,29 @@ test("step descriptions reach the browser through the shared render seam", async
   assert.ok(!html.includes("```mermaid"));
   assert.ok(!html.includes("language-mermaid"));
 });
+
+test("the static export marks the Tour Anchor's line from the shared code rendering", async () => {
+  const code = ["const alpha = 1;", "const beta = 2;"]
+    .map((line, index) => String(index + 1).padStart(5, " ") + "  " + line).join("\n");
+  const anchored = await createStandaloneTourHtml({
+    id: "anchored",
+    title: "Anchored",
+    steps: [{ title: "Step", description: "Read", file: "src/a.ts", line: 2 }]
+  }, [{ kind: "code", label: "src/a.ts", text: code, anchorLine: 2 }]);
+  // The mark comes from renderStepContextHtml, so both browser surfaces agree.
+  assert.match(anchored, /code-line anchor-line/);
+  // The mark sits on the anchor's row: the row's own text follows it inside
+  // the escaped JSON the script carries.
+  assert.match(anchored, /anchor-line[^<]{0,40}2  const beta = 2;/);
+  // The exported stylesheet gives the mark its own surface, never a diff tint.
+  assert.ok(anchored.includes(".anchor-line{background:" + palette.anchorBackground));
+  assert.ok(anchored.includes(".code-line{"), "a code row is a full-line block");
+  assert.ok(!anchored.includes(".anchor-line{background:" + palette.diffAddedBackground));
+
+  const plain = await createStandaloneTourHtml({
+    id: "plain",
+    title: "Plain",
+    steps: [{ title: "Step", description: "Read", file: "src/a.ts" }]
+  }, [{ kind: "code", label: "src/a.ts", text: code }]);
+  assert.doesNotMatch(plain, /code-line anchor-line/, "a Step without an anchor marks no line");
+});

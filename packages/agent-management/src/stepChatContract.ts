@@ -8,15 +8,13 @@
  */
 
 import type { AcpModelSelector } from "./acpModelOptions";
+import type { ComparisonIdentity } from "./comparisonIdentity";
 
-/** One side of a displayed diff comparison, identified as such. */
-export interface StepChatDiffSide {
-  // The tour's declared path for this side's file.
-  path: string;
-  // The Git commit whose snapshot this side displays.
-  ref: string;
-  // The side's displayed content.
-  code: string;
+/** A displayed comparison: one unified diff, with what it compares. */
+export interface StepChatComparison extends ComparisonIdentity {
+  // The complete unified diff the reader displays, created and deleted
+  // files included (ADR 0043).
+  text: string;
 }
 
 /** The step context captured for a question, faithful to the display. */
@@ -25,17 +23,22 @@ export type StepChatContext =
       available: true;
       // The tour's declared path for the step target, when it has one.
       path?: string;
-      // The code the reader actually sees for the step target.
+      // The code sent for the step target: the Context Window of the code
+      // the reader actually sees (ADR 0043).
       code: string;
+      // What degraded while the context was built — an anchor that matched
+      // nothing, a line out of bounds: displayed by the reader and reported
+      // to the agent, never silently dropped.
+      diagnostic?: string;
       description: string;
     }
   | {
       available: true;
       // The tour's declared path label of the compared files.
       path: string;
-      // A diff step displays two sides: both are transmitted, each
-      // identified with its own path and Git commit.
-      diff: { original: StepChatDiffSide; modified: StepChatDiffSide };
+      // A diff step displays a comparison: its complete unified diff
+      // travels, with the commits and paths it compares.
+      diff: StepChatComparison;
       description: string;
     }
   | {
@@ -43,6 +46,15 @@ export type StepChatContext =
       // such and never silently replaced by another file.
       available: false;
       path?: string;
+      // Why the target cannot be shown — a binary file, a context over the
+      // size limit, a missing file, an inaccessible commit, an invalid diff
+      // reference — displayed by the reader and reported to the agent,
+      // exactly as the available variant reports a degraded anchor. Absent
+      // when nothing needs explaining.
+      diagnostic?: string;
+      // The comparison a diff step could not resolve, so the agent still
+      // learns which commits and paths the reader was missing.
+      comparison?: ComparisonIdentity;
       description: string;
     };
 
@@ -111,10 +123,22 @@ export interface StepChatAnswerEvents {
   onAgentIdentity?(identity: StepChatAgentIdentity): void;
 }
 
+/** The code version captured by the reader and its ACP file view. */
+export interface StepChatReference {
+  provenance: string;
+  readFile(absolutePath: string): Promise<string>;
+}
+
 /** What the responder receives for a question. */
 export interface StepChatRequest {
   question: string;
-  context: StepChatContext;
+  /**
+   * The Step Context the question is grounded in, sent with the message that
+   * opens a session (ADR 0042). A later message of the same session carries
+   * neither context nor history: the ACP session already holds them.
+   */
+  context?: StepChatContext;
+  reference?: StepChatReference;
   history: StepChatHistoryEntry[];
   /** The workspace root the tour lives in; the agent session's cwd. */
   workspaceRoot: string;

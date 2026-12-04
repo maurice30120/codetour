@@ -30,7 +30,8 @@ export function registerStatusBar() {
         ? [
             store.activeTour.step,
             store.activeTour.tour.title,
-            store.activeTour.tour.steps.length
+            store.activeTour.tour.steps.length,
+            store.activeTour.codeProvenance
           ]
         : null,
       store.isRecording
@@ -44,9 +45,10 @@ export function registerStatusBar() {
         const prefix = store.isRecording ? "Recording " : "";
         const tourTitle = getTourTitle(store.activeTour.tour);
 
+        const provenance = store.activeTour.codeProvenance;
         currentTourItem.text = `${prefix}CodeTour: #${
           store.activeTour.step + 1
-        } of ${store.activeTour.tour.steps.length} (${tourTitle})`;
+        } of ${store.activeTour.tour.steps.length} (${tourTitle})${provenance ? ` · ${provenance}` : ""}`;
       } else {
         if (currentTourItem) {
           currentTourItem.dispose();

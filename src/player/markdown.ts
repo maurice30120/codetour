@@ -3,14 +3,23 @@
 
 import MarkdownIt = require("markdown-it");
 import sanitizeHtml = require("sanitize-html");
-import type { AgentAvailability } from "../agent/agentCatalogue";
-import type { AcpModelValue } from "../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../agent/stepChatContract";
+import type {
+  AcpModelValue,
+  AgentAvailability,
+  StepChatAgentIdentity
+} from "codetour-agent-management";
 
 const markdown = new MarkdownIt({
   html: true,
   linkify: true
 });
+
+// Markdown-it rejects SVG data URLs by default. The description renderer
+// emits sanitized, self-contained SVGs for Mermaid, and the HTML sanitizer
+// still controls which tags and attributes can reach the reader.
+const validateMarkdownLink = markdown.validateLink.bind(markdown);
+markdown.validateLink = url =>
+  /^data:image\/svg\+xml;base64,[a-z0-9+/=]+$/i.test(url) || validateMarkdownLink(url);
 
 /**
  * Converts CodeTour Markdown to HTML for extension-owned surfaces.
@@ -84,6 +93,10 @@ export interface TourStepChatExchange {
   interrupted?: boolean;
   // The agent that produced this answer, when the responder named one.
   agent?: StepChatAgentIdentity;
+  // What degraded while this question's Step Context was built (ADR 0043),
+  // already rendered by `contextNoticeHtml`: the reader reads the same
+  // diagnostic the agent was told, and the panel never rebuilds the block.
+  contextNoticeHtml?: string;
 }
 
 /**
@@ -108,6 +121,9 @@ export interface TourAgentAvailability {
 /** The active step displayed in the single expanded reading view. */
 export interface TourWebviewModel {
   tourTitle: string;
+  codeProvenance?: string;
+  sourceDiagnostic?: string;
+  chatProvenance?: string;
   tourId: string;
   stepNumber: number;
   stepCount: number;
@@ -296,6 +312,23 @@ function renderForbiddenToolsHtml(exchange: TourStepChatExchange): string {
   return `<details class="step-chat-forbidden"${exchange.pending ? " open" : ""}><summary>${summary}</summary><ul>${items}</ul></details>`;
 }
 
+/**
+ * The one render of a Step Context notice: what had to be reported about the
+ * code a Step displays or a question was grounded in — an anchor that matched
+ * nothing, a line that was clamped, a binary or missing target. The reader
+ * reads exactly what the prompt reported to the agent (ADR 0043).
+ *
+ * The reading webview displays it in three places — the displayed Step's own
+ * notice above the description, the notice a question carries in the
+ * server-rendered log, and the same notice when the panel repaints the log
+ * from a pushed message — so the block is produced here once and placed,
+ * never rebuilt. `status` marks the paragraph that appears outside the log,
+ * where nothing else announces the change to assistive technology.
+ */
+export function contextNoticeHtml(text: string, options: { status?: boolean } = {}): string {
+  return `<p class="step-chat-context-notice"${options.status ? ' role="status"' : ""}>${escapeHtml(text)}</p>`;
+}
+
 /** The answer caption naming the agent that produced it, when it is known. */
 function renderAgentCaptionHtml(exchange: TourStepChatExchange): string {
   return exchange.agent
@@ -315,7 +348,7 @@ function renderStepChatLogHtml(
           exchange.failed ? " step-chat-error" : ""
         }${exchange.pending ? " step-chat-pending" : ""}${
           exchange.interrupted ? " step-chat-interrupted" : ""
-        }">${renderAgentCaptionHtml(exchange)}${renderForbiddenToolsHtml(exchange)}${exchange.activityHtml ? `<details class="step-chat-activity"${exchange.pending ? " open" : ""}><summary>Model activity</summary>${exchange.activityHtml}</details>` : ""}${exchange.answerHtml}${renderFailureActionsHtml(
+        }">${exchange.contextNoticeHtml ?? ""}${renderAgentCaptionHtml(exchange)}${renderForbiddenToolsHtml(exchange)}${exchange.activityHtml ? `<details class="step-chat-activity"${exchange.pending ? " open" : ""}><summary>Model activity</summary>${exchange.activityHtml}</details>` : ""}${exchange.answerHtml}${renderFailureActionsHtml(
           exchange,
           locked
         )}</li>`
@@ -374,6 +407,7 @@ const READING_STYLES = `
     .step-chat-failure:disabled { opacity: .55; cursor: default; }
     .step-chat-failure:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
     .step-chat-unavailable { margin: 0 0 1em; padding: 0 .75em; color: var(--vscode-descriptionForeground); }
+    .step-chat-context-notice { margin: 0 0 .5em; color: var(--vscode-descriptionForeground); font-size: 13px; }
     .step-chat-unavailable[hidden] { display: none; }
     .step-chat-activity { margin-bottom: 1em; color: var(--vscode-descriptionForeground); }
     .step-chat-activity summary { cursor: pointer; }
@@ -449,7 +483,7 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
 <body data-token="${escapeHtml(nonce)}" data-tour-id="${escapeHtml(model.tourId)}" data-step="${model.stepNumber}">
   <header>
     <div class="tour-toolbar">
-      <small>${escapeHtml(model.tourTitle)}</small>
+      <small>${escapeHtml(model.tourTitle)}${model.codeProvenance ? ` · ${escapeHtml(model.codeProvenance)}` : ""}</small>
       <nav class="tour-navigation" aria-label="Tour navigation">
         ${model.canEdit ? '<button type="button" data-action="editStep" title="Edit this step in the Markdown editor">Edit</button>' : ""}
         <button type="button" data-action="previous" title="${escapeHtml(model.stepNumber > 0 ? "Previous step" : model.previousTourTitle ? `Previous tour: ${model.previousTourTitle}` : "No previous step")}"${previousEnabled ? "" : " disabled"}><span aria-hidden="true">←</span> Previous</button>
@@ -461,9 +495,11 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
   </header>
   <article>
     <h1>${escapeHtml(model.stepTitle)}</h1>${anchor}
+    ${model.sourceDiagnostic ? contextNoticeHtml(model.sourceDiagnostic, { status: true }) : ""}
     ${renderMarkdownToHtml(model.description)}
     <section class="step-chat" aria-label="Step discussion">
       <h2>Ask about this step</h2>
+      <p class="step-chat-context-notice" id="step-chat-provenance"${model.chatProvenance ? "" : " hidden"}>${escapeHtml(model.chatProvenance ?? "")}</p>
       ${renderUnavailableHtml(model.chatUnavailable)}
       <ol class="step-chat-log" id="step-chat-log">${renderStepChatLogHtml(
         model.chatExchanges,
@@ -618,7 +654,7 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
           + (model.value === selected ? ' selected' : '') + '>'
           + escapeHtml(model.name) + '</option>'
         ).join("");
-    // The Model control stays visible for as long as an Agent Selection owns
+    // The Model control stays visible for as long as an Agent Controller owns
     // the panel: an agent that announces no model says so instead of hiding.
     const setModels = (models, selected) => {
       chatModels = Array.isArray(models) ? models : [];
@@ -675,6 +711,11 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
     window.addEventListener("message", event => {
       const message = event.data;
       if (!message || message.type !== "stepChat" || !Array.isArray(message.exchanges)) return;
+      const provenance = document.getElementById("step-chat-provenance");
+      if (provenance) {
+        provenance.textContent = message.capturedProvenance ?? "";
+        provenance.hidden = !message.capturedProvenance;
+      }
       setAgents(message.agents);
       if (Array.isArray(message.modelOptions)) setModels(message.modelOptions, message.model);
       if (chatAgent) {
@@ -710,6 +751,7 @@ export function createTourWebviewHtml(model: TourWebviewModel, nonce: string): s
               + '</ul></details>';
           return '<li class="step-chat-question">' + escapeHtml(exchange.question) + "</li>" +
           '<li class="step-chat-answer' + (exchange.failed ? " step-chat-error" : "") + (exchange.pending ? " step-chat-pending" : "") + (exchange.interrupted ? " step-chat-interrupted" : "") + '">'
+          + (exchange.contextNoticeHtml ?? '')
           + agentCaptionHtml
           + forbiddenHtml
           + (exchange.activityHtml ? '<details class="step-chat-activity"' + (exchange.pending ? ' open' : '') + '><summary>Model activity</summary>' + exchange.activityHtml + '</details>' : '')

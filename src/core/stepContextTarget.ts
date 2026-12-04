@@ -1,0 +1,167 @@
+/**
+ * The one classification of a Tour Step target, shared by every reader
+ * (ADR 0043).
+ *
+ * A Step declares one target — a file, a non-file URI, a directory, a view,
+ * commands, or embedded content. What the reader displays is what the Step
+ * Context sends, so the decision to show a target, to ignore it outside VS
+ * Code, or to report it instead of substituting another version of the code
+ * is made once here and consumed by both hosts. Neither host re-decides a
+ * case: the terminal reads the bytes it renders and hands them over, VS Code
+ * hands over the buffer it displays.
+ *
+ * Nothing is ever truncated and nothing is ever replaced: a target that
+ * cannot be shown — binary or absent — comes back with a diagnostic the reader
+ * displays and the prompt reports to the agent. Size is not decided here: the
+ * ceiling belongs to what a Step Context transmits, so a file of any size is
+ * classified on its content and the window of `stepContextWindow.ts` decides
+ * whether the code can travel.
+ */
+
+/** The diagnostic of a target that contains a NUL byte. */
+export const BINARY_NOT_DISPLAYABLE = "binary file not displayable";
+
+/** The diagnostic of a current file that is not there. */
+export const FILE_NOT_FOUND = "file not found";
+
+/** The reader-side note of an action only VS Code can run. */
+export const VSCODE_ONLY_NOTE = "action available only in VS Code";
+
+/**
+ * The resolved target of a Tour Step, as the `.tour` schema declares it. A
+ * `CodeTourStep` satisfies this shape, so a host passes the declared target it
+ * resolved instead of fabricating a Tour Step to call the classifier.
+ */
+export interface StepContextTarget {
+  /** The tour-relative file the step opens. */
+  file?: string;
+  /** A URI to open instead of a file; only `file:` is a file outside VS Code. */
+  uri?: string;
+  /** The directory the step presents, with no code. */
+  directory?: string;
+  /** A VS Code view the step focuses, with no code. */
+  view?: string;
+  /** VS Code commands the step runs, with no code. */
+  commands?: readonly string[];
+  /** The content embedded in the Tour, displayed as the step's file. */
+  contents?: string;
+}
+
+/**
+ * What the host holds of a file target: the size it can probe without
+ * loading the target, and the content it displays. VS Code hands over the
+ * buffer of the visible editor; the terminal reads the file it renders.
+ */
+export interface StepContextTargetContent {
+  /**
+   * The target's size in bytes, probed without reading it. `undefined` when
+   * the target is absent. When omitted, the size of the read content counts.
+   */
+  byteLength?(): number | undefined;
+  /**
+   * The whole displayed content: the decoded text, or the bytes the
+   * classifier decodes as UTF-8. `undefined` when the target cannot be read.
+   */
+  read(): string | Uint8Array | undefined;
+}
+
+/** What a target displays, and what had to be reported instead. */
+export interface StepContextTargetResolution {
+  kind: "code" | "binary" | "missing" | "directory" | "none" | "vscode-only";
+  /** The path the reader shows for the target. */
+  label?: string;
+  /** The whole displayed text the Step Context Window is built from. */
+  text?: string;
+  /** What the reader displays and the prompt reports. */
+  diagnostic?: string;
+  /** The reader-side note for an action only VS Code can run. */
+  note?: string;
+  /** The Code Provenance of the text; the label itself belongs to #390. */
+  provenance?: "embedded content";
+}
+
+/** The single classification of one Tour Step target. */
+export function classifyStepContextTarget(
+  step: StepContextTarget,
+  content?: StepContextTargetContent
+): StepContextTargetResolution {
+  if (step.contents !== undefined) {
+    const label = step.file || "Embedded content";
+    const displayed = content?.read();
+    const text = typeof displayed === "string"
+      ? displayed
+      : displayed === undefined
+        ? step.contents
+        : decodeUtf8(displayed);
+    return classifyText(label, text, "embedded content");
+  }
+  if (step.directory) {
+    return { kind: "directory", label: step.directory };
+  }
+  if (step.view !== undefined || step.commands !== undefined) {
+    return { kind: "vscode-only", note: VSCODE_ONLY_NOTE };
+  }
+  if (step.file || step.uri) {
+    const label = (step.file || step.uri)!;
+    if (!content) {
+      // A non-file URI is only an action when the host cannot display it:
+      // VS Code opens it, every other reader shows the note (#388).
+      if (step.uri !== undefined && !isFileUri(step.uri)) {
+        return { kind: "vscode-only", label, note: VSCODE_ONLY_NOTE };
+      }
+      return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
+    }
+    // The probe answers for the target's presence, and nothing else: a host
+    // that can stat without reading reports an absent target as such, while
+    // the size of a present one no longer rejects it before its window.
+    if (content.byteLength && content.byteLength() === undefined) {
+      return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
+    }
+    const displayed = content.read();
+    if (displayed === undefined) {
+      return { kind: "missing", label, diagnostic: FILE_NOT_FOUND };
+    }
+    return classifyText(
+      label,
+      typeof displayed === "string" ? displayed : decodeUtf8(displayed)
+    );
+  }
+  return { kind: "none" };
+}
+
+export function requireStepText(file: string, content: StepContextTargetContent): string {
+  const target = classifyStepContextTarget({ file }, content);
+  if (target.text === undefined) throw new Error(target.diagnostic ?? FILE_NOT_FOUND);
+  return target.text;
+}
+
+/** The shape decision of an available text target. */
+function classifyText(
+  label: string,
+  text: string,
+  provenance?: "embedded content"
+): StepContextTargetResolution {
+  if (text.includes("\u0000")) {
+    return { kind: "binary", label, diagnostic: BINARY_NOT_DISPLAYABLE };
+  }
+  return {
+    kind: "code",
+    label,
+    text,
+    ...(provenance ? { provenance } : {})
+  };
+}
+
+/** Only a `file:` URI names a file a reader can read without VS Code. */
+function isFileUri(uri: string): boolean {
+  return uri.toLowerCase().startsWith("file:");
+}
+
+/**
+ * UTF-8 only: invalid sequences decode to U+FFFD, the one replacement
+ * character the reader displays and the sent text carries — both come from
+ * this single decoding.
+ */
+function decodeUtf8(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}

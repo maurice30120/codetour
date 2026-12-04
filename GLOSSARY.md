@@ -92,6 +92,18 @@ _Avoid_: Prototype, variant A
 A discussion with an agent about one Tour Step, grounded in its displayed code and explanation; each Tour Step has its own.
 _Avoid_: Tour chat, workspace chat
 
+**Step Context**:
+What a Tour Step Conversation's agent is given about its Tour Step when a session opens: the full description, the targeted code or diff with its Code Provenance, and the step's completed exchanges in order.
+_Avoid_: Prompt context, grounding
+
+**Context Window**:
+The bounded run of lines around a Tour Anchor that a Step Context carries when the whole file is longer; never smaller than the explicitly targeted code.
+_Avoid_: Excerpt, snippet
+
+**Code Provenance**:
+Which version of the code a reader displays and grounds the agent in: the current code, a Git snapshot at one commit, a comparison between two commits, embedded content, local changes, or unavailable code.
+_Avoid_: Source, origin, version label
+
 **Forbidden tool**:
 A tool call a Tour Step Conversation's agent is never allowed to run — one that writes, deletes, moves or executes; the reader is told when one runs anyway.
 _Avoid_: Disallowed tool, unsafe tool
@@ -133,6 +145,14 @@ _Avoid_: Auto model, hidden model
 **Agent Probe**:
 The one bounded handshake that turns an Agent Profile's unknown or unverified availability into a state the reader can act on, without asking a question.
 _Avoid_: Health check, ping, preflight
+
+**Agent Controller**:
+The one object a Playback Surface owns to select, probe, launch and release the Agent Profiles that answer its Tour Step Conversations — the selection rules, the Agent Probe and its refresh, the confirmed Effective Agent and Effective Model, the reader's model memory, and the connection plan the host presents — with one instance per reader and never a singleton.
+_Avoid_: Conversation controller, agent manager, agent stack
+
+**ACP Session**:
+One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash or a change of agent releases the session with its process.
+_Avoid_: Chat session, Step Chat session, ACP connection
 
 ### Distribution
 

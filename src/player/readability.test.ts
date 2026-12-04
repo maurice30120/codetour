@@ -65,3 +65,18 @@ test("image spacing preserves inline images, code examples and list indentation"
   ].join("\n");
   assert.equal(spaceDescriptionImages(content), content);
 });
+
+test("SVG data images render without allowing unsafe markup or data links", () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64");
+  const url = `data:image/svg+xml;base64,${svg}`;
+  const html = renderMarkdownToHtml([
+    `![Diagram](${url})`,
+    `[Open SVG](${url})`,
+    `<img src="${url}" onerror="alert(1)">`,
+    '<script>alert(1)</script>',
+    '[Bad](javascript:alert(1))'
+  ].join("\n\n"));
+  assert.match(html, /<img[^>]+src="data:image\/svg\+xml;base64,/);
+  assert.doesNotMatch(html, /<a[^>]+href="data:/);
+  assert.doesNotMatch(html, /<script|onerror=|href="javascript:/i);
+});

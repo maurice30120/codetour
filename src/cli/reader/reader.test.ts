@@ -1,16 +1,24 @@
 import * as assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type {
+  AcpModelSelector,
+  AgentSession,
   StepChatAgentIdentity,
   StepChatAnswerEvents,
   StepChatRequest
-} from "../../agent/stepChatContract";
+} from "codetour-agent-management";
 import { NarrationController } from "../narration/NarrationController";
 import type { NarrationEngine } from "../narration/SystemSpeech";
-import type { ConversationResponder, CommitFileReader, DescriptionRenderer, StepContextResolver } from "./collaborators";
+import { resolveReadonlyStepContext } from "../stepContext";
+import type { ConversationResponder, DescriptionRenderer, StepContextResolver } from "./collaborators";
 import { createReader, type TourReader } from "./reader";
 import type { ReaderViewModel } from "./viewModel";
+import { VSCODE_ONLY_NOTE } from "../../core/stepContextTarget";
 
 /**
  * The reading interface of the terminal Tour reader (spec #93). Every test
@@ -99,22 +107,78 @@ class FakeResponder implements ConversationResponder {
   agent: StepChatAgentIdentity | undefined = { agent: "Fake", effective: false };
   readonly requests: StepChatRequest[] = [];
   cancellations = 0;
+  /** The sessions the engine opened, and how many of them it released. */
+  sessions = 0;
+  closedSessions = 0;
   disposed = false;
   /** The answer the next question resolves with; the test can override it. */
   nextAnswer: (request: StepChatRequest, events?: StepChatAnswerEvents) => Promise<string> =
     async () => "Fake answer";
 
+  /** The model selector the answering agent announces, if any. */
+  selector: AcpModelSelector | undefined;
+  /** The value the agent adopts when the reader chooses it. */
+  adopt = true;
+  /** Every value the reader requested, in order. */
+  readonly requested: string[] = [];
+
   identity(): StepChatAgentIdentity | undefined {
     return this.agent;
   }
 
-  answer(request: StepChatRequest, events?: StepChatAnswerEvents): Promise<string> {
-    this.requests.push(request);
-    return this.nextAnswer(request, events);
+  /**
+   * The agent stack the conversation engine drives: one scripted session
+   * whose messages are the requests this fake records, so the tests stay at
+   * the reader's interface (ADR 0042).
+   */
+  openSession(): AgentSession {
+    const responder = this;
+    responder.sessions++;
+    // The session's workspace: the one the message that opened it declared.
+    // A later message of the same session omits it, as the Agent Controller's
+    // sessions fall back to their controller's root (ADR 0042).
+    let root = "";
+    return {
+      identity: () => responder.identity(),
+      models: () => responder.selector
+        ? { options: responder.selector.values, model: responder.selector.value }
+        : undefined,
+      prompt: (message, events) => {
+        root = message.workspaceRoot ?? root;
+        const request: StepChatRequest = {
+          question: message.text,
+          context: message.context,
+          reference: message.reference,
+          history: [...(message.history ?? [])],
+          workspaceRoot: root
+        };
+        responder.requests.push(request);
+        const answerEvents: StepChatAnswerEvents = {
+          onAnswerDelta: events?.onTextChunk,
+          onThoughtDelta: events?.onThoughtChunk,
+          onActivity: events?.onActivity,
+          onToolUse: events?.onToolUse
+        };
+        return Promise.resolve(responder.nextAnswer(request, answerEvents));
+      },
+      cancel: () => {
+        responder.cancellations++;
+      },
+      close: async () => {
+        responder.closedSessions++;
+      }
+    };
   }
 
-  cancel(): void {
-    this.cancellations++;
+  model(): AcpModelSelector | undefined {
+    return this.selector;
+  }
+
+  selectModel(value: string): void {
+    this.requested.push(value);
+    if (this.adopt && this.selector?.values.some(option => option.value === value)) {
+      this.selector = { ...this.selector, value };
+    }
   }
 
   dispose(): void {
@@ -141,21 +205,20 @@ function harness(
     context?: StepContextResolver;
     columns?: number;
     rows?: number;
-    readCommitFile?: CommitFileReader;
     tour?: Partial<CodeTour>;
+    root?: string;
   } = {}
 ): Harness {
   const speech = new FakeSpeechEngine();
   const descriptions = new FakeDescriptionRenderer();
   const reader = createReader({
     tour: tourWith(steps, options.tour),
-    root: "/workspace",
+    root: options.root ?? "/workspace",
     // The engine seam, composed as the entry point composes it (spec #93).
     speech: new NarrationController({ engine: speech }),
     descriptionRenderer: descriptions.render,
     resolveStepContext: options.context ?? (() => ({ kind: "none" })),
     responder: options.responder,
-    readCommitFile: options.readCommitFile,
     columns: options.columns,
     rows: options.rows
   });
@@ -219,6 +282,32 @@ test("opening a Tour renders the first Step and commits the painted reading stat
   assert.equal(state.emptyMessage, undefined);
 });
 
+test("the reader shows the Step's Code Provenance and the one its conversation captured", async () => {
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [{ title: "Only", description: "Hello", file: "src/a.ts", line: 1 }],
+    {
+      responder,
+      context: () => ({
+        kind: "code", label: "src/a.ts", text: "one\ntwo", source: "one\ntwo",
+        provenance: "Snapshot deadbee", readFile: async () => "one\ntwo"
+      })
+    }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>only</p>");
+  await opening;
+  assert.equal(reader.getState().codeProvenance, "Snapshot deadbee");
+  assert.equal(reader.getState().conversation.capturedProvenance, undefined);
+
+  await reader.ask("why?");
+  assert.equal(responder.requests[0].reference?.provenance, "Snapshot deadbee");
+  assert.match(
+    reader.getState().conversation.capturedProvenance ?? "",
+    /^Context: Snapshot deadbee, captured at /
+  );
+});
+
 test("a Step without a title falls back to its number and its anchor carries the diff kind", async () => {
   const { reader, descriptions } = harness(
     [{ description: "Hello", uri: "https://example.test/doc" }],
@@ -233,6 +322,36 @@ test("a Step without a title falls back to its number and its anchor carries the
   // diff flag whose " · diff" suffix the adapter derives when painting.
   assert.equal(state.anchor.target, "https://example.test/doc");
   assert.equal(state.anchor.diff, true);
+});
+
+test("a Step reduced to a directory displays the folder as its target", async () => {
+  const { reader, descriptions } = harness(
+    [{ description: "The source folder.", directory: "src" }],
+    { context: () => ({ kind: "directory", label: "src" }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  const state = reader.getState();
+  // The target, the fallback title and the note come from the one shared
+  // description module the web server reads too.
+  assert.equal(state.anchor.target, "src");
+  assert.equal(state.stepTitle, "Step 1");
+  assert.equal(state.note, undefined);
+});
+
+test("a Step reduced to a view displays the view and its VS Code-only note", async () => {
+  const { reader, descriptions } = harness(
+    [{ description: "The explorer.", view: "explorer" }],
+    { context: () => ({ kind: "none", label: "explorer", note: VSCODE_ONLY_NOTE }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  const state = reader.getState();
+  assert.equal(state.anchor.target, "explorer");
+  assert.equal(state.stepTitle, "Step 1");
+  assert.equal(state.note, VSCODE_ONLY_NOTE);
 });
 
 test("a code Step context becomes the source section with its label stripped", async () => {
@@ -271,6 +390,33 @@ test("a Step without a target context paints no source section", async () => {
   descriptions.commit(0, "<p>rendered</p>");
   await opening;
   assert.equal(reader.getState().source, undefined);
+});
+
+test("an action only VS Code runs becomes a note, with no source section", async () => {
+  const { reader, descriptions } = harness(
+    [{ description: "Hello", view: "explorer" }],
+    { context: () => ({ kind: "none", note: VSCODE_ONLY_NOTE }) }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  const state = reader.getState();
+  // The Step stays readable: its description, its conversation and the
+  // discreet note; no code panel and no invented target.
+  assert.equal(state.note, VSCODE_ONLY_NOTE);
+  assert.equal(state.source, undefined);
+  assert.equal(state.descriptionHtml, "<p>rendered</p>");
+  assert.equal(state.conversation.hasResponder, false);
+});
+
+test("a code Step carries no VS Code-only note", async () => {
+  const { reader, descriptions } = harness([{ description: "Hello", file: "src/a.ts" }], {
+    context: () => ({ kind: "code", label: "src/a.ts", text: "one\ntwo" })
+  });
+  const opening = reader.open();
+  descriptions.commit(0, "<p>rendered</p>");
+  await opening;
+  assert.equal(reader.getState().note, undefined);
 });
 
 test("navigation moves the target at the keypress and displays it when the render commits", async () => {
@@ -469,13 +615,25 @@ test("a failed initial render reports the diagnostic with nothing displayed", as
   assert.equal(state.finished, true);
 });
 
-test("a diff Step without a resolved diff fails the render with the terminal error", async () => {
+test("a diff Step whose comparison is unavailable keeps the reader on the Step", async () => {
+  // An unavailable comparison is a state of the Step, not the end of the
+  // session: the description and the conversation stay available while the
+  // code area says why there is no comparison (ADR 0043).
+  const reason = "The comparison of src/a.ts between " + "b".repeat(40) +
+    " and " + "a".repeat(40) + " is unavailable: Invalid persisted Git commit " +
+    "a".repeat(40) + ".";
   const { reader, descriptions } = harness(
     [
       { title: "First", description: "Hello" },
       { description: "Comparison", display: "diff", file: "src/a.ts" }
     ],
-    { context: () => ({ kind: "none" }) }
+    {
+      context: () => ({
+        kind: "unavailable",
+        label: "src/a.ts",
+        diagnostic: reason
+      })
+    }
   );
   const opening = reader.open();
   descriptions.commit(0, "<p>first</p>");
@@ -483,15 +641,13 @@ test("a diff Step without a resolved diff fails the render with the terminal err
   reader.navigateTo(1);
   descriptions.commit(1, "<p>comparison</p>");
   await flush();
-  const fatal = reader.getState().fatal;
-  assert.equal(
-    fatal?.message,
-    "CodeTour terminal stopped: Tour 'Reader', step 2 ('Untitled'), Git diff: " +
-      "persisted base/head snapshot or file comparison unavailable"
-  );
-  // The typed error's identity survives the boundary: the view model keeps
-  // the class name next to the message (spec #93).
-  assert.equal(fatal?.name, "TerminalStepRenderError");
+  const state = reader.getState();
+  assert.equal(state.fatal, undefined);
+  assert.equal(state.finished, false);
+  assert.equal(state.displayedStep, 1);
+  assert.equal(state.descriptionHtml, "<p>comparison</p>");
+  assert.equal(state.source?.kind, "unavailable");
+  assert.equal(state.source?.lines.join("\n"), reason);
 });
 
 test("a failed render keeps the typed error's identity in the view model", async () => {
@@ -662,6 +818,52 @@ test("a navigation superseding a resize render wins the scroll policy", async ()
   assert.equal(state.scroll.stepScrollTop, 0);
 });
 
+test("the `c` key clears every conversation of the reader and releases the session", async () => {
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [
+      { title: "First", description: "Hello", file: "src/a.ts", line: 1 },
+      { title: "Second", description: "World", file: "src/b.ts", line: 1 }
+    ],
+    { responder }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>first</p>");
+  await opening;
+  await reader.ask("why?");
+  reader.navigateTo(1);
+  descriptions.commit(1, "<p>second</p>");
+  await flush();
+  await reader.ask("what next?");
+  assert.equal(responder.sessions, 2);
+  assert.equal(reader.getState().conversation.exchanges.length, 1);
+
+  // The command is identifiable on the status line while there is something
+  // to clear, exactly like the web reader's button (spec #383, #410).
+  assert.match(reader.getState().status.hints, /c clear/);
+  assert.ok(reader.wouldConsume({ key: "c" }));
+
+  const cleared = reader.pressKey({ key: "c" });
+  // Every conversation of the reader is emptied, not only the displayed one...
+  assert.deepEqual(cleared.conversation.exchanges, []);
+  assert.doesNotMatch(cleared.status.hints, /c clear/);
+  // ...and the active ACP session is released with its child process.
+  assert.equal(responder.closedSessions, 2, "the active session was closed");
+  assert.equal(cleared.conversation.responding, false);
+
+  // Returning to the Step that has been cleared shows no exchange: the reader
+  // starts its conversations over, and its next question opens a session with
+  // a complete Step Context and no history.
+  reader.navigateTo(0);
+  descriptions.commit(0, "<p>first</p>");
+  await flush();
+  assert.deepEqual(reader.getState().conversation.exchanges, []);
+  await reader.ask("again?");
+  assert.equal(responder.sessions, 3);
+  assert.deepEqual(responder.requests[2].history, []);
+  assert.ok(responder.requests[2].context, "the question is grounded in its Step again");
+});
+
 test("the status line reports the reading mode and its key hints", async () => {
   const { reader, descriptions } = harness([{ title: "Only", description: "Hello" }]);
   const opening = reader.open();
@@ -672,7 +874,7 @@ test("the status line reports the reading mode and its key hints", async () => {
   assert.equal(reader.getState().status.hints, " ←/→ step · j/k scroll · q quit");
 });
 
-test("a wide terminal spells the hints out and an agent adds the ask hint", async () => {
+test("a wide terminal spells the hints out and an agent adds the ask and model hints", async () => {
   const { reader, descriptions } = harness([{ title: "Only", description: "Hello" }], {
     columns: 130,
     responder: new FakeResponder()
@@ -682,7 +884,9 @@ test("a wide terminal spells the hints out and an agent adds the ask hint", asyn
   await opening;
   const status = reader.getState().status;
   assert.equal(status.mode, "READ");
-  assert.equal(status.hints, " ←/→ previous/next · j/k scroll · PgUp/PgDn page · a ask · q quit");
+  // The fake responder accepts a model change, so the reader offers the
+  // model key next to the ask key (ticket #266).
+  assert.equal(status.hints, " ←/→ previous/next · j/k scroll · PgUp/PgDn page · a ask · m model · q quit");
   // The right segments: the voice state first, then the agent.
   assert.deepEqual(status.rightSegments, ["VOICE OFF", "fake (preselected)"]);
 });
@@ -864,11 +1068,12 @@ test("Enter submits the trimmed question, exits ask mode and dispatches it", asy
   await flush();
   assert.equal(responder.requests.length, 1);
   assert.equal(responder.requests[0].question, "why");
-  // The question is grounded in the Step the reader sees (spec #93).
+  // The question is grounded in the Step the reader sees (spec #93): the
+  // shared Step Context Window of that source, not the raw text.
   assert.deepEqual(responder.requests[0].context, {
     available: true,
     path: "src/a.ts",
-    code: "line",
+    code: "src/a.ts:1-1 (total 1 line)\n    1  line",
     description: "Hello"
   });
   assert.equal(responder.requests[0].workspaceRoot, "/workspace");
@@ -876,6 +1081,28 @@ test("Enter submits the trimmed question, exits ask mode and dispatches it", asy
   assert.equal(done.composer.mode, "idle");
   assert.equal(done.conversation.exchanges.length, 1);
   assert.equal(done.conversation.exchanges[0].answer, "Fake answer");
+});
+
+test("an unresolved anchor is shown before a question and the agent gets the same diagnostic", async () => {
+  const responder = new FakeResponder();
+  const diagnostic = "The anchor was not found; the whole file is sent.";
+  const { reader, descriptions } = harness(
+    [{ title: "Only", description: "Hello", file: "src/a.ts", contents: "line", pattern: "nowhere" }],
+    { responder, context: resolveReadonlyStepContext }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>only</p>");
+  await opening;
+  assert.equal(reader.getState().note, diagnostic);
+  assert.deepEqual(reader.getState().source?.lines, ["line"]);
+  assert.equal(responder.requests.length, 0);
+
+  await reader.ask("why?");
+
+  assert.equal(reader.getState().conversation.exchanges[0].contextDiagnostic, diagnostic);
+  const context = responder.requests[0].context!;
+  assert.ok(context.available && !("diff" in context));
+  assert.equal(context.diagnostic, diagnostic);
 });
 
 test("suggestion keys ask the matching suggestion when it exists", async () => {
@@ -918,6 +1145,8 @@ test("a question without an agent fails the exchange with the guidance", async (
     activity: undefined,
     toolUses: [],
     agent: undefined,
+    // The resolver returned no context at all: nothing degraded.
+    contextDiagnostic: undefined,
     pending: false,
     interrupted: false,
     failed: true
@@ -1137,7 +1366,8 @@ test("a finished session ignores resize and further questions", async () => {
 test("an exchange is recorded under its own Step across navigation", async () => {
   const responder = new FakeResponder();
   let release: (() => void) | undefined;
-  responder.nextAnswer = () => new Promise<string>(resolve => {
+  responder.nextAnswer = (_request, events) => new Promise<string>(resolve => {
+    events?.onAnswerDelta?.("partial ");
     release = () => resolve("answer");
   });
   const { reader, descriptions } = harness([
@@ -1159,14 +1389,17 @@ test("an exchange is recorded under its own Step across navigation", async () =>
   let state = reader.getState();
   assert.equal(state.currentStep, 1);
   assert.equal(state.conversation.exchanges.length, 0);
-  // The exchange stayed with the Step it was asked about.
+  // The exchange stayed with the Step it was asked about, and the step change
+  // released its session: the answer still in flight was interrupted and keeps
+  // only what streamed, never the late completion (ADR 0042).
   reader.navigateTo(0);
   descriptions.commit(0, "<p>first again</p>");
   await flush();
   state = reader.getState();
   assert.equal(state.conversation.exchanges.length, 1);
   assert.equal(state.conversation.exchanges[0].question, "about the first?");
-  assert.equal(state.conversation.exchanges[0].answer, "answer");
+  assert.equal(state.conversation.exchanges[0].interrupted, true);
+  assert.equal(state.conversation.exchanges[0].answer, "partial ");
 });
 
 test("the conversation panel pins to the bottom of the extents the adapter reports", async () => {
@@ -1251,6 +1484,7 @@ test("a question begins a pending exchange before the agent is contacted", async
     toolUses: [],
     // The agent is not named before its handshake confirms one.
     agent: undefined,
+    contextDiagnostic: undefined,
     pending: true,
     interrupted: false,
     failed: false
@@ -1328,27 +1562,42 @@ test("tool uses are stored keyed by call and the latest activity wins", async ()
   assert.equal(exchange.activity, "src/a.ts (completed)");
 });
 
-test("a completed exchange becomes the history of the Step's next question", async () => {
+test("a completed exchange becomes the history of the Step's next session", async () => {
   const responder = new FakeResponder();
   responder.nextAnswer = async () => "first answer";
-  const { reader, descriptions } = harness([{ title: "Only", description: "Hello" }], {
-    responder
-  });
+  const { reader, descriptions } = harness([
+    { title: "First", description: "Hello" },
+    { title: "Second", description: "World" }
+  ], { responder });
   const opening = reader.open();
-  descriptions.commit(0, "<p>only</p>");
+  descriptions.commit(0, "<p>first</p>");
   await opening;
   await reader.ask("first?");
   responder.nextAnswer = async () => "second answer";
   await reader.ask("second?");
-  // Every exchange that completed feeds the follow-up question, empty
-  // answers included; a failed, interrupted or still-pending exchange
-  // never does (ADR 0027) — and the history is per Step.
+  // A follow-up continues the session its Step opened: it reinjects neither
+  // the Step Context nor the exchanges the agent already holds (ADR 0042).
   assert.deepEqual(responder.requests[0].history, []);
-  assert.deepEqual(responder.requests[1].history, [
-    { question: "first?", answer: "first answer" }
+  assert.deepEqual(responder.requests[1].history, []);
+  assert.equal(responder.requests[1].context, undefined);
+
+  // Leaving the Step releases that session: the next question opens a new one,
+  // whose first message carries the Step Context and the exchanges that
+  // completed — empty answers included; a failed, interrupted or still-pending
+  // exchange never does (ADR 0042).
+  reader.navigateTo(1);
+  descriptions.commit(1, "<p>second</p>");
+  await flush();
+  reader.navigateTo(0);
+  descriptions.commit(0, "<p>first again</p>");
+  await flush();
+  responder.nextAnswer = async () => "third answer";
+  await reader.ask("third?");
+  assert.equal(responder.requests[2].context?.description, "Hello");
+  assert.deepEqual(responder.requests[2].history, [
+    { question: "first?", answer: "first answer" },
+    { question: "second?", answer: "second answer" }
   ]);
-  // The history is per Step: it follows the Step the question was asked about.
-  assert.equal(responder.requests[1].history.length, 1);
 });
 
 test("suggestion digits are ignored while an answer streams", async () => {
@@ -1409,22 +1658,33 @@ test("without an agent the panel keeps its guidance and the Step's suggestions",
   assert.equal(after[0].answer, "This step's responder is not available. Tour reading stays usable.");
 });
 
-test("a diff Step question is grounded in both commit snapshots", async () => {
+test("a diff Step question carries the displayed diff, byte for byte", async () => {
   const baseRef = "b".repeat(40);
   const headRef = "a".repeat(40);
-  // A fake commit file reader standing in for `git show`: the grounding
-  // never runs Git in this suite.
-  const snapshots = new Map([
-    [baseRef + ":src/old.ts", "the original content"],
-    [headRef + ":src/a.ts", "the modified content"]
-  ]);
+  const displayed = [
+    "diff --git a/src/old.ts b/src/a.ts",
+    "rename from src/old.ts",
+    "rename to src/a.ts",
+    "--- a/src/old.ts",
+    "+++ b/src/a.ts",
+    "@@ -1 +1 @@",
+    "-the original content",
+    "+the modified content"
+  ].join("\n");
   const responder = new FakeResponder();
   const { reader, descriptions } = harness(
     [{ title: "Compare", description: "Hello", display: "diff", file: "src/a.ts", baseFile: "src/old.ts" }],
     {
       responder,
-      context: () => ({ kind: "diff", label: "src/a.ts (base ↔ head)", text: "+the diff" }),
-      readCommitFile: (ref, file) => snapshots.get(ref + ":" + file),
+      // The resolution the reader paints is the resolution the agent gets.
+      context: () => ({
+        kind: "diff",
+        label: "src/old.ts → src/a.ts (base ↔ head)",
+        text: displayed,
+        comparison: {
+          baseFile: "src/old.ts", baseRef, file: "src/a.ts", ref: headRef
+        }
+      }),
       tour: { baseRef, ref: headRef }
     }
   );
@@ -1432,18 +1692,64 @@ test("a diff Step question is grounded in both commit snapshots", async () => {
   descriptions.commit(0, "<p>compare</p>");
   await opening;
   await reader.ask("what changed?");
-  // The question carries both sides of the displayed diff, each identified
-  // with its own path and commit — never another file (ADR 0019).
+  // The question carries the complete unified diff, with the commits and
+  // paths it compares — never two whole files, never another file (ADR 0043).
   assert.deepEqual(responder.requests[0].context, {
     available: true,
-    path: "src/a.ts",
+    path: "src/old.ts → src/a.ts",
     diff: {
-      original: { path: "src/old.ts", ref: baseRef, code: "the original content" },
-      modified: { path: "src/a.ts", ref: headRef, code: "the modified content" }
+      text: displayed,
+      baseFile: "src/old.ts",
+      baseRef,
+      file: "src/a.ts",
+      ref: headRef
     },
     description: "Hello"
   });
   assert.equal(responder.requests[0].workspaceRoot, "/workspace");
+  // The bytes the reader painted are the bytes the agent received.
+  const painted = reader.getState().source?.lines.join("\n");
+  assert.equal(painted, displayed);
+});
+
+test("an unavailable comparison keeps the description and tells the agent what is missing", async () => {
+  const baseRef = "b".repeat(40);
+  const headRef = "a".repeat(40);
+  const reason = `The comparison of src/a.ts between ${baseRef} and ${headRef} ` +
+    `is unavailable: Invalid persisted Git commit ${headRef}.`;
+  const responder = new FakeResponder();
+  const { reader, descriptions } = harness(
+    [{ title: "Compare", description: "Hello", display: "diff", file: "src/a.ts" }],
+    {
+      responder,
+      context: () => ({
+        kind: "unavailable",
+        label: "src/a.ts",
+        diagnostic: reason,
+        comparison: { baseFile: "src/a.ts", baseRef, file: "src/a.ts", ref: headRef }
+      }),
+      tour: { baseRef, ref: headRef }
+    }
+  );
+  const opening = reader.open();
+  descriptions.commit(0, "<p>compare</p>");
+  await opening;
+  // The Step stays readable: no fatal render, the description is painted and
+  // the code area says why there is no comparison.
+  assert.equal(reader.getState().fatal, undefined);
+  assert.equal(reader.getState().descriptionHtml, "<p>compare</p>");
+  assert.equal(reader.getState().source?.kind, "unavailable");
+  assert.equal(reader.getState().source?.lines.join("\n"), reason);
+  await reader.ask("What changed?");
+  assert.deepEqual(responder.requests[0].context, {
+    available: false,
+    path: "src/a.ts",
+    description: "Hello",
+    diagnostic: reason,
+    comparison: { baseFile: "src/a.ts", baseRef, file: "src/a.ts", ref: headRef }
+  });
+  // The reader reads the same notice next to its question.
+  assert.equal(reader.getState().conversation.exchanges[0].contextDiagnostic, reason);
 });
 
 // --- The paint seam of the rendering adapter (spec #93, ticket #98) ---
@@ -1660,4 +1966,55 @@ test("the panel and the status line follow the effective agent once the handshak
     effective: true
   });
   assert.deepEqual(state.status.rightSegments, ["VOICE OFF", "copilot · gpt-5 (effective)"]);
+});
+
+test("the reader labels the Tour Workspace, not the Tour's description", async () => {
+  // A real Tour Workspace, so the state the label comes from is Git's.
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-reader-provenance-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    writeFileSync(path.join(root, "a.ts"), "export const a = 1;\n");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+
+    // The two descriptions that used to disagree: the sentence the Tour
+    // Generator appends when it includes uncommitted changes, and the same
+    // Tour translated by hand.
+    const generated = {
+      description:
+        "Generated from the merge-base of `main` (`aaaaaaaa`) to `feature` (`bbbbbbbb`), " +
+        "including uncommitted changes (non-reproducible local state)."
+    };
+    const translated = { description: "Généré, modifications locales non reproductibles." };
+    for (const tour of [generated, translated]) {
+      const { reader, descriptions } = harness(
+        [
+          { title: "Folder", description: "Le dossier.", directory: "src" },
+          { title: "Folder again", description: "Encore.", directory: "src" }
+        ],
+        { root, tour }
+      );
+      const opening = reader.open();
+      descriptions.commit(0, "<p>le dossier</p>");
+      await opening;
+      // The worktree is committed: the reader names the current code, and the
+      // generator's sentence does not turn that into a local state.
+      assert.equal(reader.getState().codeProvenance, "Current code");
+
+      // One uncommitted edit, and the reader names the local state it reads.
+      writeFileSync(path.join(root, "a.ts"), "export const a = 2;\n");
+      reader.navigateTo(1);
+      descriptions.commit(1, "<p>encore</p>");
+      await flush();
+      assert.equal(reader.getState().codeProvenance, "Local changes");
+      git("checkout", "--", "a.ts");
+      await reader.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

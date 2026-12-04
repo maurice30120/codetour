@@ -1,0 +1,34 @@
+{
+  "name": "codetour-agent-management",
+  "version": "0.1.0",
+  "description": "Host-neutral Agent Profile management for CodeTour: process, probe, catalogue, selection, ACP session and the Tour Step Conversation responders shared by every reader",
+  "license": "MIT",
+  "author": {
+    "name": "Microsoft Corporation"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/codetour",
+    "directory": "packages/agent-management"
+  },
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "files": [
+    "dist/src"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node ../../scripts/run-compiled-tests.js dist/test"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^18.14.0",
+    "typescript": "^5.9.3"
+  }
+}

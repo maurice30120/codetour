@@ -1,4 +1,4 @@
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type { StepChatAgentIdentity } from "codetour-agent-management";
 import type { StepConversationExchange } from "../../agent/stepConversations";
 import type { TerminalLayout } from "../terminalLayout";
 
@@ -127,6 +127,7 @@ export interface ReaderPicker {
 /** The right-hand Tour Step Conversation panel (ADR 0023). */
 export interface ReaderConversation {
   title: string;
+  capturedProvenance?: string;
   /**
    * A display fragment, deliberately: one of "no agent" | "ready" |
    * "n exchanges", formatted exactly as the panel head paints it.
@@ -150,6 +151,13 @@ export interface ReaderConversation {
   /** True while the displayed Step's answer is streaming: new asks on it are
    * blocked and `q`/Escape interrupt it (ADR 0027). */
   responding: boolean;
+  /**
+   * The connection the reader must run itself — the exact command a terminal
+   * authentication method declared, or why its own request failed. Undefined
+   * when there is nothing to do.
+   */
+  connectionNotice: string | undefined;
+  hasInstalledAgent?: boolean;
 }
 
 /** The status line: mode and key hints on the left, fixed-precedence segments right. */
@@ -229,6 +237,7 @@ export interface ReaderViewModel {
 
   /** The Tour title, untruncated; the adapter fits it to the wordmark bar. */
   tourTitle: string;
+  codeProvenance?: string;
   /** The displayed Step's index and the Tour's Step count; the adapter formats the counter. */
   stepCount: ReaderStepCount;
   /** The article text of the empty paths, painted instead of a Step. */
@@ -247,6 +256,10 @@ export interface ReaderViewModel {
 
   /** The source/diff section; undefined for "none" and "directory" contexts. */
   source: ReaderSourceSection | undefined;
+  /**
+   * A Tour Anchor diagnostic or a note about an action available only in VS Code.
+   */
+  note: string | undefined;
 
   conversation: ReaderConversation;
   composer: ReaderComposer;

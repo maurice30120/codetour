@@ -4,15 +4,14 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { AgentSelection } from "./agent/agentCatalogue";
-import { probeAgentProfile } from "./agent/agentProbe";
+import { createAgentController } from "codetour-agent-management";
 import { initializeApi } from "./api";
 import { canonicalWorkspacePath } from "./core/workspacePath";
 import { initializeGitApi } from "./git";
 import { registerLiveShareModule } from "./liveShare";
 import { registerNotebookProvider } from "./notebook";
 import { registerPlayerModule } from "./player";
-import { setStepChatAgentSelection } from "./player/stepChat";
+import { setStepChatAgentController } from "./player/stepChat";
 import { registerRecorderModule } from "./recorder";
 import { store } from "./store";
 import {
@@ -124,12 +123,11 @@ export async function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(notebookProvider);
   }
   registerPlayerModule(context);
-  // Tour Step Conversations answer through the Agent Catalogue the reading
-  // panel probes when it opens (ADR 0033): activation composes the probe, and
-  // the panel owns the selection and its availability for its own lifetime.
-  setStepChatAgentSelection(
-    () => new AgentSelection({ probe: (profile, cwd) => probeAgentProfile(profile, cwd) })
-  );
+  // Tour Step Conversations answer through the Agent Controller of
+  // `codetour-agent-management` (ADR 0033): activation registers the package's
+  // composition, and the reading panel owns one controller — its probe, its
+  // selection and its sessions — for its own lifetime.
+  setStepChatAgentController(workspaceRoot => createAgentController({ workspaceRoot }));
   registerRecorderModule();
   registerLiveShareModule();
 

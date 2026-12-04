@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Each file records one decision. Numbers are sequential and have no gaps.
+Each file records one decision, under its own number: the Records table cites each record once, with its link. Numbers are sequential, and a gap stays a gap: no record is ever renumbered to fill one.
 
 Before release 0.2.0 the records carried other numbers, and some were retired with the features they described. Commits, pull requests, issues and the CHANGELOG written before 0.2.0 use the former numbers: read them through the tables below. Inside this repository, a reference to a retired record is written “former ADR NNNN”.
 
@@ -14,12 +14,12 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0004 | 0004 | [Use different Git reference policies by tour type](0004-use-different-git-reference-policies-by-tour-type.md) |
 | 0005 | 0007 | [Render Mermaid diagrams within CodeTour](0005-render-mermaid-diagrams-within-codetour.md) |
 | 0006 | 0008 | [Drop VS Code Web support](0006-drop-vscode-web-support.md) |
-| 0007 | 0009 | [---](0007-centralize-markdown-rendering-and-sanitization.md) |
+| 0007 | 0009 | [Centralize Markdown rendering and sanitization](0007-centralize-markdown-rendering-and-sanitization.md) |
 | 0008 | 0010 | [Keep the commits actually analyzed in a Changes Tour](0008-persist-resolved-changes-tour-comparison.md) |
 | 0009 | 0011 | [Pin the development and CI Node toolchain](0009-pin-the-development-and-ci-node-toolchain.md) |
 | 0010 | 0012 | [Pin vscode-jsonrpc 8.2.0 at the root for the extension bundle](0010-pin-vscode-jsonrpc-at-the-root-for-the-extension-bundle.md) |
-| 0011 | 0013 | [---](0011-run-tour-step-conversations-over-acp-as-a-read-only-client.md) |
-| 0012 | 0014 | [---](0012-fallback-between-acp-agents-with-provider-modes.md) |
+| 0011 | 0013 | [Run Tour Step Conversations over ACP as a read-only client](0011-run-tour-step-conversations-over-acp-as-a-read-only-client.md) |
+| 0012 | 0014 | [Fall back between ACP agents using provider-specific modes](0012-fallback-between-acp-agents-with-provider-modes.md) |
 | 0013 | 0015 | [English UI and code, model answers in the reader's language](0013-english-ui-and-code-answers-in-the-prompt-language.md) |
 | 0014 | 0016 | [Retain Node.js and npm for development and CI](0014-retain-nodejs-and-npm-for-development-and-ci.md) |
 | 0015 | 0017 | [Package the native rasterizer per platform](0015-package-the-native-rasterizer-per-platform.md) |
@@ -48,6 +48,9 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0038 | 0057 | [Create Tours with a skill and a local CLI, and ship no MCP server](0038-create-tours-with-a-skill-and-a-local-cli-and-ship-no-mcp-server.md) |
 | 0039 | 0058 | [Revise a Tour with a partial proposal guarded by a fingerprint](0039-revise-a-tour-with-a-partial-proposal-guarded-by-a-fingerprint.md) |
 | 0040 | — | [Install the standalone CLI per user from release archives](0040-install-the-standalone-cli-per-user-from-release-archives.md) |
+| 0042 | — | [Open one ACP session per Tour Step and reinject its history only when the session opens](0042-open-one-acp-session-per-tour-step-and-reinject-history-only-on-open.md) |
+| 0043 | — | [Build one Step Context for every reader, without ever substituting another version of the code](0043-build-one-step-context-for-every-reader-without-substituting-versions.md) |
+| 0044 | — | [Serve the web reader from the standalone CLI on loopback](0044-serve-the-web-reader-from-the-standalone-cli-on-loopback.md) |
 
 ## Retired former numbers
 
