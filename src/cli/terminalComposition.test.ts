@@ -12,7 +12,7 @@ import type { ConversationResponder } from "./reader/collaborators";
 import { TourStepConversation } from "./reader/conversation";
 import { createReader, type TourReader } from "./reader/reader";
 import { composeConversationResponder, composeTerminalReader } from "./terminal";
-import { createTerminalAgentController } from "./stepChatSupport";
+import { createReaderAgentController } from "./stepChatSupport";
 
 /**
  * The composition root's adaptation of the Agent Controller to the reader's
@@ -267,7 +267,7 @@ test("the reader picks an installed agent and its model before sending a questio
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-reader-agents-"));
   const copilotLog = path.join(root, "copilot.log");
   const piLog = path.join(root, "pi.log");
-  const controller = createTerminalAgentController(root, {
+  const controller = createReaderAgentController(root, {
     profiles: [
       fakeProfile("Copilot", 0, root, copilotLog, "model-option"),
       fakeProfile("Pi", 1, root, piLog, "model-option")
@@ -444,7 +444,7 @@ test("a change of agent or model asked while an answer streams is ignored", {
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-terminal-guard-"));
   const copilotLog = path.join(root, "copilot.log");
   const vibeLog = path.join(root, "vibe.log");
-  const controller = createTerminalAgentController(root, {
+  const controller = createReaderAgentController(root, {
     profiles: [
       // Copilot streams one chunk and keeps its turn open: the answer is
       // visibly in progress when the reader asks for another agent or model.

@@ -19,13 +19,14 @@ export const NO_AGENT_INSTALLED_MESSAGE =
   `No ACP agent is installed (${agentCatalogueLabel("sentence")}).`;
 
 /**
- * The terminal reader's Agent Controller: the one it shares with the VS Code
- * panel and the local web reader (ADR 0044). It owns the probe, the selection
- * and its fallback, the model memory and the ACP sessions of one reading; the
- * terminal composes it here with the catalogue's profiles instead of keeping
- * a composition of its own.
+ * A reading surface's Agent Controller, over the CLI's Agent Profiles: the one
+ * the terminal reader and the local web reader each hold, and the composition
+ * the VS Code panel is handed too (ADR 0044). It owns the probe, the selection
+ * and its fallback, the model memory and the ACP sessions of one reading; both
+ * CLI readers compose it here with the catalogue's profiles instead of keeping
+ * a composition of their own.
  */
-export function createTerminalAgentController(
+export function createReaderAgentController(
   root: string,
   options: { profiles?: readonly AgentProfile[]; env?: NodeJS.ProcessEnv } = {}
 ): AgentController {
