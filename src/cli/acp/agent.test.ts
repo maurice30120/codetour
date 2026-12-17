@@ -1,0 +1,147 @@
+import { test } from "node:test";
+import * as assert from "node:assert/strict";
+import * as acp from "@agentclientprotocol/sdk";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { createCodeTourAcpAgent } from "./agent";
+
+/**
+ * The ACP façade, asserted on the wire a Host sees.
+ *
+ * The client below is the repository's own ACP client — the same one the
+ * reading panel uses — connected in memory to the agent this ticket adds. It
+ * stands in for Zed: no fake Host, no stubbed SDK. Everything asserted here is
+ * something a Host observes: the options a session announces, the notifications
+ * it receives without having asked, and the client-side methods it is never
+ * asked to serve.
+ */
+
+/** A real Git workspace holding the given Tour files. */
+function workspace(tours: Record<string, unknown>): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-"));
+  spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
+  mkdirSync(path.join(root, ".tours"));
+  for (const [file, tour] of Object.entries(tours)) {
+    writeFileSync(path.join(root, ".tours", file), JSON.stringify(tour));
+  }
+  return root;
+}
+
+interface Host {
+  connection: acp.ClientConnection;
+  /** Every block the façade wrote, in arrival order. */
+  blocks: string[];
+  /** Every client-side method the façade asked this Host to serve. */
+  asked: string[];
+}
+
+/** The real ACP client, connected in memory to the façade. */
+function connect(): Host {
+  const blocks: string[] = [];
+  const asked: string[] = [];
+  const record = (method: string) => () => {
+    asked.push(method);
+    throw new acp.RequestError(-32601, "Choosing a Tour or a Step asks the Host for nothing.");
+  };
+  const connection = acp
+    .client({ name: "host-in-memory" })
+    .onRequest(acp.methods.client.fs.readTextFile, record("fs/read_text_file"))
+    .onRequest(acp.methods.client.session.requestPermission, record("session/request_permission"))
+    .onRequest(acp.methods.client.terminal.create, record("terminal/create"))
+    .onNotification(acp.methods.client.session.update, context => {
+      const update = context.params.update;
+      if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+        blocks.push(update.content.text);
+      }
+    })
+    .connect(createCodeTourAcpAgent());
+  return { connection, blocks, asked };
+}
+
+/** The handshake a Host performs before it can open a session. */
+async function openSession(host: Host, cwd: string): Promise<acp.NewSessionResponse> {
+  const initialized = await host.connection.agent.request(acp.methods.agent.initialize, {
+    protocolVersion: acp.PROTOCOL_VERSION,
+    clientCapabilities: { fs: { readTextFile: true }, session: { configOptions: {} } }
+  });
+  assert.equal(initialized.protocolVersion, acp.PROTOCOL_VERSION);
+  return host.connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] });
+}
+
+/** The values a plain select announces, in the order it announces them. */
+function optionsOf(option: acp.SessionConfigOption): { value: string; name: string }[] {
+  assert.equal(option.type, "select", `the ${option.name} option is a select`);
+  const options = (option as acp.SessionConfigSelect).options;
+  assert.ok(Array.isArray(options), `the ${option.name} option lists plain options`);
+  return options as { value: string; name: string }[];
+}
+
+/** The value a select announces as chosen. */
+function currentValueOf(option: acp.SessionConfigOption): string {
+  assert.equal(option.type, "select", `the ${option.name} option is a select`);
+  return (option as acp.SessionConfigSelect).currentValue;
+}
+
+const ARCHITECTURE = {
+  title: "Architecture",
+  description: "How the reader is built",
+  steps: [
+    { title: "Introduction", description: "Welcome." },
+    { title: "The reader", description: "The reader loop." },
+    { description: "A Step with no title." }
+  ]
+};
+
+const CHANGES = {
+  title: "Changes",
+  description: "What the branch changes",
+  steps: [{ title: "The diff", description: "The change." }]
+};
+
+test("a session announces the workspace's Tours and one Step select", { timeout: 30_000 }, async () => {
+  // Two Tour files, named so that discovery has to sort them: the façade
+  // offers the workspace's Tours, in the order every other reader lists them.
+  const root = workspace({ "zebra.tour": ARCHITECTURE, "alpha.tour": CHANGES });
+  const host = connect();
+  try {
+    const session = await openSession(host, root);
+
+    // Exactly two selectors: the Tour and the Step. No agent, no model, no
+    // effort, and no modes list — a mode list would be a third selector.
+    assert.equal(session.configOptions?.length, 2, "the session announces two options");
+    assert.equal(session.modes, undefined, "the session announces no mode list");
+
+    const [tourOption, stepOption] = session.configOptions!;
+    assert.equal(tourOption.id, "tour");
+    assert.equal(tourOption.name, "Tour");
+    assert.equal(stepOption.id, "step");
+    assert.equal(stepOption.name, "Step");
+
+    // The Tours are the discovered ones: both files, sorted by title, and
+    // nothing invented.
+    assert.deepEqual(optionsOf(tourOption).map(option => option.name), ["Architecture", "Changes"]);
+    assert.equal(optionsOf(tourOption).length, 2, "no Tour beyond the two discovered");
+    assert.ok(
+      optionsOf(tourOption).some(option => option.value === currentValueOf(tourOption)),
+      "the announced Tour is one of the offered Tours"
+    );
+
+    // The Steps are the chosen Tour's, labelled by position and title, with the
+    // reader's own fallback for a Step that has no title.
+    assert.deepEqual(
+      optionsOf(stepOption).map(option => option.name),
+      ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"]
+    );
+    assert.deepEqual(optionsOf(stepOption).map(option => option.value), ["0", "1", "2"]);
+    assert.equal(currentValueOf(stepOption), "0", "the session opens on the first Step");
+
+    // Choosing a Tour or a Step is the façade's own work: the Host is asked for
+    // nothing — no file read, no permission, no terminal.
+    assert.deepEqual(host.asked, []);
+  } finally {
+    host.connection.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
