@@ -154,10 +154,14 @@ _Avoid_: Conversation controller, agent manager, agent stack
 One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash or a change of agent releases the session with its process.
 _Avoid_: Chat session, Step Chat session, ACP connection
 
+**Host Session**:
+The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named and the Tour and Tour Step currently selected, it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042).
+_Avoid_: ACP Session, panel session, chat session
+
 ### Distribution
 
 **Host**:
-A tool that receives a CodeTour integration: VS Code receives the extension, GitHub Copilot CLI and Pi receive the Agent Plugin.
+A tool that receives a CodeTour integration: VS Code receives the extension, GitHub Copilot CLI and Pi receive the Agent Plugin, and Zed receives the ACP agent the CLI serves.
 _Avoid_: Agent (for the install target), target, platform
 
 **Installer**:
