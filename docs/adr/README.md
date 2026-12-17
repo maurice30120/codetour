@@ -52,6 +52,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0043 | — | [Build one Step Context for every reader, without ever substituting another version of the code](0043-build-one-step-context-for-every-reader-without-substituting-versions.md) |
 | 0044 | — | [Serve the web reader from the standalone CLI on loopback](0044-serve-the-web-reader-from-the-standalone-cli-on-loopback.md) |
 | 0045 | — | [Leave the author's Mermaid fence to a Host that draws its own diagrams](0045-leave-the-mermaid-fence-to-a-host-that-draws-its-own-diagrams.md) |
+| 0046 | — | [Select the Tour and the Step with two session configuration options](0046-select-the-tour-and-the-step-with-two-session-configuration-options.md) |
 
 ## Retired former numbers
 
