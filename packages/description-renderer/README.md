@@ -4,7 +4,10 @@ Offline, strict-security Mermaid rendering for [CodeTour](https://github.com/mic
 Markdown descriptions. The renderer is the shared description-to-comment-content
 seam: it accepts a complete Markdown description plus the effective VS Code theme
 and returns the final Markdown used by a native VS Code comment, with each
-`mermaid` fence replaced by an in-memory PNG image or a compact warning.
+`mermaid` fence replaced by an in-memory PNG image or a compact warning. A caller
+that reads the description in a Host which draws `mermaid` fences itself asks for
+`diagramMode: "source"` instead, and receives the author's fence untouched
+(ADR 0045).
 
 Design constraints:
 
@@ -65,12 +68,24 @@ syntactic and dependency-free so both sides evaluate them identically.
   refuses unsupported kinds on its own, so the low-level API is safe to call
   directly.
 
+These rules gate a raster, not an author's fence: with `diagramMode: "source"`
+none of them runs, no Mermaid source is parsed and no image is produced, because
+the Host draws the diagrams itself (ADR 0045).
+
 ## API
 
 ```ts
 type DescriptionTheme = "light" | "dark";
+type DiagramImageFormat = "png" | "svg";
+type DiagramMode = "rasterized" | "source";
 
-renderDescription(description: string, theme: DescriptionTheme): Promise<string>;
+interface DescriptionRenderOptions {
+  resolveImageBytes?: (path: string) => Uint8Array | undefined | Promise<Uint8Array | undefined>;
+  diagramFormat?: DiagramImageFormat; // rasterized output format, PNG by default
+  diagramMode?: DiagramMode; // "rasterized" by default
+}
+
+renderDescription(description: string, theme: DescriptionTheme, options?: DescriptionRenderOptions): Promise<string>;
 renderMermaidDiagram(source: string, theme: DescriptionTheme): Promise<{ svg: string; png: Buffer }>;
 clearMermaidRenderCache(): void;
 invalidateMermaidRenderCache(): void; // alias used by theme-change callers
