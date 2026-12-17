@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import { spawnSync } from "node:child_process";
+import * as childProcess from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createCodeTourAcpAgent } from "./agent";
+import {
+  createCodeTourAcpAgent,
+  type CodeTourAcpAgentOptions,
+  type StepQuestion
+} from "./agent";
 import { emptyWorkspaceBlock } from "./block";
 
 /**
@@ -22,7 +26,7 @@ import { emptyWorkspaceBlock } from "./block";
 /** A real Git workspace holding the given Tour files. */
 function workspace(tours: Record<string, unknown>): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-"));
-  spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
+  childProcess.spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
   mkdirSync(path.join(root, ".tours"));
   for (const [file, tour] of Object.entries(tours)) {
     writeFileSync(path.join(root, ".tours", file), JSON.stringify(tour));
@@ -47,7 +51,7 @@ interface Host {
 }
 
 /** The real ACP client, connected in memory to the façade. */
-function connect(): Host {
+function connect(options: CodeTourAcpAgentOptions = {}): Host {
   const blocks: string[] = [];
   const asked: string[] = [];
   const waiters: Array<() => void> = [];
@@ -67,7 +71,7 @@ function connect(): Host {
         for (const waiter of waiters.splice(0)) waiter();
       }
     })
-    .connect(createCodeTourAcpAgent());
+    .connect(createCodeTourAcpAgent(options));
   const waitForBlocks = async (count: number): Promise<void> => {
     while (blocks.length < count) {
       await new Promise<void>(resolve => waiters.push(resolve));
@@ -80,6 +84,37 @@ function connect(): Host {
     await new Promise<void>(resolve => setTimeout(resolve, 20));
   };
   return { connection, blocks, asked, waitForBlocks, settle };
+}
+
+/**
+ * The child processes started while `body` runs.
+ *
+ * Nothing above the façade can watch a process that starts and finishes inside
+ * one request, so every way of starting one is wrapped for the duration of the
+ * traversal and handed straight through: what is counted is what would really
+ * have run, and the run itself is unchanged.
+ */
+async function childProcessesStartedBy(body: () => Promise<void>): Promise<string[]> {
+  const started: string[] = [];
+  const module = childProcess as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const names = ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"];
+  const originals = new Map(names.map(name => [name, module[name]]));
+  for (const name of names) {
+    module[name] = (...args: unknown[]) => {
+      started.push(name + " " + String(args[0]));
+      const original = originals.get(name);
+      if (!original) throw new Error("child_process." + name + " was not there to wrap");
+      return original(...args);
+    };
+  }
+  try {
+    await body();
+  } finally {
+    for (const [name, original] of originals) {
+      if (original) module[name] = original;
+    }
+  }
+  return started;
 }
 
 /** The handshake a Host performs before it can open a session. */
@@ -411,6 +446,116 @@ test(
       assert.ok(
         block.includes("[the gateway](src/gateway.ts#L12)"),
         `Expected the author's code link as written, in:\n${block}`
+      );
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "a full traversal of a Tour asks neither the Host nor a conversation for anything",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
+    // Where #434 plugs the responder that answers a question about a Step. For
+    // this ticket it is only a counter: a traversal that reached it would be a
+    // traversal paying a model to read a Tour.
+    const questions: StepQuestion[] = [];
+    const host = connect({
+      conversation: {
+        ask: async question => {
+          questions.push(question);
+          return "An answer no Step change asked for.";
+        }
+      }
+    });
+    try {
+      const session = await openSession(host, root);
+      const [tourOption] = session.configOptions!;
+      const select = (configId: string, value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId,
+          value
+        });
+      const changes = optionsOf(tourOption).find(option => option.name === "Changes");
+      assert.ok(changes, "the Tour selector offers Changes");
+
+      // The whole Tour, step by step, then another Tour: the reading spec #428
+      // asks for, driven the way a reader drives it — a selection at a time,
+      // with no prompt, no slash command and no typing anywhere.
+      const started = await childProcessesStartedBy(async () => {
+        for (const value of ["1", "2", "0"]) await select("step", value);
+        await select("tour", changes.value);
+        await host.waitForBlocks(4);
+      });
+
+      // One block per change, in the order they were read: the transcript a
+      // reader scrolls is the Tour they walked.
+      assert.deepEqual(host.blocks, [
+        "## The reader\n\n2 / 3\n\nThe reader loop.",
+        "## Step 3\n\n3 / 3\n\nA Step with no title.",
+        "## Introduction\n\n1 / 3\n\nWelcome.",
+        "## The diff\n\n1 / 1\n\nThe change."
+      ]);
+
+      // No model was called: the seam #434 plugs the conversation responder
+      // into was never reached, so no ACP Session was opened either.
+      assert.deepEqual(questions, [], "reading a Tour asks no agent anything");
+
+      // No process was started to write a block, no permission was requested,
+      // no terminal was created and no file was read on the Host's behalf.
+      assert.deepEqual(started, [], "writing a block starts no child process");
+      assert.deepEqual(host.asked, [], "reading a Tour asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "a question about a Step reaches the conversation, and its answer reaches the panel",
+  { timeout: 30_000 },
+  async () => {
+    // The seam #434 plugs the real engine into, held to the two things the
+    // façade owes it: the Step the reader is on, and the words they typed.
+    const questions: StepQuestion[] = [];
+    const host = connect({
+      conversation: {
+        ask: async question => {
+          questions.push(question);
+          return "The gateway is the first hop of the request.";
+        }
+      }
+    });
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    try {
+      const session = await openSession(host, root);
+      await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: session.sessionId,
+        configId: "step",
+        value: "1"
+      });
+      const answered = await host.connection.agent.request(acp.methods.agent.session.prompt, {
+        sessionId: session.sessionId,
+        prompt: [{ type: "text", text: "What is the gateway?" }]
+      });
+      assert.equal(answered.stopReason, "end_turn");
+      await host.waitForBlocks(2);
+
+      assert.equal(questions.length, 1, "one question, one answer");
+      assert.equal(questions[0].tour.title, "Architecture", "the question is asked inside the chosen Tour");
+      assert.equal(questions[0].stepIndex, 1, "and about the Step the session is reading");
+      assert.equal(questions[0].text, "What is the gateway?", "in the reader's own words");
+      assert.ok(path.isAbsolute(questions[0].workspace), "the workspace the Host opened");
+
+      assert.equal(
+        host.blocks[1],
+        "The gateway is the first hop of the request.",
+        "the answer is shown in the panel, through the route a block takes"
       );
     } finally {
       host.connection.close();

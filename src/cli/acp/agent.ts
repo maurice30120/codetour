@@ -7,11 +7,18 @@
  * and nothing that would make it look like a model provider: the façade
  * orchestrates the reading surfaces, so no agent, no model and no mode list is
  * ever offered (ADR 0042).
+ *
+ * Everything the panel shows is either chosen by the reader or already in the
+ * Tour: a change of Step writes that Step's block with no prompt in flight, and
+ * a question is handed to the conversation engine plugged in below rather than
+ * answered here. Walking a whole Tour therefore costs no model call, no ACP
+ * Session and no process.
  */
 import { randomUUID } from "crypto";
 import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf } from "codetour-agent-management";
+import type { CodeTour } from "../../store";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import { emitBlock, emptyWorkspaceBlock, stepBlock } from "./block";
 import {
@@ -50,14 +57,59 @@ function workspaceRootOf(cwd: string): string {
 }
 
 /**
+ * One question a reader asked about the Step they are reading.
+ *
+ * It carries what the façade already holds — the workspace, the Tour and the
+ * position of the Step — so the conversation engine builds the same Step
+ * Context it builds for every other Host and answers in that passage's terms.
+ */
+export interface StepQuestion {
+  /** The workspace root the Host opened. */
+  readonly workspace: string;
+  /** The Tour the question was asked inside. */
+  readonly tour: CodeTour;
+  /** The Step the session is reading, by position. */
+  readonly stepIndex: number;
+  /** The reader's words, as the Host sent them. */
+  readonly text: string;
+}
+
+/**
+ * The conversation that answers a question about a Step (#434).
+ *
+ * The façade orchestrates, it never converses (ADR 0042): the engine that
+ * already answers Step questions for the other Hosts is plugged in here, and
+ * the rules that pick the answering agent stay its own. Nothing the façade does
+ * by itself — announcing a workspace's Tours, selecting a Step, writing the
+ * block a change produces — reaches this port, which is why a reader walks a
+ * whole Tour without a model call.
+ */
+export interface StepConversation {
+  /** Answers one question about the Step the session is reading. */
+  ask(question: StepQuestion): Promise<string>;
+}
+
+/** What a Host needs served on the other side of the wire. */
+export interface CodeTourAcpAgentOptions {
+  /**
+   * Where a question about a Step is answered. Absent, this agent reads Tours
+   * and answers nothing: a CodeTour that converses is ticket #434's.
+   */
+  readonly conversation?: StepConversation;
+}
+
+/**
  * The agent, with one session per `session/new`.
  *
  * A session is created once and then keeps its Tour and Step across the whole
  * conversation: the Host changes them through `session/set_config_option`, not
  * by opening another session.
  */
-export function createCodeTourAcpAgent(): acp.AgentApp {
+export function createCodeTourAcpAgent(
+  options: CodeTourAcpAgentOptions = {}
+): acp.AgentApp {
   const sessions = new Map<acp.SessionId, TourSession>();
+  const queueBlock = blockQueue();
 
   return acp
     .agent({ name: "codetour" })
@@ -85,7 +137,9 @@ export function createCodeTourAcpAgent(): acp.AgentApp {
         // `currentValue` is not an option a Host can honour. The session says
         // where Tours live and how to generate one instead of leaving the panel
         // empty.
-        deferBlock(() => emitBlock(context.client, session.id, emptyWorkspaceBlock()));
+        void queueBlock(session.id, () =>
+          emitBlock(context.client, session.id, emptyWorkspaceBlock())
+        );
         return { sessionId: session.id };
       }
       return { sessionId: session.id, configOptions };
@@ -106,12 +160,49 @@ export function createCodeTourAcpAgent(): acp.AgentApp {
       // as the change is confirmed. The selection answered here is the one the
       // block describes, even if the reader moves again before it is written.
       if (after && isStepChange(before, after)) {
-        deferBlock(() =>
+        void queueBlock(session.id, () =>
           emitStepBlock(context.client, session.id, session.workspace, after)
         );
       }
       return { configOptions };
+    })
+    .onRequest(acp.methods.agent.session.prompt, async context => {
+      const session = sessions.get(context.params.sessionId);
+      if (!session) {
+        throw acp.RequestError.invalidParams(
+          undefined,
+          "The session is no longer open: start a new one."
+        );
+      }
+      const selection = session.selection;
+      const conversation = options.conversation;
+      if (!selection || !conversation) {
+        throw acp.RequestError.invalidParams(
+          undefined,
+          "This agent reads Tours: it has no agent to answer a question with."
+        );
+      }
+      // The question goes to the engine that answers it for the other Hosts,
+      // and its answer is shown through the one route a block takes. Grounding
+      // the question, keeping a Step's exchanges and cancelling one of them are
+      // the conversation's own work (#434): the façade hands over and reports.
+      const answer = await conversation.ask({
+        workspace: session.workspace,
+        tour: selection.tour,
+        stepIndex: selection.stepIndex,
+        text: questionOf(context.params.prompt)
+      });
+      await queueBlock(session.id, () => emitBlock(context.client, session.id, answer));
+      return { stopReason: "end_turn" } as acp.PromptResponse;
     });
+}
+
+/** The words of a message, with the block kinds this agent does not read left out. */
+function questionOf(prompt: acp.ContentBlock[]): string {
+  return prompt
+    .flatMap(block => (block.type === "text" ? [ block.text ] : []))
+    .join("\n")
+    .trim();
 }
 
 /**
@@ -146,20 +237,32 @@ async function emitStepBlock(
 }
 
 /**
- * Schedules a block for after the reply that confirmed it.
+ * The queue that writes a session's blocks one after another.
  *
  * A Host must hold the session, and the selection it just made, before content
  * that names them arrives: an update pointing at an unknown session, or at a
- * Step the Host has not been told about yet, is exactly what a Host drops. A
- * failure to write a block is reported here and never takes the session down,
- * because the reader's selection succeeded whatever the panel managed to show.
+ * Step the Host has not been told about yet, is exactly what a Host drops. So a
+ * block waits to be written until the reply that confirmed it is answered.
+ *
+ * It also waits for the block before it. Reading a Step's description touches
+ * the disk, and two blocks rendered at once would reach the panel in whichever
+ * order the disk answered them: the transcript would then stop reading as the
+ * Tour the reader walked. A failure to write one block is reported and never
+ * takes the session down — the reader's selection succeeded whatever the panel
+ * managed to show.
  */
-function deferBlock(write: () => Promise<void>): void {
-  setImmediate(() => {
-    void write().catch(error => {
-      console.error("CodeTour: " + messageOf(error));
-    });
-  });
+function blockQueue(): (sessionId: acp.SessionId, write: () => Promise<void>) => Promise<void> {
+  const written = new Map<acp.SessionId, Promise<void>>();
+  return (sessionId, write) => {
+    const next = (written.get(sessionId) ?? Promise.resolve())
+      .then(() => new Promise<void>(resolve => setImmediate(resolve)))
+      .then(write)
+      .catch(error => {
+        console.error("CodeTour: " + messageOf(error));
+      });
+    written.set(sessionId, next);
+    return next;
+  };
 }
 
 /**

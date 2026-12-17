@@ -85,11 +85,13 @@ export async function stepBlock(
 }
 
 /**
- * How a block reaches the Host: one agent message in this session, sent with
- * no prompt in flight.
+ * How a block reaches the Host: one agent message in this session.
  *
- * Each block gets its own message identity, so consecutive blocks read as
- * separate messages instead of one growing chunk.
+ * It is the one route content takes into the panel — a block the façade writes
+ * on its own, with no prompt in flight, and the answer an asked question was
+ * given — so a Host never has two ways of showing the same thing. Each block
+ * gets its own message identity, so consecutive blocks read as separate
+ * messages instead of one growing chunk.
  */
 export async function emitBlock(
   client: acp.AgentContext,
