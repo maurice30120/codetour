@@ -145,3 +145,72 @@ test("a session announces the workspace's Tours and one Step select", { timeout:
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("changing the Tour refreshes the Step list a Host offers", { timeout: 30_000 }, async () => {
+  const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
+  const host = connect();
+  try {
+    const session = await openSession(host, root);
+    const [tourOption, stepOption] = session.configOptions!;
+    const tourOf = (name: string) => {
+      const offered = optionsOf(tourOption).find(option => option.name === name);
+      assert.ok(offered, `the Tour selector offers ${name}`);
+      return offered.value;
+    };
+    assert.equal(currentValueOf(tourOption), tourOf("Architecture"));
+    assert.deepEqual(
+      optionsOf(stepOption).map(option => option.name),
+      ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"]
+    );
+
+    // A Step change is confirmed in the same reply, in the same Tour.
+    const stepped = await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId: session.sessionId,
+      configId: "step",
+      value: "1"
+    });
+    assert.equal(stepped.configOptions.length, 2, "a Step change offers the same two selectors");
+    assert.equal(currentValueOf(stepped.configOptions[0]), tourOf("Architecture"));
+    assert.equal(currentValueOf(stepped.configOptions[1]), "1", "the chosen Step is the confirmed one");
+
+    // The refresh: one reply carries the Tour's new value and the new Tour's
+    // Steps, so a Host never shows a Step list belonging to another Tour.
+    const changed = await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId: session.sessionId,
+      configId: "tour",
+      value: tourOf("Changes")
+    });
+    assert.equal(changed.configOptions.length, 2, "still exactly two selectors");
+    assert.equal(currentValueOf(changed.configOptions[0]), tourOf("Changes"), "the chosen Tour is confirmed");
+    assert.deepEqual(
+      optionsOf(changed.configOptions[1]).map(option => option.name),
+      ["1/1 — The diff"],
+      "the Step list is the new Tour's, not the previous one's"
+    );
+    assert.equal(currentValueOf(changed.configOptions[1]), "0", "another Tour opens on its first Step");
+
+    // A Tour this workspace does not hold is refused, and the session keeps
+    // reading the one it had.
+    await assert.rejects(
+      host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: session.sessionId,
+        configId: "tour",
+        value: "file:///elsewhere.tour"
+      }),
+      (error: acp.RequestError) => error.code === -32602,
+      "an unknown Tour is an invalid parameter, not a silent fallback"
+    );
+    const unchanged = await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId: session.sessionId,
+      configId: "step",
+      value: "0"
+    });
+    assert.equal(currentValueOf(unchanged.configOptions[0]), tourOf("Changes"));
+
+    // Choosing is the façade's own work: the Host serves no request for it.
+    assert.deepEqual(host.asked, []);
+  } finally {
+    host.connection.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
