@@ -93,7 +93,8 @@ function buildProgram(): Command {
     .option("--internal-open-vscode <args...>", "internal: open a Tour file in VS Code at the active step")
     .option(
       "--internal-open-step-diff <args...>",
-      "internal: open the native diff of a Tour Step's comparison (Tour file, Step number, optional workspace)"
+      "internal: open the native diff of a Tour Step's comparison (Tour file, Step number, optional " +
+        "workspace; the Tour file's Git worktree root when it is omitted)"
     )
     .option(
       HANDOFF_OPTION,
