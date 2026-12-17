@@ -31,9 +31,20 @@ export type ImageBytesResolver = (
  */
 export type DiagramImageFormat = "png" | "svg";
 
+/**
+ * How a diagram reaches the reading surface. The surfaces rasterize it: the
+ * renderer draws the diagram itself and hands the surface an image. A Host that
+ * draws `mermaid` fences itself reads the author's own fenced source instead,
+ * because its own diagram is the one the person is meant to read (ADR 0045).
+ */
+export type DiagramMode = "rasterized" | "source";
+
 export interface DescriptionRenderOptions {
   resolveImageBytes?: ImageBytesResolver;
+  /** The image format a rasterized diagram is handed over as. Ignored in `"source"` mode. */
   diagramFormat?: DiagramImageFormat;
+  /** Rasterize the diagrams, or leave the author's fenced source; defaults to `"rasterized"`. */
+  diagramMode?: DiagramMode;
 }
 
 export interface ImageReference {

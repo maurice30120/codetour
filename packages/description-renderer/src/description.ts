@@ -53,6 +53,16 @@ export async function renderDescription(
   // path left in the output would be stripped by the reading surfaces.
   const resolveImageBytes: ImageBytesResolver =
     options.resolveImageBytes ?? (async () => undefined);
+  if ((options.diagramMode ?? "rasterized") === "source") {
+    // The Host draws the diagrams itself, so the author's fence is the output:
+    // it keeps its language tag, its caption and its source, and no raster is
+    // made. The diagram rules below gate what CodeTour draws, so they are not
+    // consulted here (ADR 0045) — a Host that can draw a fence CodeTour
+    // refuses is not shown a warning in place of the author's text. Local
+    // images still need resolving, because no Host can read the Tour workspace
+    // for itself.
+    return inlineLocalImages(description, resolveImageBytes);
+  }
   const format: DiagramImageFormat = options.diagramFormat ?? "png";
   const fences = findDiagramFences(description);
   if (
