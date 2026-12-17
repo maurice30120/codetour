@@ -256,3 +256,40 @@ test(
     }
   }
 );
+
+test(
+  "a session reads the workspace its Host named, not the agent's own directory",
+  { timeout: 30_000 },
+  async () => {
+    // Two workspaces: the one the Host opened, and the one this agent process
+    // happens to run in. Only the first one's Tour may be announced.
+    const hostWorkspace = workspace({ "architecture.tour": ARCHITECTURE });
+    const agentWorkspace = workspace({
+      "elsewhere.tour": { title: "Elsewhere", steps: [{ title: "Not this one" }] }
+    });
+    // A Host may open a directory inside its project rather than the root.
+    mkdirSync(path.join(hostWorkspace, "src"));
+    const agentDirectory = process.cwd();
+    process.chdir(agentWorkspace);
+    const host = connect();
+    try {
+      const session = await openSession(host, path.join(hostWorkspace, "src"));
+      const [tourOption, stepOption] = session.configOptions!;
+      assert.deepEqual(
+        optionsOf(tourOption).map(option => option.name),
+        ["Architecture"],
+        "the Tours are the Host's workspace's, never the agent process's"
+      );
+      assert.deepEqual(
+        optionsOf(stepOption).map(option => option.name),
+        ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"],
+        "a directory inside the project still reads the project's Tour"
+      );
+    } finally {
+      process.chdir(agentDirectory);
+      host.connection.close();
+      rmSync(hostWorkspace, { recursive: true, force: true });
+      rmSync(agentWorkspace, { recursive: true, force: true });
+    }
+  }
+);
