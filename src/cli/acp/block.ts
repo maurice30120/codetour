@@ -11,6 +11,9 @@
 import { randomUUID } from "crypto";
 import * as acp from "@agentclientprotocol/sdk";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
+import type { CodeTour } from "../../store";
+import { stepTitle } from "../displayedStep";
+import { renderStepDescriptionMarkdown } from "../stepDescription";
 
 /**
  * The block of a workspace that holds no Tour.
@@ -42,6 +45,43 @@ export function emptyWorkspaceBlock(): string {
       "which writes and validates the Tour. ADR 0038 records why generation is a " +
       "command invocation rather than a session transport."
   ].join("\n");
+}
+
+/**
+ * The block of the Step at `stepIndex` in `tour`.
+ *
+ * Selecting a Step is the whole request: the reader sees where they are and
+ * what the Step says without typing anything and without a model, so the block
+ * states both. It is the Step's title — the one the reader's other surfaces
+ * head it with, never a second spelling of it — then its position in the Tour,
+ * then the description.
+ *
+ * The description is the author's Markdown through the one renderer every
+ * surface shares, in the mode that leaves a `mermaid` fence for a Host that
+ * draws diagrams itself: the panel shows the diagram the author wrote, while a
+ * local image is still resolved against the Tour workspace, since no Host can
+ * read that workspace for itself. Code links are not touched here — resolving
+ * one is a reading surface's work, and this module renders no HTML.
+ *
+ * The sections are ordered rather than concatenated, so a block that gains a
+ * section in front — the Step Diff Link — inserts it and changes nothing else.
+ * Nothing of the machine, the moment or the reader enters the text: the same
+ * Step always reads the same block.
+ */
+export async function stepBlock(
+  workspace: string,
+  tour: CodeTour,
+  stepIndex: number
+): Promise<string> {
+  const step = tour.steps[stepIndex];
+  const sections = [
+    "## " + stepTitle(step, stepIndex),
+    stepIndex + 1 + " / " + tour.steps.length,
+    await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+  ];
+  // A Step the author left without a description reads as a heading and a
+  // position, not as an empty line under them.
+  return sections.filter(section => section.length > 0).join("\n\n");
 }
 
 /**
