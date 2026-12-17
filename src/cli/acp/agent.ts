@@ -13,6 +13,12 @@
  * a question is handed to the conversation engine plugged in below rather than
  * answered here. Walking a whole Tour therefore costs no model call, no ACP
  * Session and no process.
+ *
+ * The façade also owns the two notifications that keep the conversations apart:
+ * a change of Step tells the port which Step the reading moved to, and a Host's
+ * `session/cancel` tells it which Step's answer to stop. Neither is answered
+ * with an error — a notification cannot be — and neither touches the selection
+ * the reader made.
  */
 import { randomUUID } from "crypto";
 import * as path from "path";
@@ -58,19 +64,33 @@ function workspaceRootOf(cwd: string): string {
 }
 
 /**
+ * The Step a Host Session is reading: the workspace it opened, the Tour, and
+ * the position of the Step in that Tour. It is what every member of the
+ * conversation port is told, so an implementation never has to look one up.
+ */
+export interface StepSelection {
+  /**
+   * The Host Session the selection belongs to: the ACP session the Host
+   * opened, which survives every change of Step. Two panels open on one
+   * project are two of these, and they keep their conversations apart.
+   */
+  readonly hostSession: acp.SessionId;
+  /** The workspace root the Host opened. */
+  readonly workspace: string;
+  /** The Tour the reader is walking. */
+  readonly tour: CodeTour;
+  /** The Step the session is reading, by position. */
+  readonly stepIndex: number;
+}
+
+/**
  * One question a reader asked about the Step they are reading.
  *
  * It carries what the façade already holds — the workspace, the Tour and the
  * position of the Step — so the conversation engine builds the same Step
  * Context it builds for every other Host and answers in that passage's terms.
  */
-export interface StepQuestion {
-  /** The workspace root the Host opened. */
-  readonly workspace: string;
-  /** The Tour the question was asked inside. */
-  readonly tour: CodeTour;
-  /** The Step the session is reading, by position. */
-  readonly stepIndex: number;
+export interface StepQuestion extends StepSelection {
   /** The reader's words, as the Host sent them. */
   readonly text: string;
 }
@@ -84,10 +104,28 @@ export interface StepQuestion {
  * by itself — announcing a workspace's Tours, selecting a Step, writing the
  * block a change produces — reaches this port, which is why a reader walks a
  * whole Tour without a model call.
+ *
+ * The two notifications exist so that each Step's conversation stays apart
+ * inside one Host Session: a reader who moves on must not keep the agent of the
+ * Step they left, and a reader who stops an answer must reach that Step's
+ * session and nothing else (ADR 0042). Neither is ever sent for a change the
+ * façade makes by itself.
  */
 export interface StepConversation {
   /** Answers one question about the Step the session is reading. */
   ask(question: StepQuestion): Promise<string>;
+  /**
+   * The session moved to this Step: another Step's conversation is over, and
+   * the exchanges of this one — if it was visited before — are what a new
+   * question continues.
+   */
+  select?(selection: StepSelection): void;
+  /**
+   * The Host stopped the answer in flight. It reaches this Step's ACP Session
+   * alone: the Tour and the Step stay selected, and the next question opens a
+   * fresh session.
+   */
+  cancel?(selection: StepSelection): void;
 }
 
 /** What a Host needs served on the other side of the wire. */
@@ -111,6 +149,8 @@ export function createCodeTourAcpAgent(
 ): acp.AgentApp {
   const sessions = new Map<acp.SessionId, TourSession>();
   const queueBlock = blockQueue();
+  /** The sessions whose answer the Host has asked to stop, and not yet seen stopped. */
+  const stopping = new Set<acp.SessionId>();
 
   return acp
     .agent({ name: "codetour" })
@@ -166,6 +206,15 @@ export function createCodeTourAcpAgent(
       // as the change is confirmed. The selection answered here is the one the
       // block describes, even if the reader moves again before it is written.
       if (after && isStepChange(before, after)) {
+        // The Step the reader left keeps its exchanges but not its agent: the
+        // conversation is told where the reading moved before its block is
+        // written, so a Step already answered is released at once (ADR 0042).
+        options.conversation?.select?.({
+          hostSession: session.id,
+          workspace: session.workspace,
+          tour: after.tour,
+          stepIndex: after.stepIndex
+        });
         void queueBlock(session.id, () =>
           emitStepBlock(context.client, session.id, session.workspace, after)
         );
@@ -199,18 +248,47 @@ export function createCodeTourAcpAgent(
           "This agent reads Tours: it has no agent to answer a question with."
         );
       }
+      // A stop the Host asked for before this turn began has already been
+      // served: this turn is a new one.
+      stopping.delete(session.id);
       // The question goes to the engine that answers it for the other Hosts,
       // and its answer is shown through the one route a block takes. Grounding
       // the question, keeping a Step's exchanges and cancelling one of them are
       // the conversation's own work (#434): the façade hands over and reports.
       const answer = await conversation.ask({
+        hostSession: session.id,
         workspace: session.workspace,
         tour: selection.tour,
         stepIndex: selection.stepIndex,
         text: questionOf(context.params.prompt)
       });
-      await queueBlock(session.id, () => emitBlock(context.client, session.id, answer));
+      if (stopping.delete(session.id)) {
+        // The reader stopped this answer: it is over, and what had streamed is
+        // not shown as if it were the answer to the question.
+        return { stopReason: "cancelled" } as acp.PromptResponse;
+      }
+      if (answer.length > 0) {
+        await queueBlock(session.id, () => emitBlock(context.client, session.id, answer));
+      }
       return { stopReason: "end_turn" } as acp.PromptResponse;
+    })
+    .onNotification(acp.methods.agent.session.cancel, context => {
+      // `session/cancel` is a notification, so it cannot be refused: it is
+      // forwarded to the Conversation of the Step the session is reading and to
+      // nothing else. The Tour and the Step keep their selection, and the Host
+      // Session stays open (ADR 0042).
+      const session = sessions.get(context.params.sessionId);
+      const selection = session?.selection;
+      if (!session || !selection) {
+        return;
+      }
+      stopping.add(session.id);
+      options.conversation?.cancel?.({
+        hostSession: session.id,
+        workspace: session.workspace,
+        tour: selection.tour,
+        stepIndex: selection.stepIndex
+      });
     });
 }
 

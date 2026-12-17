@@ -5,12 +5,15 @@ import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-  createCodeTourAcpAgent,
-  type CodeTourAcpAgentOptions,
-  type StepQuestion
-} from "./agent";
+import type { StepQuestion } from "./agent";
 import { emptyWorkspaceBlock } from "./block";
+import {
+  connect,
+  currentValueOf,
+  openSession,
+  optionsOf,
+  workspace
+} from "../../test/acpHost";
 
 /**
  * The ACP façade, asserted on the wire a Host sees.
@@ -22,69 +25,6 @@ import { emptyWorkspaceBlock } from "./block";
  * it receives without having asked, and the client-side methods it is never
  * asked to serve.
  */
-
-/** A real Git workspace holding the given Tour files. */
-function workspace(tours: Record<string, unknown>): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-"));
-  childProcess.spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
-  mkdirSync(path.join(root, ".tours"));
-  for (const [file, tour] of Object.entries(tours)) {
-    writeFileSync(path.join(root, ".tours", file), JSON.stringify(tour));
-  }
-  return root;
-}
-
-interface Host {
-  connection: acp.ClientConnection;
-  /** Every block the façade wrote, in arrival order. */
-  blocks: string[];
-  /** Every client-side method the façade asked this Host to serve. */
-  asked: string[];
-  /** Waits until at least `count` blocks have arrived, or the test times out. */
-  waitForBlocks(count: number): Promise<void>;
-  /**
-   * Waits until the façade has had its turn. A block is written after the
-   * reply that confirmed the change, so "nothing more arrived" is only true
-   * once the queue that would carry one has drained.
-   */
-  settle(): Promise<void>;
-}
-
-/** The real ACP client, connected in memory to the façade. */
-function connect(options: CodeTourAcpAgentOptions = {}): Host {
-  const blocks: string[] = [];
-  const asked: string[] = [];
-  const waiters: Array<() => void> = [];
-  const record = (method: string) => () => {
-    asked.push(method);
-    throw new acp.RequestError(-32601, "Choosing a Tour or a Step asks the Host for nothing.");
-  };
-  const connection = acp
-    .client({ name: "host-in-memory" })
-    .onRequest(acp.methods.client.fs.readTextFile, record("fs/read_text_file"))
-    .onRequest(acp.methods.client.session.requestPermission, record("session/request_permission"))
-    .onRequest(acp.methods.client.terminal.create, record("terminal/create"))
-    .onNotification(acp.methods.client.session.update, context => {
-      const update = context.params.update;
-      if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
-        blocks.push(update.content.text);
-        for (const waiter of waiters.splice(0)) waiter();
-      }
-    })
-    .connect(createCodeTourAcpAgent(options));
-  const waitForBlocks = async (count: number): Promise<void> => {
-    while (blocks.length < count) {
-      await new Promise<void>(resolve => waiters.push(resolve));
-    }
-  };
-  const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 3; turn++) {
-      await new Promise<void>(resolve => setImmediate(resolve));
-    }
-    await new Promise<void>(resolve => setTimeout(resolve, 20));
-  };
-  return { connection, blocks, asked, waitForBlocks, settle };
-}
 
 /**
  * The child processes started while `body` runs.
@@ -115,30 +55,6 @@ async function childProcessesStartedBy(body: () => Promise<void>): Promise<strin
     }
   }
   return started;
-}
-
-/** The handshake a Host performs before it can open a session. */
-async function openSession(host: Host, cwd: string): Promise<acp.NewSessionResponse> {
-  const initialized = await host.connection.agent.request(acp.methods.agent.initialize, {
-    protocolVersion: acp.PROTOCOL_VERSION,
-    clientCapabilities: { fs: { readTextFile: true }, session: { configOptions: {} } }
-  });
-  assert.equal(initialized.protocolVersion, acp.PROTOCOL_VERSION);
-  return host.connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] });
-}
-
-/** The values a plain select announces, in the order it announces them. */
-function optionsOf(option: acp.SessionConfigOption): { value: string; name: string }[] {
-  assert.equal(option.type, "select", `the ${option.name} option is a select`);
-  const options = (option as acp.SessionConfigSelect).options;
-  assert.ok(Array.isArray(options), `the ${option.name} option lists plain options`);
-  return options as { value: string; name: string }[];
-}
-
-/** The value a select announces as chosen. */
-function currentValueOf(option: acp.SessionConfigOption): string {
-  assert.equal(option.type, "select", `the ${option.name} option is a select`);
-  return (option as acp.SessionConfigSelect).currentValue;
 }
 
 const ARCHITECTURE = {
