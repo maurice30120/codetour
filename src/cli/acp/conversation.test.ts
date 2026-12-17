@@ -357,6 +357,28 @@ test("a stop reaches only the Step's conversation, and the Tour and the Step sta
   }
 });
 
+test("the catalogue's rules pick which agent answers, not the Host", { timeout: 60_000 }, async () => {
+  // Two Agent Profiles in rank order: the first one's executable is not on this
+  // machine, the second one is the fake agent. Nothing on the ACP wire names an
+  // agent, so this is exactly the catalogue deciding.
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const session = await reading({
+    profiles: [
+      { name: "Copilot", rank: 0, entry: cwd => ({ command: path.join(os.tmpdir(), "codetour-absent-copilot"), cwd }) },
+      fakeProfile(log)
+    ]
+  });
+  try {
+    await session.ask("Who answers this?");
+    await session.host.waitForBlocks(1);
+    assert.equal(session.host.blocks[0], "Tour answer, part two.", "the profile the catalogue could reach answered");
+    assert.equal(promptsOf(log).length, 1, "the absent profile was never prompted");
+  } finally {
+    await session.close();
+  }
+});
+
 test("with no agent installed, the panel is told so and the Tour stays readable", { timeout: 60_000 }, async () => {
   // A machine whose profile names an executable that is not there: the
   // catalogue's rules find nothing that can answer.
