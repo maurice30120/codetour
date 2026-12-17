@@ -47,7 +47,16 @@ export function describeDisplayedStep(
   const line = context.anchorLine ?? step.line;
   return {
     target: target ? target + (line ? ":" + line : "") : "",
-    title: step.title || "Step " + (index + 1),
+    title: stepTitle(step, index),
     note: context.kind === "code" ? context.diagnostic : context.note
   };
+}
+
+/**
+ * The title a reader heads a Step with: the Step's own, or the number it falls
+ * back to. A surface that lists Steps without displaying them — the Host's Step
+ * selector — labels them with this and nothing else.
+ */
+export function stepTitle(step: CodeTourStep, index: number): string {
+  return step.title || "Step " + (index + 1);
 }
