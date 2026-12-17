@@ -38,6 +38,12 @@ interface Host {
   asked: string[];
   /** Waits until at least `count` blocks have arrived, or the test times out. */
   waitForBlocks(count: number): Promise<void>;
+  /**
+   * Waits until the façade has had its turn. A block is written after the
+   * reply that confirmed the change, so "nothing more arrived" is only true
+   * once the queue that would carry one has drained.
+   */
+  settle(): Promise<void>;
 }
 
 /** The real ACP client, connected in memory to the façade. */
@@ -67,7 +73,13 @@ function connect(): Host {
       await new Promise<void>(resolve => waiters.push(resolve));
     }
   };
-  return { connection, blocks, asked, waitForBlocks };
+  const settle = async (): Promise<void> => {
+    for (let turn = 0; turn < 3; turn++) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 20));
+  };
+  return { connection, blocks, asked, waitForBlocks, settle };
 }
 
 /** The handshake a Host performs before it can open a session. */
@@ -219,6 +231,11 @@ test("changing the Tour refreshes the Step list a Host offers", { timeout: 30_00
 
     // Choosing is the façade's own work: the Host serves no request for it.
     assert.deepEqual(host.asked, []);
+
+    // The two Steps this test moved to have a block each, written after the
+    // reply that confirmed them: let both land before the panel closes, so the
+    // test ends with nothing of the façade's still in flight.
+    await host.waitForBlocks(2);
   } finally {
     host.connection.close();
     rmSync(root, { recursive: true, force: true });
@@ -290,6 +307,114 @@ test(
       host.connection.close();
       rmSync(hostWorkspace, { recursive: true, force: true });
       rmSync(agentWorkspace, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "a Step change writes its block into the panel, one per change and in reading order",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const [tourOption] = session.configOptions!;
+      const select = (configId: string, value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId,
+          value
+        });
+
+      // Opening a session selects the first Step, it does not change it: the
+      // panel stays as empty as the reader left it.
+      await host.settle();
+      assert.deepEqual(host.blocks, [], "a session writes no block before the reader moves");
+
+      // The first change: the Step's title, its position and its description,
+      // with no prompt and no slash command in sight.
+      await select("step", "1");
+      await host.waitForBlocks(1);
+      assert.equal(host.blocks[0], "## The reader\n\n2 / 3\n\nThe reader loop.");
+
+      // Choosing the Step already being read changes nothing, so it writes
+      // nothing: the next block is the next Step's, never a repeat.
+      await select("step", "1");
+      await select("step", "2");
+      await host.waitForBlocks(2);
+      assert.equal(host.blocks[1], "## Step 3\n\n3 / 3\n\nA Step with no title.");
+
+      // Another Tour opens on its first Step, which is a change of Step: the
+      // transcript continues with the new Tour's block, in order.
+      const changes = optionsOf(tourOption).find(option => option.name === "Changes");
+      assert.ok(changes, "the Tour selector offers Changes");
+      await select("tour", changes.value);
+      await host.waitForBlocks(3);
+      assert.equal(host.blocks[2], "## The diff\n\n1 / 1\n\nThe change.");
+
+      // One block per change, and nothing else: three changes, three blocks.
+      await host.settle();
+      assert.equal(host.blocks.length, 3, "one block per step change, and none for an unchanged selection");
+      assert.deepEqual(host.asked, [], "writing a block asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "a Step Block reaches the panel as the author's Markdown, Mermaid fence and all",
+  { timeout: 30_000 },
+  async () => {
+    // A Step that describes itself the way a real Tour does: a diagram the
+    // Host draws rather than CodeTour, and a code link the reader can follow.
+    const DIAGRAM = ["flowchart TD", "    Client --> Gateway"].join("\n");
+    const root = workspace({
+      "architecture.tour": {
+        title: "Architecture",
+        steps: [
+          { title: "Start", description: "Before the diagram." },
+          {
+            title: "Request lifecycle",
+            description: [
+              "The request flows through three layers.",
+              "",
+              "```mermaid",
+              DIAGRAM,
+              "```",
+              "",
+              "See [the gateway](src/gateway.ts#L12)."
+            ].join("\n")
+          }
+        ]
+      }
+    });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: session.sessionId,
+        configId: "step",
+        value: "1"
+      });
+      await host.waitForBlocks(1);
+
+      const block = host.blocks[0];
+      assert.ok(block.startsWith("## Request lifecycle\n\n2 / 2\n\n"), `Expected the heading in:\n${block}`);
+      assert.ok(
+        block.includes("```mermaid\n" + DIAGRAM + "\n```"),
+        `Expected the author's fenced source, for the Host to draw, in:\n${block}`
+      );
+      assert.ok(!block.includes("data:image/svg+xml"), "CodeTour draws nothing on this surface");
+      assert.ok(
+        block.includes("[the gateway](src/gateway.ts#L12)"),
+        `Expected the author's code link as written, in:\n${block}`
+      );
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
     }
   }
 );

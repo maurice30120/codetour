@@ -13,12 +13,13 @@ import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf } from "codetour-agent-management";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
-import { emitBlock, emptyWorkspaceBlock } from "./block";
+import { emitBlock, emptyWorkspaceBlock, stepBlock } from "./block";
 import {
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
   sessionConfigOptions,
   tourSession,
+  type TourSelection,
   type TourSession
 } from "./session";
 
@@ -83,14 +84,8 @@ export function createCodeTourAcpAgent(): acp.AgentApp {
         // Nothing to select is nothing to announce: a select without a
         // `currentValue` is not an option a Host can honour. The session says
         // where Tours live and how to generate one instead of leaving the panel
-        // empty. The block is scheduled rather than sent first, so the Host
-        // holds the session before content names it — an update pointing at an
-        // unknown session is exactly what a Host drops.
-        setImmediate(() => {
-          void emitBlock(context.client, session.id, emptyWorkspaceBlock()).catch(error => {
-            console.error("CodeTour: " + messageOf(error));
-          });
-        });
+        // empty.
+        deferBlock(() => emitBlock(context.client, session.id, emptyWorkspaceBlock()));
         return { sessionId: session.id };
       }
       return { sessionId: session.id, configOptions };
@@ -103,10 +98,68 @@ export function createCodeTourAcpAgent(): acp.AgentApp {
           "The session is no longer open: start a new one."
         );
       }
-      return {
-        configOptions: applySelection(session, context.params.configId, context.params.value)
-      };
+      const before = session.selection;
+      const configOptions = applySelection(session, context.params.configId, context.params.value);
+      const after = session.selection;
+      // A change of Step is content the panel shows without asking for it: no
+      // prompt, no slash command and no model, so the block is written as soon
+      // as the change is confirmed. The selection answered here is the one the
+      // block describes, even if the reader moves again before it is written.
+      if (after && isStepChange(before, after)) {
+        deferBlock(() =>
+          emitStepBlock(context.client, session.id, session.workspace, after)
+        );
+      }
+      return { configOptions };
     });
+}
+
+/**
+ * Whether an answered selection moved the reader to another Step.
+ *
+ * Another Tour opens on its first Step, so a change that resets the position is
+ * a change of Step even when the position itself is unchanged. Selecting what
+ * is already selected moves nobody, and writes nothing.
+ */
+function isStepChange(before: TourSelection | undefined, after: TourSelection): boolean {
+  return !before || before.tour.id !== after.tour.id || before.stepIndex !== after.stepIndex;
+}
+
+/**
+ * Writes the block of the Step a session moved to.
+ *
+ * The title, the position and the description all come from the Step itself, so
+ * writing a block reads the Tour and the workspace and consults nothing else:
+ * no agent is asked, no session is opened, and no process starts.
+ */
+async function emitStepBlock(
+  client: acp.AgentContext,
+  sessionId: acp.SessionId,
+  workspace: string,
+  selection: TourSelection
+): Promise<void> {
+  await emitBlock(
+    client,
+    sessionId,
+    await stepBlock(workspace, selection.tour, selection.stepIndex)
+  );
+}
+
+/**
+ * Schedules a block for after the reply that confirmed it.
+ *
+ * A Host must hold the session, and the selection it just made, before content
+ * that names them arrives: an update pointing at an unknown session, or at a
+ * Step the Host has not been told about yet, is exactly what a Host drops. A
+ * failure to write a block is reported here and never takes the session down,
+ * because the reader's selection succeeded whatever the panel managed to show.
+ */
+function deferBlock(write: () => Promise<void>): void {
+  setImmediate(() => {
+    void write().catch(error => {
+      console.error("CodeTour: " + messageOf(error));
+    });
+  });
 }
 
 /**
