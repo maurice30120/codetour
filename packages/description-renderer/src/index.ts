@@ -2,6 +2,7 @@ export { renderDescription } from "./description";
 export type {
   DescriptionRenderOptions,
   DiagramImageFormat,
+  DiagramMode,
   ImageBytesResolver
 } from "./images";
 export { findLocalImageReferences, imageMimeType } from "./images";
