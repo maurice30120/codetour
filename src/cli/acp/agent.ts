@@ -9,8 +9,9 @@
  * ever offered (ADR 0042).
  *
  * Everything the panel shows is either chosen by the reader or already in the
- * Tour: a change of Step writes that Step's block with no prompt in flight, and
- * a question is handed to the conversation engine plugged in below rather than
+ * Tour: a change of Step writes that Step's block, and the follow location that
+ * walks the Host's editor to the Step's file, with no prompt in flight; and a
+ * question is handed to the conversation engine plugged in below rather than
  * answered here. Walking a whole Tour therefore costs no model call, no ACP
  * Session and no process.
  *
@@ -28,6 +29,7 @@ import type { CodeTour } from "../../store";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
+import { emitFollowLocation, followLocationOf } from "./follow";
 import {
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
@@ -216,7 +218,7 @@ export function createCodeTourAcpAgent(
           stepIndex: after.stepIndex
         });
         void queueBlock(session.id, () =>
-          emitStepBlock(context.client, session.id, session.workspace, after)
+          emitStepChange(context.client, session.id, session.workspace, after)
         );
       }
       return { configOptions };
@@ -348,17 +350,42 @@ async function emitStepBlock(
 }
 
 /**
- * The queue that writes a session's blocks one after another.
+ * What a Host receives when the reading moves to a Step: the Step's block, then
+ * the follow location that walks the Host's editor to the Step's file.
+ *
+ * Both belong to the one change and leave in the order the reader reads them,
+ * written by one queued write so the location can never overtake the block it
+ * belongs to. A Step that names no file adds no location: its block is written
+ * and no row is invented for it. What the Host does with the location — open
+ * the file, scroll to it, or nothing, if its reader follows no agent — is the
+ * Host's own business (ticket #437); this façade only says where the reading
+ * went.
+ */
+async function emitStepChange(
+  client: acp.AgentContext,
+  sessionId: acp.SessionId,
+  workspace: string,
+  selection: TourSelection
+): Promise<void> {
+  await emitStepBlock(client, sessionId, workspace, selection);
+  const location = followLocationOf(workspace, selection.tour, selection.stepIndex);
+  if (location) {
+    await emitFollowLocation(client, sessionId, location);
+  }
+}
+
+/**
+ * The queue that writes a session's content one item after another.
  *
  * A Host must hold the session, and the selection it just made, before content
  * that names them arrives: an update pointing at an unknown session, or at a
  * Step the Host has not been told about yet, is exactly what a Host drops. So a
  * block waits to be written until the reply that confirmed it is answered.
  *
- * It also waits for the block before it. Reading a Step's description touches
+ * It also waits for what came before it. Reading a Step's description touches
  * the disk, and two blocks rendered at once would reach the panel in whichever
  * order the disk answered them: the transcript would then stop reading as the
- * Tour the reader walked. A failure to write one block is reported and never
+ * Tour the reader walked. A failure to write one item is reported and never
  * takes the session down — the reader's selection succeeded whatever the panel
  * managed to show.
  */

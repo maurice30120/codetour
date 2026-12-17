@@ -1,7 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 import * as assert from "node:assert/strict";
 import * as childProcess from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -20,9 +20,19 @@ import {
  * saw a block" is written once (spec #428).
  */
 
-/** A real Git workspace holding the given Tour files. */
+/**
+ * A real Git workspace holding the given Tour files, named by its physical
+ * path.
+ *
+ * The façade resolves the workspace the Host names through `git rev-parse
+ * --show-toplevel`, which reports the physical path: on macOS the temporary
+ * directory is `/var/...` and Git answers `/private/var/...`. A test that
+ * asserts an absolute location the Host was given therefore has to start from
+ * the same spelling, so the root is resolved here once, as the other suites
+ * that compare absolute paths already do.
+ */
 export function workspace(tours: Record<string, unknown>): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-"));
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "codetour-acp-")));
   childProcess.spawnSync("git", [ "init", "-q" ], { cwd: root, encoding: "utf8" });
   mkdirSync(path.join(root, ".tours"));
   for (const [ file, tour ] of Object.entries(tours)) {
@@ -35,10 +45,23 @@ export interface Host {
   connection: acp.ClientConnection;
   /** Every block the façade wrote, in arrival order. */
   blocks: string[];
+  /**
+   * Every follow location the façade wrote, in arrival order, as the tool call
+   * that carried it.
+   *
+   * Collected on its own, never counted as a block: a follow location is the
+   * one thing a Step change may add to the transcript besides its block, and a
+   * test that wants to say "one block per Step" must still be able to.
+   */
+  follows: acp.ToolCall[];
+  /** What reached the panel, block or follow, in the order a reader scrolls it. */
+  order: Array<"block" | "follow">;
   /** Every client-side method the façade asked this Host to serve. */
   asked: string[];
   /** Waits until at least `count` blocks have arrived, or the test times out. */
   waitForBlocks(count: number): Promise<void>;
+  /** Waits until at least `count` follow locations have arrived. */
+  waitForFollows(count: number): Promise<void>;
   /**
    * Waits until the façade has had its turn. A block is written after the
    * reply that confirmed the change, so "nothing more arrived" is only true
@@ -50,6 +73,8 @@ export interface Host {
 /** The real ACP client, connected in memory to the façade. */
 export function connect(options: CodeTourAcpAgentOptions = {}): Host {
   const blocks: string[] = [];
+  const follows: acp.ToolCall[] = [];
+  const order: Array<"block" | "follow"> = [];
   const asked: string[] = [];
   const waiters: Array<() => void> = [];
   const record = (method: string) => () => {
@@ -65,6 +90,16 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
       const update = context.params.update;
       if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
         blocks.push(update.content.text);
+        order.push("block");
+        for (const waiter of waiters.splice(0)) waiter();
+      }
+      // A follow location can only travel on a new tool call: an update for an
+      // id this Host never saw is dropped, here and by Zed. So a row is
+      // collected as the tool call it is, and the panel's order is recorded
+      // across both kinds.
+      if (update.sessionUpdate === "tool_call") {
+        follows.push(update);
+        order.push("follow");
         for (const waiter of waiters.splice(0)) waiter();
       }
     })
@@ -74,13 +109,18 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
       await new Promise<void>(resolve => waiters.push(resolve));
     }
   };
+  const waitForFollows = async (count: number): Promise<void> => {
+    while (follows.length < count) {
+      await new Promise<void>(resolve => waiters.push(resolve));
+    }
+  };
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 3; turn++) {
       await new Promise<void>(resolve => setImmediate(resolve));
     }
     await new Promise<void>(resolve => setTimeout(resolve, 20));
   };
-  return { connection, blocks, asked, waitForBlocks, settle };
+  return { connection, blocks, follows, order, asked, waitForBlocks, waitForFollows, settle };
 }
 
 /** The handshake a Host performs before it can open a session. */

@@ -442,6 +442,166 @@ test(
   }
 );
 
+/**
+ * A Step change also moves the Host's editor, if the person asked it to follow
+ * the agent (spec #428, ticket #437).
+ *
+ * ACP has no "reveal this file" call: the only location a Host can act on rides
+ * on a tool call, and a `tool_call_update` for an id the Host never saw is
+ * dropped — so every change writes one new row of its own. It is written after
+ * the block and only after it, so the transcript still reads as the Tour the
+ * person walked.
+ */
+test(
+  "a Step change writes one follow location on the Step's file, after its block",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({
+      "architecture.tour": {
+        title: "Architecture",
+        steps: [
+          { title: "Introduction", description: "Welcome.", file: "src/gateway.ts", line: 12 },
+          { title: "The reader", description: "The reader loop.", file: "src/reader.ts", line: 3 },
+          { description: "A Step with no title." }
+        ]
+      },
+      "changes.tour": {
+        title: "Changes",
+        steps: [{ title: "The diff", description: "The change.", file: "src/example.ts", line: 1 }]
+      }
+    });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const [tourOption] = session.configOptions!;
+      const select = (configId: string, value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId,
+          value
+        });
+
+      // Opening a session selects a Step, it does not move to one.
+      await host.settle();
+      assert.equal(host.follows.length, 0, "opening a session moves nothing");
+
+      // The change: one row, on the file and the 1-based line the Step names,
+      // titled with the Step so the reader knows which Step it belongs to.
+      await select("step", "1");
+      await host.waitForFollows(1);
+      assert.equal(host.follows[0].status, "completed", "a move that already happened is not pending");
+      assert.deepEqual(host.follows[0].locations, [
+        { path: path.join(root, "src", "reader.ts"), line: 3 }
+      ]);
+      assert.equal(host.follows[0].title, "Open src/reader.ts:3 — The reader");
+
+      // The transcript keeps its order: the block first, the location it
+      // carries never overtaking it.
+      await host.waitForBlocks(1);
+      assert.deepEqual(host.order, ["block", "follow"]);
+
+      // Re-choosing the Step already being read moves nobody: no row.
+      await select("step", "1");
+      await host.settle();
+      assert.equal(host.follows.length, 1, "an unchanged selection follows nowhere");
+
+      // A Step that names no file has nowhere to go: its block is written and
+      // no row is invented for it.
+      await select("step", "2");
+      await host.waitForBlocks(2);
+      await host.settle();
+      assert.equal(host.follows.length, 1, "a Step with no file writes no row");
+      assert.deepEqual(host.order, ["block", "follow", "block"]);
+
+      // Another Tour opens on its first Step, which moves the editor there too.
+      const changes = optionsOf(tourOption).find(option => option.name === "Changes");
+      assert.ok(changes, "the Tour selector offers Changes");
+      await select("tour", changes.value);
+      await host.waitForFollows(2);
+      assert.deepEqual(host.follows[1].locations, [
+        { path: path.join(root, "src", "example.ts"), line: 1 }
+      ]);
+      assert.equal(host.follows[1].title, "Open src/example.ts:1 — The diff");
+      assert.deepEqual(host.order, ["block", "follow", "block", "block", "follow"]);
+
+      // Following asks the Host for nothing: no permission prompt, no terminal,
+      // no file read on the reader's behalf.
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "a full traversal follows every Step it moves to, and still starts no process",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({
+      "architecture.tour": {
+        title: "Architecture",
+        steps: [
+          { title: "Introduction", description: "Welcome.", file: "src/gateway.ts", line: 1 },
+          { title: "The reader", description: "The reader loop.", file: "src/reader.ts", line: 8 },
+          { title: "The panel", description: "The panel.", file: "src/panel.ts" }
+        ]
+      }
+    });
+    // The conversation seam, still only a counter: following a Step is the
+    // façade's own work and reaches no agent.
+    const questions: StepQuestion[] = [];
+    const host = connect({
+      conversation: {
+        ask: async question => {
+          questions.push(question);
+          return "An answer no Step change asked for.";
+        }
+      }
+    });
+    try {
+      const session = await openSession(host, root);
+      const select = (value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId: "step",
+          value
+        });
+
+      const started = await childProcessesStartedBy(async () => {
+        for (const value of ["1", "2", "0"]) await select(value);
+        await host.waitForFollows(3);
+      });
+
+      // One row per change, in the order they were walked. A Step that declares
+      // no line still opens its file, at the top.
+      assert.deepEqual(
+        host.follows.map(row => row.locations![0].path),
+        [
+          path.join(root, "src", "reader.ts"),
+          path.join(root, "src", "panel.ts"),
+          path.join(root, "src", "gateway.ts")
+        ]
+      );
+      assert.deepEqual(host.follows.map(row => row.locations![0].line), [8, undefined, 1]);
+
+      // Block then location, change after change: three changes, six arrivals,
+      // in that order and no other.
+      assert.deepEqual(host.order, [
+        "block", "follow", "block", "follow", "block", "follow"
+      ]);
+
+      // Following costs nothing: no model, no ACP Session, no process.
+      assert.deepEqual(questions, [], "following a Step asks no agent anything");
+      assert.deepEqual(started, [], "following a Step starts no process");
+      assert.deepEqual(host.asked, [], "following a Step asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
 test(
   "a question about a Step reaches the conversation, and its answer reaches the panel",
   { timeout: 30_000 },
