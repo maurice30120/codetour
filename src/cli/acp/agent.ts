@@ -13,6 +13,12 @@
  * a question is handed to the conversation engine plugged in below rather than
  * answered here. Walking a whole Tour therefore costs no model call, no ACP
  * Session and no process.
+ *
+ * The façade also owns the two notifications that keep the conversations apart:
+ * a change of Step tells the port which Step the reading moved to, and a Host's
+ * `session/cancel` tells it which Step's answer to stop. Neither is answered
+ * with an error — a notification cannot be — and neither touches the selection
+ * the reader made.
  */
 import { randomUUID } from "crypto";
 import * as path from "path";
@@ -62,6 +68,12 @@ function workspaceRootOf(cwd: string): string {
  * conversation port is told, so an implementation never has to look one up.
  */
 export interface StepSelection {
+  /**
+   * The Host Session the selection belongs to: the ACP session the Host
+   * opened, which survives every change of Step. Two panels open on one
+   * project are two of these, and they keep their conversations apart.
+   */
+  readonly hostSession: acp.SessionId;
   /** The workspace root the Host opened. */
   readonly workspace: string;
   /** The Tour the reader is walking. */
@@ -192,6 +204,7 @@ export function createCodeTourAcpAgent(
         // conversation is told where the reading moved before its block is
         // written, so a Step already answered is released at once (ADR 0042).
         options.conversation?.select?.({
+          hostSession: session.id,
           workspace: session.workspace,
           tour: after.tour,
           stepIndex: after.stepIndex
@@ -226,6 +239,7 @@ export function createCodeTourAcpAgent(
       // the question, keeping a Step's exchanges and cancelling one of them are
       // the conversation's own work (#434): the façade hands over and reports.
       const answer = await conversation.ask({
+        hostSession: session.id,
         workspace: session.workspace,
         tour: selection.tour,
         stepIndex: selection.stepIndex,
@@ -247,12 +261,13 @@ export function createCodeTourAcpAgent(
       // nothing else. The Tour and the Step keep their selection, and the Host
       // Session stays open (ADR 0042).
       const session = sessions.get(context.params.sessionId);
-      stopping.add(context.params.sessionId);
       const selection = session?.selection;
       if (!session || !selection) {
         return;
       }
+      stopping.add(session.id);
       options.conversation?.cancel?.({
+        hostSession: session.id,
         workspace: session.workspace,
         tour: selection.tour,
         stepIndex: selection.stepIndex

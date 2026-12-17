@@ -50,11 +50,12 @@ export interface AcpStepConversation extends StepConversation {
 /**
  * The conversation of one ACP agent, across every Host Session it serves.
  *
- * Readers are kept per workspace, because that is the scope the Agent
- * Controller and the Tour's frozen refs belong to: a Host that opens one
- * directory inside its repository still reads that repository's Tours. Nothing
- * starts before the first question — no probe, no agent, no process — so
- * walking a Tour stays free whatever this composition holds.
+ * Readers are kept per Host Session and workspace: the Host Session is the
+ * reading surface, so two panels open on one project keep their exchanges
+ * apart, and the workspace is what the Agent Controller launches its agents in
+ * and what the Tours are discovered in. Nothing starts before the first
+ * question — no probe, no agent, no process — so walking a Tour stays free
+ * whatever this composition holds.
  */
 export function createAcpStepConversation(
   options: AcpStepConversationOptions = {}
@@ -63,9 +64,14 @@ export function createAcpStepConversation(
   /** The Tour refs each workspace's Tour was frozen at, by Tour identity. */
   const frozen = new Map<string, FrozenTourRefs>();
 
-  /** The reading of a workspace that a question is about to need. */
-  const readerFor = (workspace: string): Reader => {
-    const existing = readers.get(workspace);
+  /** The conversation key of one reading surface: which Host Session, which workspace. */
+  const readerKey = (hostSession: string, workspace: string): string =>
+    JSON.stringify([ hostSession, workspace ]);
+
+  /** The reading a question is about to need. */
+  const readerFor = (hostSession: string, workspace: string): Reader => {
+    const key = readerKey(hostSession, workspace);
+    const existing = readers.get(key);
     if (existing) return existing;
     const controller = createReaderAgentController(workspace, {
       profiles: options.profiles,
@@ -81,7 +87,7 @@ export function createAcpStepConversation(
     // while it runs waits for it: no question is handed to a profile this
     // reader has not verified (ADR 0033).
     void controller.open().catch(() => undefined);
-    readers.set(workspace, reader);
+    readers.set(key, reader);
     return reader;
   };
 
@@ -107,17 +113,18 @@ export function createAcpStepConversation(
     return refs;
   };
 
-  /** The reading that already exists for a workspace, if the reader asked anything there. */
-  const existingReader = (workspace: string): Reader | undefined => readers.get(workspace);
+  /** The reading that already exists, if the reader asked anything there. */
+  const existingReader = (hostSession: string, workspace: string): Reader | undefined =>
+    readers.get(readerKey(hostSession, workspace));
 
   return {
     async ask(question: StepQuestion): Promise<string> {
-      const { workspace, tour, stepIndex, text } = question;
+      const { hostSession, workspace, tour, stepIndex, text } = question;
       const step = tour.steps[stepIndex];
       if (!step) {
         return "";
       }
-      const reader = readerFor(workspace);
+      const reader = readerFor(hostSession, workspace);
       const refs = refsFor(workspace, tour);
       const key = keyOf(tour, stepIndex);
       const view = await reader.conversations.ask(
@@ -157,11 +164,15 @@ export function createAcpStepConversation(
       // start no probe and no process, and a workspace nobody asked about has
       // nothing to release. Another Step releases the session and its child,
       // and the exchanges of every Step stay (ADR 0042).
-      existingReader(selection.workspace)?.conversations.activate(keyOf(selection.tour, selection.stepIndex));
+      existingReader(selection.hostSession, selection.workspace)?.conversations.activate(
+        keyOf(selection.tour, selection.stepIndex)
+      );
     },
 
     cancel(selection: StepSelection): void {
-      existingReader(selection.workspace)?.conversations.stop(keyOf(selection.tour, selection.stepIndex));
+      existingReader(selection.hostSession, selection.workspace)?.conversations.stop(
+        keyOf(selection.tour, selection.stepIndex)
+      );
     },
 
     async dispose(): Promise<void> {

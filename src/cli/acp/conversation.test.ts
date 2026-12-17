@@ -408,3 +408,43 @@ test("with no agent installed, the panel is told so and the Tour stays readable"
     await session.close();
   }
 });
+
+test("two Host Sessions on one workspace keep their exchanges to themselves", { timeout: 60_000 }, async () => {
+  // One project open in two panels: the same Tour, the same Step, and two
+  // readings that must not become one conversation.
+  const root = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const conversation = createAcpStepConversation({ profiles: [ fakeProfile(log) ] });
+  const first = connect({ conversation });
+  const second = connect({ conversation });
+  try {
+    const left = await openSession(first, root);
+    const right = await openSession(second, root);
+
+    await ask(first, left.sessionId, "Asked in the left panel?");
+    await first.waitForBlocks(1);
+    await ask(second, right.sessionId, "Asked in the right panel?");
+    await second.waitForBlocks(1);
+
+    // Two conversations, not one continued: each panel's Step opened its own
+    // session, so neither agent ever held the other panel's question.
+    const prompts = promptsOf(log);
+    assert.equal(prompts.length, 2, "each panel asked its own question");
+    assert.equal(sessionsOpened(log), 4, "two probes and one conversation per panel");
+    assert.ok(prompts[1].endsWith("Asked in the right panel?"), "the second panel's question opens its own session");
+    assert.ok(!prompts[1].includes("Previous exchanges"), "and carries no history of the other panel");
+    assert.ok(!prompts[1].includes("left panel"), "the other panel's exchange never grounds this question");
+    assert.ok(prompts[1].includes("Description: " + DESCRIPTION), "and the Step still grounds it");
+  } finally {
+    first.connection.close();
+    second.connection.close();
+    await conversation.dispose();
+    await waitUntil(
+      () => !launches(log).some(pid => processAlive(pid)),
+      "ending the reading left an agent process behind"
+    );
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
