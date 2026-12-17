@@ -13,6 +13,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import type { CodeTour } from "../../store";
 import { stepTitle } from "../displayedStep";
+import { stepDiffLinkSection } from "../stepDiffLink";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
 
 /**
@@ -71,10 +72,15 @@ export function emptyWorkspaceBlock(): string {
 export async function stepBlock(
   workspace: string,
   tour: CodeTour,
-  stepIndex: number
+  stepIndex: number,
+  /** The prepared Step Diff Link, already materialised by its own module. */
+  diffLink?: string
 ): Promise<string> {
   const step = tour.steps[stepIndex];
   const sections = [
+    // The link the spec reserves the head of the block for (ADR 0047): the
+    // first section and nothing else moves.
+    diffLink ?? "",
     "## " + stepTitle(step, stepIndex),
     stepIndex + 1 + " / " + tour.steps.length,
     await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
@@ -82,6 +88,23 @@ export async function stepBlock(
   // A Step the author left without a description reads as a heading and a
   // position, not as an empty line under them.
   return sections.filter(section => section.length > 0).join("\n\n");
+}
+
+/**
+ * The block a Host reads for a Step, Step Diff Link included.
+ *
+ * The link is prepared before the text is built, because materialising the two
+ * sides of a comparison reads the Tour's commits and writes files — an effect
+ * `stepBlock` itself never has. A Step that compares nothing contributes no
+ * section, so the plain block is exactly what it was (ADR 0047).
+ */
+export async function stepBlockWithDiffLink(
+  workspace: string,
+  tour: CodeTour,
+  stepIndex: number
+): Promise<string> {
+  const diffLink = await stepDiffLinkSection(workspace, tour, stepIndex);
+  return stepBlock(workspace, tour, stepIndex, diffLink);
 }
 
 /**

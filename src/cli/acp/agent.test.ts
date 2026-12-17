@@ -2,7 +2,7 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
 import * as childProcess from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -505,9 +505,19 @@ test(
       // into was never reached, so no ACP Session was opened either.
       assert.deepEqual(questions, [], "reading a Tour asks no agent anything");
 
-      // No process was started to write a block, no permission was requested,
-      // no terminal was created and no file was read on the Host's behalf.
-      assert.deepEqual(started, [], "writing a block starts no child process");
+      // No permission was requested, no terminal was created and no file was
+      // read on the Host's behalf.
+      //
+      // Git is the one child process a block may start: a Step that compares a
+      // change reads its two commits to materialise the sides its Step Diff
+      // Link opens (ticket #433). What the traversal must never reach is a
+      // conversation — an ACP session, an agent process, a model — so the
+      // assertion names the process it guards instead of all of them.
+      assert.deepEqual(
+        started.filter(process => !process.startsWith("git ")),
+        [],
+        "writing a block starts no process but git"
+      );
       assert.deepEqual(host.asked, [], "reading a Tour asks the Host for nothing");
     } finally {
       host.connection.close();
@@ -557,6 +567,88 @@ test(
         "The gateway is the first hop of the request.",
         "the answer is shown in the panel, through the route a block takes"
       );
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * A Step that comments a change reaches the Host with its Step Diff Link first,
+ * and the Tour's materialised comparison goes when the Tour closes (ticket #433
+ * of spec #428).
+ *
+ * The fixture is a real repository with two commits, because the whole point of
+ * the link is that its sides are those commits and not the worktree.
+ */
+function changesWorkspaceWithCommits() {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-changes-"));
+  const git = (...args: string[]) =>
+    childProcess.execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 2;\n");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const baseRef = git("rev-parse", "HEAD");
+  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 22;\n");
+  git("add", "-A");
+  git("commit", "-qm", "arrival");
+  const ref = git("rev-parse", "HEAD");
+  mkdirSync(path.join(root, ".tours"));
+  writeFileSync(
+    path.join(root, ".tours", "changes.tour"),
+    JSON.stringify({
+      title: "Changes",
+      baseRef,
+      ref,
+      steps: [
+        { title: "Introduction", description: "What this Tour covers." },
+        { title: "The rule", description: "The rule changed.", file: "src/example.ts", display: "diff", line: 2 }
+      ]
+    })
+  );
+  return { root, baseRef, ref };
+}
+
+test(
+  "a Step that compares a change reaches the Host with its Step Diff Link first, and closing the Tour purges the mirror",
+  { timeout: 30_000 },
+  async () => {
+    const { root, baseRef, ref } = changesWorkspaceWithCommits();
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      // The Tour opens on its first Step, which compares nothing: a block with
+      // no link. Moving to the Step that comments the change is what writes it.
+      await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: session.sessionId,
+        configId: "step",
+        value: "1"
+      });
+      await host.waitForBlocks(1);
+
+      const block = host.blocks[0];
+      const first = block.split("\n")[0];
+      // The link names the file and the two commits it compares, at the head.
+      assert.match(first, /^\[Step Diff Link — src\/example\.ts: base `/);
+      assert.ok(first.includes(baseRef.slice(0, 7)), `the base commit is named in: ${first}`);
+      assert.ok(first.includes(ref.slice(0, 7)), `the arrival commit is named in: ${first}`);
+      assert.equal(block.split("\n")[1], "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 2`");
+      // Its sides are the commits' snapshots, read back from the mirror.
+      const target = first.slice(first.indexOf("](") + 2, -1);
+      assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
+      const arrivalPath = target.slice("zed://file".length);
+      assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
+
+      // Closing the Tour deletes the two sides it materialised.
+      await host.connection.agent.request(acp.methods.agent.session.close, {
+        sessionId: session.sessionId
+      });
+      assert.equal(existsSync(arrivalPath), false, "the Tour's snapshots go when it closes");
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });

@@ -19,8 +19,9 @@ import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
+import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
-import { emitBlock, emptyWorkspaceBlock, stepBlock } from "./block";
+import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
 import {
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
@@ -116,8 +117,10 @@ export function createCodeTourAcpAgent(
     .onRequest(acp.methods.agent.initialize, () => ({
       protocolVersion: acp.PROTOCOL_VERSION,
       // A reader that opens files and answers questions asks its Host for
-      // nothing yet: no terminal, no file writing, no permission prompt.
-      agentCapabilities: {},
+      // nothing yet: no terminal, no file writing, no permission prompt. It
+      // does handle `session/close`, because the snapshots of a Step's
+      // comparison are purged when the Tour closes (ADR 0048).
+      agentCapabilities: { sessionCapabilities: { close: {} } },
       agentInfo: { name: "codetour", title: "CodeTour", version: cliVersion() }
     }))
     .onRequest(acp.methods.agent.session.new, async context => {
@@ -129,6 +132,9 @@ export function createCodeTourAcpAgent(
         );
       }
       const workspace = workspaceRootOf(cwd);
+      // A reading starts by removing what a process that ended without closing
+      // left under this workspace's Git directory (ADR 0048).
+      purgeSnapshotsQuietly(workspace);
       const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
       sessions.set(session.id, session);
       const configOptions = sessionConfigOptions(session);
@@ -166,6 +172,17 @@ export function createCodeTourAcpAgent(
       }
       return { configOptions };
     })
+    .onRequest(acp.methods.agent.session.close, context => {
+      const session = sessions.get(context.params.sessionId);
+      // The Tour is closed: the two sides of every comparison it materialised
+      // are its residue, and they go with it (ADR 0048). A Session the Host
+      // closes twice, or never opened here, is not an error.
+      if (session) {
+        purgeSnapshotsQuietly(session.workspace);
+        sessions.delete(session.id);
+      }
+      return {};
+    })
     .onRequest(acp.methods.agent.session.prompt, async context => {
       const session = sessions.get(context.params.sessionId);
       if (!session) {
@@ -195,6 +212,22 @@ export function createCodeTourAcpAgent(
       await queueBlock(session.id, () => emitBlock(context.client, session.id, answer));
       return { stopReason: "end_turn" } as acp.PromptResponse;
     });
+}
+
+/**
+ * Removes a workspace's materialised comparisons, and never fails on it.
+ *
+ * Purging is housekeeping on scratch space inside the workspace's Git
+ * directory: a directory that is not a repository, or a file that cannot be
+ * removed, must not stop a reader from reading, and the next start purges what
+ * a failed one left.
+ */
+function purgeSnapshotsQuietly(workspace: string): void {
+  try {
+    purgeStepDiffSnapshots(workspace);
+  } catch {
+    // Nothing a reader can act on: the mirror is not the Tour.
+  }
 }
 
 /** The words of a message, with the block kinds this agent does not read left out. */
@@ -232,7 +265,7 @@ async function emitStepBlock(
   await emitBlock(
     client,
     sessionId,
-    await stepBlock(workspace, selection.tour, selection.stepIndex)
+    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex)
   );
 }
 

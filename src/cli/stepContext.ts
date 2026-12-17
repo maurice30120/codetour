@@ -112,7 +112,12 @@ function gitPath(root: string, file: string): string {
   return path.relative(root, worktreePath(root, file)).replace(/\\/g, "/");
 }
 
-function regularFileAtCommit(root: string, ref: string, file: string): boolean {
+/**
+ * Whether a commit holds `file` as a regular file — Git's own answer, which
+ * the display, the diff and the Step Diff Link's snapshot all read, so a
+ * missing path is never confused with a missing commit.
+ */
+export function regularFileAtCommit(root: string, ref: string, file: string): boolean {
   // git ls-tree is authoritative for whether the snapshot exists and is a
   // regular file. A missing path must not be confused with a missing commit.
   const rows = git(root, ["--literal-pathspecs", "ls-tree", ref, "--", file]);
@@ -140,8 +145,14 @@ export function freezeReadonlyTourRefs(root: string, tour: CodeTour): FrozenTour
 /**
  * The comparison a diff step declares, or undefined for a step that displays
  * no pending comparison of its own (embedded content, a URI, no file).
+ *
+ * The Step Diff Link asks this too, so a Step that displays a comparison and a
+ * Step that offers a link to it can never disagree about which one it is.
  */
-function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | undefined {
+export function declaredStepComparison(
+  tour: CodeTour,
+  step: CodeTourStep
+): ComparisonIdentity | undefined {
   if (step.display !== "diff" || !step.file || step.uri || step.contents !== undefined) {
     return undefined;
   }
@@ -156,7 +167,7 @@ function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | 
  * version of the code is never substituted (ADR 0043).
  */
 function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: FrozenTourRefs): ReadonlyStepContext | undefined {
-  const comparison = comparisonOf(tour, step);
+  const comparison = declaredStepComparison(tour, step);
   if (!comparison) return undefined;
   try {
     if (!comparison.baseRef || !comparison.ref) {
@@ -312,7 +323,13 @@ export function resolveReadonlyStepContext(
   };
 }
 
-function snapshotContent(root: string, ref: string, file: string): StepContextTargetContent {
+/**
+ * One file as a commit holds it, byte for byte.
+ *
+ * The bytes are read with no encoding applied: a binary side has to survive,
+ * which is why a file mirror takes this rather than `sideAt`'s decoded text.
+ */
+export function snapshotContent(root: string, ref: string, file: string): StepContextTargetContent {
   if (!COMMIT_SHA.test(ref) || !file || file === ".." || file.startsWith("../") ||
       path.isAbsolute(file) || !regularFileAtCommit(root, ref, file)) {
     throw new Error("File missing from referenced Git snapshot");
