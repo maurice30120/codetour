@@ -84,21 +84,38 @@ test("the empty-workspace block names every Tour location and the generation pat
 /**
  * The block a Step change writes into the panel. The reader learns where they
  * are and what the Step says in one read, with nothing to ask for and nothing
- * to click: the title, the position, then the description as the author wrote
- * it, because this Host draws the diagrams itself.
+ * to click: one heading carrying the position and the title, then the
+ * description as the author wrote it, because this Host draws the diagrams
+ * itself, then a rule that ends the block.
  */
-test("a Step Block reads as its title, its position, then its description", async () => {
+test("a Step Block reads as one heading carrying its position and title, its description, then a rule", async () => {
   const root = workspace();
   try {
     const block = await stepBlock(root, ARCHITECTURE, 1);
 
-    const title = block.indexOf("## The reader");
-    const position = block.indexOf("2 / 3");
+    // One scannable line: the position and the title joined by the em dash the
+    // rest of the Tour's captions use, instead of a heading with a stray number
+    // alone under it.
+    assert.equal(
+      block.split("\n")[0],
+      "## 2 / 3 — The reader",
+      `Expected the position and the title in one heading in:\n${block}`
+    );
+    assert.ok(
+      !block.split("\n").includes("2 / 3"),
+      `Expected no position alone on a line of its own in:\n${block}`
+    );
+    const heading = block.indexOf("## 2 / 3 — The reader");
     const description = block.indexOf("The request flows through three layers:");
-    assert.ok(title >= 0, `Expected the Step's title in:\n${block}`);
-    assert.ok(position > title, `Expected the position under the title in:\n${block}`);
-    assert.ok(description > position, `Expected the description under the position in:\n${block}`);
-    assert.equal(block.split("\n")[0], "## The reader", "the title heads the block");
+    assert.ok(heading >= 0, `Expected the Step's heading in:\n${block}`);
+    assert.ok(description > heading, `Expected the description under the heading in:\n${block}`);
+
+    // The rule that ends the block, so a transcript of twelve Steps reads as
+    // twelve blocks rather than one run-on column of text.
+    assert.ok(
+      block.endsWith("\n\n---"),
+      `Expected a horizontal rule closing the block in:\n${block}`
+    );
 
     // The description is the author's, not a rendering of it: the Mermaid fence
     // is left for the Host to draw, and the code link is left as written.
@@ -128,16 +145,22 @@ test("a Step Block reads as its title, its position, then its description", asyn
 
 /**
  * A Step the author left untitled, and one they left without a description,
- * still read as a block: the reader's fallback title, and the position with
- * nothing trailing under it.
+ * still read as a block: the reader's fallback title in a heading that carries
+ * the position, and, under a Step with nothing to say, the rule alone.
  */
-test("a Step with no title falls back to its number, and no description leaves nothing trailing", async () => {
+test("a Step with no title carries its number in the heading, and no description leaves a heading and its rule", async () => {
   const root = workspace();
   try {
     const untitled = await stepBlock(root, ARCHITECTURE, 2);
-    assert.equal(untitled.split("\n")[0], "## Step 3", "the reader's own fallback title");
-    assert.ok(untitled.includes("3 / 3"));
-    assert.ok(untitled.endsWith("A Step with no title."));
+    assert.equal(
+      untitled.split("\n")[0],
+      "## 3 / 3 — Step 3",
+      "the reader's own fallback title, beside the position"
+    );
+    assert.ok(
+      untitled.endsWith("A Step with no title.\n\n---"),
+      `Expected the description then the rule in:\n${untitled}`
+    );
 
     const undescribed: CodeTour = {
       id: "file:///bare.tour",
@@ -145,7 +168,12 @@ test("a Step with no title falls back to its number, and no description leaves n
       steps: [{ title: "Nothing to say", description: "" }]
     };
     const bare = await stepBlock(root, undescribed, 0);
-    assert.equal(bare, "## Nothing to say\n\n1 / 1", "an empty description adds no section");
+    assert.equal(
+      bare,
+      "## 1 / 1 — Nothing to say\n\n---",
+      "an empty description adds no section, but never withholds the rule"
+    );
+    assert.ok(!bare.includes("\n\n\n"), `Expected no empty line under the heading in:\n${bare}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -294,18 +322,22 @@ test("a Step that comments a change opens with a link naming the file and both c
       "and puts the base side of that same mirror on the left"
     );
 
-    // Nothing else moved: the title, the position and the description follow,
-    // in that order, exactly as they read without a link.
-    const title = block.indexOf("## The rule");
-    const position = block.indexOf("1 / 1");
-    assert.ok(title > 0 && position > title && block.endsWith("The rule gained a third line."));
+    // Nothing else moved: the heading carrying the position and the title, the
+    // description, then the rule follow, in that order, exactly as they read
+    // without a link.
+    const heading = block.indexOf("## 1 / 1 — The rule");
+    assert.ok(heading > 0, `Expected the Step's heading after the link in:\n${block}`);
+    assert.ok(
+      block.endsWith("The rule gained a third line.\n\n---"),
+      `Expected the description then the rule at the tail in:\n${block}`
+    );
     assert.equal(
       await stepBlockWithDiffLink(root, tour, 0),
       block,
       "the same Step reads the same block on every click"
     );
     assert.equal(
-      block.slice(block.indexOf("## The rule")),
+      block.slice(heading),
       await stepBlock(root, tour, 0),
       "the link is inserted in front, and changes nothing behind it"
     );

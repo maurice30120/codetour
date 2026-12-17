@@ -303,22 +303,23 @@ test(
       await host.waitForBlocks(1);
       assert.equal(
         host.blocks[0],
-        "## Introduction\n\n1 / 3\n\nWelcome.",
+        "## 1 / 3 — Introduction\n\nWelcome.\n\n---",
         "the panel opens on the Step the session selected"
       );
 
-      // The first change: the Step's title, its position and its description,
-      // with no prompt and no slash command in sight.
+      // The first change: one heading carrying the position and the title,
+      // the description, then the rule that ends the block — with no prompt
+      // and no slash command in sight.
       await select("step", "1");
       await host.waitForBlocks(2);
-      assert.equal(host.blocks[1], "## The reader\n\n2 / 3\n\nThe reader loop.");
+      assert.equal(host.blocks[1], "## 2 / 3 — The reader\n\nThe reader loop.\n\n---");
 
       // Choosing the Step already being read changes nothing, so it writes
       // nothing: the next block is the next Step's, never a repeat.
       await select("step", "1");
       await select("step", "2");
       await host.waitForBlocks(3);
-      assert.equal(host.blocks[2], "## Step 3\n\n3 / 3\n\nA Step with no title.");
+      assert.equal(host.blocks[2], "## 3 / 3 — Step 3\n\nA Step with no title.\n\n---");
 
       // Another Tour opens on its first Step, which is a change of Step: the
       // transcript continues with the new Tour's block, in order.
@@ -326,7 +327,7 @@ test(
       assert.ok(changes, "the Tour selector offers Changes");
       await select("tour", changes.value);
       await host.waitForBlocks(4);
-      assert.equal(host.blocks[3], "## The diff\n\n1 / 1\n\nThe change.");
+      assert.equal(host.blocks[3], "## 1 / 1 — The diff\n\nThe change.\n\n---");
 
       // One block for the Step the session opened on, one per change, and
       // nothing else: the open and three changes, four blocks.
@@ -379,7 +380,7 @@ test(
 
       // The Step the session opened on came first; this is the change.
       const block = host.blocks[1];
-      assert.ok(block.startsWith("## Request lifecycle\n\n2 / 2\n\n"), `Expected the heading in:\n${block}`);
+      assert.ok(block.startsWith("## 2 / 2 — Request lifecycle\n\n"), `Expected the heading in:\n${block}`);
       assert.ok(
         block.includes("```mermaid\n" + DIAGRAM + "\n```"),
         `Expected the author's fenced source, for the Host to draw, in:\n${block}`
@@ -441,11 +442,11 @@ test(
       // The Step the session opened on, then one block per change, in the order
       // they were read: the transcript a reader scrolls is the Tour they walked.
       assert.deepEqual(host.blocks, [
-        "## Introduction\n\n1 / 3\n\nWelcome.",
-        "## The reader\n\n2 / 3\n\nThe reader loop.",
-        "## Step 3\n\n3 / 3\n\nA Step with no title.",
-        "## Introduction\n\n1 / 3\n\nWelcome.",
-        "## The diff\n\n1 / 1\n\nThe change."
+        "## 1 / 3 — Introduction\n\nWelcome.\n\n---",
+        "## 2 / 3 — The reader\n\nThe reader loop.\n\n---",
+        "## 3 / 3 — Step 3\n\nA Step with no title.\n\n---",
+        "## 1 / 3 — Introduction\n\nWelcome.\n\n---",
+        "## 1 / 1 — The diff\n\nThe change.\n\n---"
       ]);
 
       // No model was called: the seam #434 plugs the conversation responder
@@ -832,11 +833,12 @@ test(
         "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 1`",
         "the command names the Step the session opened on"
       );
-      // The link heads the block and nothing behind it moves: the title, then
-      // the position, exactly as a change writes them.
+      // The link heads the block and nothing behind it moves: the heading that
+      // carries the position and the title, the description, then the rule,
+      // exactly as a change writes them.
       assert.ok(
-        host.blocks[0].includes("\n\n## The rule\n\n1 / 1\n\nThe rule changed."),
-        `Expected the Step's title, position and description after the link in:\n${host.blocks[0]}`
+        host.blocks[0].includes("\n\n## 1 / 1 — The rule\n\nThe rule changed.\n\n---"),
+        `Expected the Step's heading, description and rule after the link in:\n${host.blocks[0]}`
       );
 
       // A link is not a move: opening the session walks no editor anywhere.
