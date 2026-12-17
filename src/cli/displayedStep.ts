@@ -46,10 +46,22 @@ export function describeDisplayedStep(
   const target = step.file || step.uri || step.directory || step.view || "";
   const line = context.anchorLine ?? step.line;
   return {
-    target: target ? target + (line ? ":" + line : "") : "",
+    target: stepTarget(target, line),
     title: stepTitle(step, index),
     note: context.kind === "code" ? context.diagnostic : context.note
   };
+}
+
+/**
+ * The readable Tour Anchor: a target with its 1-based line, when it has one.
+ *
+ * Every surface that names the place a Step points at spells it this way — the
+ * terminal reader and the web server in the facts above, and the location a
+ * Host's editor is walked to on a change of Step (ticket #437). It is decided
+ * once, beside the title, so no surface invents a second spelling of it.
+ */
+export function stepTarget(target: string, line: number | undefined): string {
+  return target ? target + (line ? ":" + line : "") : "";
 }
 
 /**
