@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import type { CodeTour } from "../../store";
-import { emptyWorkspaceBlock, stepBlock } from "./block";
+import { emptyWorkspaceBlock, stepBlock, stepBlockWithDiffLink } from "./block";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
@@ -144,6 +145,140 @@ test("a Step with no title falls back to its number, and no description leaves n
     };
     const bare = await stepBlock(root, undescribed, 0);
     assert.equal(bare, "## Nothing to say\n\n1 / 1", "an empty description adds no section");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The Step Diff Link heads the block (spec #428, ticket #433).
+ *
+ * A Step that comments a change opens with a link naming the file and the two
+ * commits the Tour compares, before the title moves nothing else. Both sides of
+ * that comparison are snapshots of the Tour's commits, materialised under the
+ * workspace's Git directory, so a modified worktree cannot change what the
+ * reader is shown.
+ */
+function changesWorkspace() {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-step-link-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 2;\n");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const baseRef = git("rev-parse", "HEAD");
+  writeFileSync(
+    path.join(root, "src", "example.ts"),
+    "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
+  );
+  git("add", "-A");
+  git("commit", "-qm", "arrival");
+  const ref = git("rev-parse", "HEAD");
+  mkdirSync(path.join(root, ".tours"), { recursive: true });
+  return { root, baseRef, ref };
+}
+
+test("a Step that comments a change opens with a link naming the file and both commits", async () => {
+  const { root, baseRef, ref } = changesWorkspace();
+  try {
+    const tour: CodeTour = {
+      id: "file:///" + path.join(root, ".tours", "changes.tour"),
+      title: "Changes",
+      baseRef,
+      ref,
+      steps: [
+        {
+          title: "The rule",
+          description: "The rule gained a third line.",
+          file: "src/example.ts",
+          display: "diff",
+          line: 3
+        }
+      ]
+    };
+    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const lines = block.split("\n");
+
+    // The link is the first thing the reader reads, and it names the file and
+    // the two commits being compared.
+    assert.match(
+      lines[0],
+      new RegExp(
+        "^\\[Step Diff Link — src/example\\.ts: base `" + baseRef.slice(0, 7) +
+          "` → arrival `" + ref.slice(0, 7) + "`\\]\\("
+      ),
+      `Expected the Step Diff Link to head the block in:\n${block}`
+    );
+
+    // It is a real link, addressed at the arrival snapshot the Tour declares.
+    const target = lines[0].slice(lines[0].indexOf("](") + 2, -1);
+    assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
+    const arrivalPath = target.slice("zed://file".length);
+    assert.ok(arrivalPath.includes(ref.slice(0, 7) + "/arrival/src/example.ts") ||
+      arrivalPath.includes(ref.slice(0, 7) + ".." + ref.slice(0, 7) + "/arrival/src/example.ts") ||
+      arrivalPath.endsWith("/arrival/src/example.ts"), `Expected the arrival side in: ${arrivalPath}`);
+    assert.equal(
+      readFileSync(arrivalPath, "utf8"),
+      "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n",
+      "the link opens the commit's bytes, never the worktree's"
+    );
+
+    // The one action that opens the native diff a click cannot: stated with
+    // the Tour's own workspace-relative path and the Step's displayed position.
+    assert.ok(
+      block.includes("`codetour --internal-open-step-diff .tours/changes.tour 1`"),
+      `Expected the native-diff command in:\n${block}`
+    );
+
+    // Nothing else moved: the title, the position and the description follow,
+    // in that order, exactly as they read without a link.
+    const title = block.indexOf("## The rule");
+    const position = block.indexOf("1 / 1");
+    assert.ok(title > 0 && position > title && block.endsWith("The rule gained a third line."));
+    assert.equal(
+      await stepBlockWithDiffLink(root, tour, 0),
+      block,
+      "the same Step reads the same block on every click"
+    );
+    assert.equal(
+      block.slice(block.indexOf("## The rule")),
+      await stepBlock(root, tour, 0),
+      "the link is inserted in front, and changes nothing behind it"
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a comparison that cannot be resolved says so at the head, and shows no path", async () => {
+  const { root, ref } = changesWorkspace();
+  try {
+    const tour: CodeTour = {
+      id: "file:///" + path.join(root, ".tours", "changes.tour"),
+      title: "Changes",
+      baseRef: "0123456789012345678901234567890123456789",
+      ref,
+      steps: [{ title: "The rule", description: "A change.", file: "src/example.ts", display: "diff" }]
+    };
+    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const first = block.split("\n")[0];
+    assert.match(first, /^Step Diff Link — The comparison of src\/example\.ts between /);
+    assert.match(first, /0123456789012345678901234567890123456789/);
+    assert.ok(!first.includes("zed://"), "an unavailable comparison opens nothing");
+    assert.ok(!first.includes(root), "and shows no path of this machine");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a Step that comments no change opens with no link at all", async () => {
+  const root = workspace();
+  try {
+    assert.ok(!(await stepBlockWithDiffLink(root, ARCHITECTURE, 1)).includes("Step Diff Link"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
