@@ -8,6 +8,7 @@ import {
   CAPTIONED_FLOWCHART_DESCRIPTION,
   FLOWCHART_SOURCE,
   UNSUPPORTED_KIND_SOURCES,
+  SAMPLE_PNG_BYTES,
   captionedDiagram,
   extractPngDataUri,
   extractSvgDataUri,
@@ -412,4 +413,76 @@ test("renderMermaidDiagram accepts the canonical quoted-edge-label example", asy
   assert.ok(svg.includes(">places</tspan>"));
   assert.ok(svg.includes("> orders</tspan>"));
   assert.ok(svg.includes("HTTPS"));
+});
+
+test("renderDescription hands a host the author's own Mermaid fence in the source mode", async () => {
+  const description = [
+    CAPTIONED_FLOWCHART_DESCRIPTION,
+    "",
+    "![Architecture](images/architecture.png)"
+  ].join("\n");
+
+  const content = await renderDescription(description, "dark", {
+    diagramMode: "source",
+    resolveImageBytes: imagePath =>
+      imagePath === "images/architecture.png" ? SAMPLE_PNG_BYTES : undefined
+  });
+
+  assert.ok(
+    content.includes("```mermaid\n" + FLOWCHART_SOURCE + "\n```"),
+    `Expected the author's fenced source, language tag included, in:\n${content}`
+  );
+  assert.ok(content.includes("**Diagram — Request lifecycle**"));
+  assert.ok(
+    !content.includes("![Diagram — Request lifecycle]("),
+    "the host draws the diagram, so no rasterized image replaces the fence"
+  );
+  assert.ok(
+    extractPngDataUri(content, "Architecture").equals(SAMPLE_PNG_BYTES),
+    "the local image is still resolved into the description"
+  );
+});
+
+test("renderDescription leaves the diagram acceptance rules to the host in the source mode", async () => {
+  const description = [
+    "Text that is not a caption.",
+    "",
+    "```mermaid",
+    UNSUPPORTED_KIND_SOURCES.pie,
+    "```",
+    "",
+    "```mermaid",
+    FLOWCHART_SOURCE,
+    "```",
+    "",
+    "```mermaid",
+    FLOWCHART_SOURCE,
+    "```",
+    "",
+    "```mermaid",
+    UNSUPPORTED_KIND_SOURCES.gitGraph,
+    "```"
+  ].join("\n");
+
+  const content = await renderDescription(description, "dark", {
+    diagramMode: "source"
+  });
+
+  assert.equal(
+    content,
+    description,
+    "a host that draws the diagrams receives the author's Markdown unchanged"
+  );
+  assert.ok(!content.includes("⚠️"));
+});
+
+test("renderDescription still rasterizes when a host asks for the rasterized mode", async () => {
+  const content = await renderDescription(
+    CAPTIONED_FLOWCHART_DESCRIPTION,
+    "light",
+    { diagramMode: "rasterized" }
+  );
+
+  assertValidPng(extractPngDataUri(content, "Diagram — Request lifecycle"));
+  assert.ok(!content.includes("```mermaid"));
 });
