@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createCodeTourAcpAgent } from "./agent";
+import { emptyWorkspaceBlock } from "./block";
 
 /**
  * The ACP façade, asserted on the wire a Host sees.
@@ -35,12 +36,15 @@ interface Host {
   blocks: string[];
   /** Every client-side method the façade asked this Host to serve. */
   asked: string[];
+  /** Waits until at least `count` blocks have arrived, or the test times out. */
+  waitForBlocks(count: number): Promise<void>;
 }
 
 /** The real ACP client, connected in memory to the façade. */
 function connect(): Host {
   const blocks: string[] = [];
   const asked: string[] = [];
+  const waiters: Array<() => void> = [];
   const record = (method: string) => () => {
     asked.push(method);
     throw new acp.RequestError(-32601, "Choosing a Tour or a Step asks the Host for nothing.");
@@ -54,10 +58,16 @@ function connect(): Host {
       const update = context.params.update;
       if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
         blocks.push(update.content.text);
+        for (const waiter of waiters.splice(0)) waiter();
       }
     })
     .connect(createCodeTourAcpAgent());
-  return { connection, blocks, asked };
+  const waitForBlocks = async (count: number): Promise<void> => {
+    while (blocks.length < count) {
+      await new Promise<void>(resolve => waiters.push(resolve));
+    }
+  };
+  return { connection, blocks, asked, waitForBlocks };
 }
 
 /** The handshake a Host performs before it can open a session. */
@@ -214,3 +224,35 @@ test("changing the Tour refreshes the Step list a Host offers", { timeout: 30_00
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  "a workspace with no Tour announces no option and says where Tours come from",
+  { timeout: 30_000 },
+  async () => {
+    // A Git workspace with no Tour anywhere: the state a Host meets on a
+    // project nobody has toured yet.
+    const root = workspace({});
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+
+      // A select cannot be announced without a value to announce, so the
+      // session announces no option at all rather than two a Host cannot
+      // honour. This is the one place acceptance criterion 2 contracts: there
+      // is nothing to select.
+      assert.equal(session.configOptions, undefined, "the session announces no option");
+
+      // What the Host gets instead: one block, without a prompt or a command,
+      // saying where Tours live and how to generate one.
+      await host.waitForBlocks(1);
+      assert.equal(host.blocks.length, 1, "one explanation, not a stream of them");
+      assert.equal(host.blocks[0], emptyWorkspaceBlock());
+
+      // Nothing was asked of the Host to decide it.
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);

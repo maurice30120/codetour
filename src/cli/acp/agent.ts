@@ -11,7 +11,9 @@
 import { randomUUID } from "crypto";
 import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
+import { messageOf } from "codetour-agent-management";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
+import { emitBlock, emptyWorkspaceBlock } from "./block";
 import {
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
@@ -77,9 +79,21 @@ export function createCodeTourAcpAgent(): acp.AgentApp {
       const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
       sessions.set(session.id, session);
       const configOptions = sessionConfigOptions(session);
-      // Nothing to select is nothing to announce: a select without a
-      // `currentValue` is not an option a Host can honour.
-      return configOptions ? { sessionId: session.id, configOptions } : { sessionId: session.id };
+      if (!configOptions) {
+        // Nothing to select is nothing to announce: a select without a
+        // `currentValue` is not an option a Host can honour. The session says
+        // where Tours live and how to generate one instead of leaving the panel
+        // empty. The block is scheduled rather than sent first, so the Host
+        // holds the session before content names it — an update pointing at an
+        // unknown session is exactly what a Host drops.
+        setImmediate(() => {
+          void emitBlock(context.client, session.id, emptyWorkspaceBlock()).catch(error => {
+            console.error("CodeTour: " + messageOf(error));
+          });
+        });
+        return { sessionId: session.id };
+      }
+      return { sessionId: session.id, configOptions };
     })
     .onRequest(acp.methods.agent.session.setConfigOption, context => {
       const session = sessions.get(context.params.sessionId);
