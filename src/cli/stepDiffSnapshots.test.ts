@@ -116,7 +116,22 @@ test("both sides keep the file name and live in their own side directory", () =>
     const plan = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
     if (plan.kind !== "materialised") throw new Error(plan.message);
     assert.notEqual(plan.basePath, plan.arrivalPath);
-    assert.equal(path.dirname(path.dirname(plan.basePath)).replace(/\/base$/, ""), path.dirname(path.dirname(plan.arrivalPath)).replace(/\/arrival$/, ""));
+    // One parent directory, and the side directory is the only thing that
+    // differs: the two sides mirror the same relative path under the same
+    // commit pair. Spelled with `path` rather than a separator of one platform,
+    // because CI compiles and runs this suite on Windows too.
+    const baseSide = path.dirname(path.dirname(plan.basePath));
+    const arrivalSide = path.dirname(path.dirname(plan.arrivalPath));
+    assert.equal(
+      path.dirname(baseSide),
+      path.dirname(arrivalSide),
+      "both sides live under one parent directory"
+    );
+    assert.deepEqual(
+      [ path.basename(baseSide), path.basename(arrivalSide) ],
+      [ "base", "arrival" ],
+      "the side directory's name is the only thing the two sides differ in"
+    );
     assert.ok(plan.basePath.includes(path.sep + "base" + path.sep));
     assert.ok(plan.arrivalPath.includes(path.sep + "arrival" + path.sep));
   } finally {

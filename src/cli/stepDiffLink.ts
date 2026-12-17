@@ -20,9 +20,9 @@
  */
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { comparisonUnavailable, declaredComparison } from "../core/stepContextDiff";
+import { comparisonUnavailable } from "../core/stepContextDiff";
 import type { CodeTour } from "../store";
-import { declaredStepComparison, freezeReadonlyTourRefs } from "./stepContext";
+import { freezeReadonlyTourRefs, resolveStepComparison } from "./stepContext";
 import { relativeTourPath } from "./openInVscode";
 import { materialiseStepDiff } from "./stepDiffSnapshots";
 
@@ -68,24 +68,19 @@ export async function stepDiffLinkSection(
 ): Promise<string> {
   const step = tour.steps[stepIndex];
   if (!step) return "";
-  const declared = declaredStepComparison(tour, step);
-  // A Step that compares nothing gets no link: a line reserved for a comparison
-  // that does not exist would show the reader something that does nothing.
-  if (!declared) return "";
-
-  const refs = freezeReadonlyTourRefs(workspace, tour);
-  const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
-  if (inaccessible) {
+  // The comparison is read by the one resolution the command that opens it also
+  // uses, so the link and the command can never name two different pairs
+  // (ADR 0048). A Step that compares nothing gets no link: a line reserved for
+  // a comparison that does not exist would show the reader something that does
+  // nothing.
+  const read = resolveStepComparison(tour, step, () => freezeReadonlyTourRefs(workspace, tour));
+  if (read.kind === "none") return "";
+  if (read.kind === "unavailable") {
     // The same reading a diff Step gives an unresolvable commit: the reader is
     // told which comparison is missing, never shown another version of the file.
-    return STEP_DIFF_LINK + " — " +
-      comparisonUnavailable(declared, "Invalid persisted Git commit " + inaccessible + ".");
+    return STEP_DIFF_LINK + " — " + comparisonUnavailable(read.comparison, read.message);
   }
-
-  const comparison = declaredComparison(
-    { baseRef: refs.baseRef, ref: refs.ref },
-    { baseFile: step.baseFile, file: step.file as string }
-  );
+  const comparison = read.comparison;
   const materialised = materialiseStepDiff(workspace, comparison);
   if (materialised.kind === "unavailable") {
     return STEP_DIFF_LINK + " — " + materialised.message;

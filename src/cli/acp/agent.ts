@@ -190,6 +190,18 @@ export function createCodeTourAcpAgent(
         );
         return { sessionId: session.id };
       }
+      // The panel opens on the Step the session selected, with its block: the
+      // reader sees the title, the position and the description of the Step
+      // they are on without moving, typing or asking anything (spec #428, user
+      // story 3). It leaves through the same queue and the same write as a
+      // change, Step Diff Link included — and it writes no follow location,
+      // because opening a session moves no editor (ticket #437).
+      const opening = session.selection;
+      if (opening && opening.tour.steps[opening.stepIndex]) {
+        void queueBlock(session.id, () =>
+          emitStepBlock(context.client, session.id, session.workspace, opening)
+        );
+      }
       return { sessionId: session.id, configOptions };
     })
     .onRequest(acp.methods.agent.session.setConfigOption, context => {

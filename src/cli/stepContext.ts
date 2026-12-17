@@ -160,6 +160,59 @@ export function declaredStepComparison(
 }
 
 /**
+ * What a Step's declared comparison amounts to once the Tour's refs are frozen:
+ * nothing to compare, a comparison whose commit cannot be read, or the pair
+ * about to be compared.
+ */
+export type StepComparison =
+  | { readonly kind: "none" }
+  | {
+      /** The comparison the Tour declares, which is the one the sentence names. */
+      readonly comparison: ComparisonIdentity;
+      readonly kind: "unavailable";
+      /** Which commit could not be read, and never a substituted version. */
+      readonly message: string;
+    }
+  | { readonly kind: "ready"; readonly comparison: ComparisonIdentity };
+
+/**
+ * Reads a Step's comparison the one way every surface reads it.
+ *
+ * The Step Diff Link that heads a block, the command that opens the native
+ * diff, and a diff Step's own context all decide the same two things from the
+ * same facts: whether the Step compares anything at all, and — the Tour's refs
+ * being frozen — whether both commits could be read. ADR 0048 requires the
+ * block and the command to agree about the pair compared, so the sequence lives
+ * here once and each caller keeps only its own way of saying what it found: the
+ * block states it at the head of the Step, the command throws.
+ *
+ * The refs are asked for only by a Step that compares something, so a Step that
+ * declares no comparison costs no Git call and no file read.
+ */
+export function resolveStepComparison(
+  tour: CodeTour,
+  step: CodeTourStep,
+  /** The frozen refs to read the comparison at, when it declares one. */
+  frozenRefs: () => FrozenTourRefs
+): StepComparison {
+  const declared = declaredStepComparison(tour, step);
+  if (!declared) return { kind: "none" };
+  const refs = frozenRefs();
+  const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
+  if (inaccessible) {
+    return {
+      kind: "unavailable",
+      comparison: declared,
+      message: "Invalid persisted Git commit " + inaccessible + "."
+    };
+  }
+  return {
+    kind: "ready",
+    comparison: { ...declared, baseRef: refs.baseRef ?? "", ref: refs.ref ?? "" }
+  };
+}
+
+/**
  * The complete unified diff of the comparison a diff step displays, or the
  * notice that it is unavailable. A file missing from the arrival commit is a
  * deletion and one missing from the base commit a creation, but only once
@@ -167,14 +220,14 @@ export function declaredStepComparison(
  * version of the code is never substituted (ADR 0043).
  */
 function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: FrozenTourRefs): ReadonlyStepContext | undefined {
-  const comparison = declaredStepComparison(tour, step);
-  if (!comparison) return undefined;
+  const read = resolveStepComparison(tour, step, () => refs);
+  if (read.kind === "none") return undefined;
+  const comparison = read.comparison;
   try {
     if (!comparison.baseRef || !comparison.ref) {
       throw new Error("the tour declares no base and arrival commit.");
     }
-    const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
-    if (inaccessible) throw new Error("Invalid persisted Git commit " + inaccessible + ".");
+    if (read.kind === "unavailable") throw new Error(read.message);
     const head = gitPath(root, comparison.file);
     const base = gitPath(root, comparison.baseFile);
     // ls-tree answers for the tree it walked: a missing path is an absence,

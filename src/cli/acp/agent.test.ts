@@ -57,6 +57,20 @@ async function childProcessesStartedBy(body: () => Promise<void>): Promise<strin
   return started;
 }
 
+/**
+ * The starts that are not Git.
+ *
+ * Git is the one child process a block may reach: a Step that compares a change
+ * reads its two commits to materialise the sides its Step Diff Link opens
+ * (ticket #433). What a traversal must never reach is a conversation — an ACP
+ * session, an agent process, a model — so the assertion names the process it
+ * guards instead of trusting the count. Each start is recorded as the method
+ * and its command, so the command is what this looks at.
+ */
+function startedOtherThanGit(started: string[]): string[] {
+  return started.filter(entry => !entry.endsWith(" git"));
+}
+
 const ARCHITECTURE = {
   title: "Architecture",
   description: "How the reader is built",
@@ -113,6 +127,9 @@ test("a session announces the workspace's Tours and one Step select", { timeout:
     // Choosing a Tour or a Step is the façade's own work: the Host is asked for
     // nothing — no file read, no permission, no terminal.
     assert.deepEqual(host.asked, []);
+
+    // The Step the session opened on is written before the panel closes.
+    await host.waitForBlocks(1);
   } finally {
     host.connection.close();
     rmSync(root, { recursive: true, force: true });
@@ -183,10 +200,10 @@ test("changing the Tour refreshes the Step list a Host offers", { timeout: 30_00
     // Choosing is the façade's own work: the Host serves no request for it.
     assert.deepEqual(host.asked, []);
 
-    // The two Steps this test moved to have a block each, written after the
-    // reply that confirmed them: let both land before the panel closes, so the
-    // test ends with nothing of the façade's still in flight.
-    await host.waitForBlocks(2);
+    // The Step the session opened on, and the two it moved to, have a block
+    // each, written after the reply that confirmed them: let them all land
+    // before the panel closes, so the test ends with nothing in flight.
+    await host.waitForBlocks(3);
   } finally {
     host.connection.close();
     rmSync(root, { recursive: true, force: true });
@@ -253,6 +270,8 @@ test(
         ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"],
         "a directory inside the project still reads the project's Tour"
       );
+      // The Step the session opened on is written before the panel closes.
+      await host.waitForBlocks(1);
     } finally {
       process.chdir(agentDirectory);
       host.connection.close();
@@ -263,7 +282,7 @@ test(
 );
 
 test(
-  "a Step change writes its block into the panel, one per change and in reading order",
+  "the panel opens on the Step the session selected, and each later change writes its block",
   { timeout: 30_000 },
   async () => {
     const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
@@ -278,35 +297,41 @@ test(
           value
         });
 
-      // Opening a session selects the first Step, it does not change it: the
-      // panel stays as empty as the reader left it.
-      await host.settle();
-      assert.deepEqual(host.blocks, [], "a session writes no block before the reader moves");
+      // Opening a session selects the first Step and shows it: the reader sees
+      // where the session opened without moving anywhere or asking anything
+      // (spec #428, user story 3).
+      await host.waitForBlocks(1);
+      assert.equal(
+        host.blocks[0],
+        "## Introduction\n\n1 / 3\n\nWelcome.",
+        "the panel opens on the Step the session selected"
+      );
 
       // The first change: the Step's title, its position and its description,
       // with no prompt and no slash command in sight.
       await select("step", "1");
-      await host.waitForBlocks(1);
-      assert.equal(host.blocks[0], "## The reader\n\n2 / 3\n\nThe reader loop.");
+      await host.waitForBlocks(2);
+      assert.equal(host.blocks[1], "## The reader\n\n2 / 3\n\nThe reader loop.");
 
       // Choosing the Step already being read changes nothing, so it writes
       // nothing: the next block is the next Step's, never a repeat.
       await select("step", "1");
       await select("step", "2");
-      await host.waitForBlocks(2);
-      assert.equal(host.blocks[1], "## Step 3\n\n3 / 3\n\nA Step with no title.");
+      await host.waitForBlocks(3);
+      assert.equal(host.blocks[2], "## Step 3\n\n3 / 3\n\nA Step with no title.");
 
       // Another Tour opens on its first Step, which is a change of Step: the
       // transcript continues with the new Tour's block, in order.
       const changes = optionsOf(tourOption).find(option => option.name === "Changes");
       assert.ok(changes, "the Tour selector offers Changes");
       await select("tour", changes.value);
-      await host.waitForBlocks(3);
-      assert.equal(host.blocks[2], "## The diff\n\n1 / 1\n\nThe change.");
+      await host.waitForBlocks(4);
+      assert.equal(host.blocks[3], "## The diff\n\n1 / 1\n\nThe change.");
 
-      // One block per change, and nothing else: three changes, three blocks.
+      // One block for the Step the session opened on, one per change, and
+      // nothing else: the open and three changes, four blocks.
       await host.settle();
-      assert.equal(host.blocks.length, 3, "one block per step change, and none for an unchanged selection");
+      assert.equal(host.blocks.length, 4, "one block per Step shown, and none for an unchanged selection");
       assert.deepEqual(host.asked, [], "writing a block asks the Host for nothing");
     } finally {
       host.connection.close();
@@ -350,9 +375,10 @@ test(
         configId: "step",
         value: "1"
       });
-      await host.waitForBlocks(1);
+      await host.waitForBlocks(2);
 
-      const block = host.blocks[0];
+      // The Step the session opened on came first; this is the change.
+      const block = host.blocks[1];
       assert.ok(block.startsWith("## Request lifecycle\n\n2 / 2\n\n"), `Expected the heading in:\n${block}`);
       assert.ok(
         block.includes("```mermaid\n" + DIAGRAM + "\n```"),
@@ -388,29 +414,34 @@ test(
       }
     });
     try {
-      const session = await openSession(host, root);
-      const [tourOption] = session.configOptions!;
-      const select = (configId: string, value: string) =>
-        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
-          sessionId: session.sessionId,
-          configId,
-          value
-        });
-      const changes = optionsOf(tourOption).find(option => option.name === "Changes");
-      assert.ok(changes, "the Tour selector offers Changes");
-
-      // The whole Tour, step by step, then another Tour: the reading spec #428
-      // asks for, driven the way a reader drives it — a selection at a time,
-      // with no prompt, no slash command and no typing anywhere.
+      // The whole reading, the open included: a traversal that reached the
+      // conversation responder would be a traversal paying a model to read a
+      // Tour, and one that started a process other than Git would be reading
+      // the Tour with something this façade does not owe it.
       const started = await childProcessesStartedBy(async () => {
-        for (const value of ["1", "2", "0"]) await select("step", value);
+        const session = await openSession(host, root);
+        const [tourOption] = session.configOptions!;
+        const select = (configId: string, value: string) =>
+          host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+            sessionId: session.sessionId,
+            configId,
+            value
+          });
+        const changes = optionsOf(tourOption).find(option => option.name === "Changes");
+        assert.ok(changes, "the Tour selector offers Changes");
+
+        // The whole Tour, step by step, then another Tour: the reading spec
+        // #428 asks for, driven the way a reader drives it — a selection at a
+        // time, with no prompt, no slash command and no typing anywhere.
+        for (const value of [ "1", "2", "0" ]) await select("step", value);
         await select("tour", changes.value);
-        await host.waitForBlocks(4);
+        await host.waitForBlocks(5);
       });
 
-      // One block per change, in the order they were read: the transcript a
-      // reader scrolls is the Tour they walked.
+      // The Step the session opened on, then one block per change, in the order
+      // they were read: the transcript a reader scrolls is the Tour they walked.
       assert.deepEqual(host.blocks, [
+        "## Introduction\n\n1 / 3\n\nWelcome.",
         "## The reader\n\n2 / 3\n\nThe reader loop.",
         "## Step 3\n\n3 / 3\n\nA Step with no title.",
         "## Introduction\n\n1 / 3\n\nWelcome.",
@@ -422,15 +453,10 @@ test(
       assert.deepEqual(questions, [], "reading a Tour asks no agent anything");
 
       // No permission was requested, no terminal was created and no file was
-      // read on the Host's behalf.
-      //
-      // Git is the one child process a block may start: a Step that compares a
-      // change reads its two commits to materialise the sides its Step Diff
-      // Link opens (ticket #433). What the traversal must never reach is a
-      // conversation — an ACP session, an agent process, a model — so the
-      // assertion names the process it guards instead of all of them.
+      // read on the Host's behalf, and nothing but Git was started — the open
+      // included.
       assert.deepEqual(
-        started.filter(process => !process.startsWith("git ")),
+        startedOtherThanGit(started),
         [],
         "writing a block starts no process but git"
       );
@@ -481,7 +507,10 @@ test(
           value
         });
 
-      // Opening a session selects a Step, it does not move to one.
+      // Opening a session shows the Step it opened on, and moves no editor:
+      // the reader has not walked anywhere yet.
+      await host.waitForBlocks(1);
+      assert.equal(host.blocks.length, 1, "the Step the session opened on is written");
       await host.settle();
       assert.equal(host.follows.length, 0, "opening a session moves nothing");
 
@@ -495,10 +524,10 @@ test(
       ]);
       assert.equal(host.follows[0].title, "Open src/reader.ts:3 — The reader");
 
-      // The transcript keeps its order: the block first, the location it
-      // carries never overtaking it.
-      await host.waitForBlocks(1);
-      assert.deepEqual(host.order, ["block", "follow"]);
+      // The transcript keeps its order: the block of the Step being read first,
+      // then its location, the location never overtaking the block it explains.
+      await host.waitForBlocks(2);
+      assert.deepEqual(host.order, ["block", "block", "follow"]);
 
       // Re-choosing the Step already being read moves nobody: no row.
       await select("step", "1");
@@ -508,10 +537,10 @@ test(
       // A Step that names no file has nowhere to go: its block is written and
       // no row is invented for it.
       await select("step", "2");
-      await host.waitForBlocks(2);
+      await host.waitForBlocks(3);
       await host.settle();
       assert.equal(host.follows.length, 1, "a Step with no file writes no row");
-      assert.deepEqual(host.order, ["block", "follow", "block"]);
+      assert.deepEqual(host.order, ["block", "block", "follow", "block"]);
 
       // Another Tour opens on its first Step, which moves the editor there too.
       const changes = optionsOf(tourOption).find(option => option.name === "Changes");
@@ -522,7 +551,10 @@ test(
         { path: path.join(root, "src", "example.ts"), line: 1 }
       ]);
       assert.equal(host.follows[1].title, "Open src/example.ts:1 — The diff");
-      assert.deepEqual(host.order, ["block", "follow", "block", "block", "follow"]);
+      assert.deepEqual(
+        host.order,
+        ["block", "block", "follow", "block", "block", "follow"]
+      );
 
       // Following asks the Host for nothing: no permission prompt, no terminal,
       // no file read on the reader's behalf.
@@ -560,16 +592,16 @@ test(
       }
     });
     try {
-      const session = await openSession(host, root);
-      const select = (value: string) =>
-        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
-          sessionId: session.sessionId,
-          configId: "step",
-          value
-        });
-
       const started = await childProcessesStartedBy(async () => {
-        for (const value of ["1", "2", "0"]) await select(value);
+        const session = await openSession(host, root);
+        const select = (value: string) =>
+          host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+            sessionId: session.sessionId,
+            configId: "step",
+            value
+          });
+
+        for (const value of [ "1", "2", "0" ]) await select(value);
         await host.waitForFollows(3);
       });
 
@@ -585,15 +617,22 @@ test(
       );
       assert.deepEqual(host.follows.map(row => row.locations![0].line), [8, undefined, 1]);
 
-      // Block then location, change after change: three changes, six arrivals,
+      // The Step the session opened on writes its block and moves nobody, then
+      // block and location, change after change: three changes, seven arrivals,
       // in that order and no other.
       assert.deepEqual(host.order, [
-        "block", "follow", "block", "follow", "block", "follow"
+        "block", "block", "follow", "block", "follow", "block", "follow"
       ]);
 
-      // Following costs nothing: no model, no ACP Session, no process.
+      // Following costs nothing: no model, no ACP Session, no process — the
+      // open included. Git is the one process a block may start, and it is
+      // guarded by name here (ticket #433).
       assert.deepEqual(questions, [], "following a Step asks no agent anything");
-      assert.deepEqual(started, [], "following a Step starts no process");
+      assert.deepEqual(
+        startedOtherThanGit(started),
+        [],
+        "following a Step starts no process but git"
+      );
       assert.deepEqual(host.asked, [], "following a Step asks the Host for nothing");
     } finally {
       host.connection.close();
@@ -630,7 +669,8 @@ test(
         prompt: [{ type: "text", text: "What is the gateway?" }]
       });
       assert.equal(answered.stopReason, "end_turn");
-      await host.waitForBlocks(2);
+      // The Step the session opened on, the Step the reader moved to, the answer.
+      await host.waitForBlocks(3);
 
       assert.equal(questions.length, 1, "one question, one answer");
       assert.equal(questions[0].tour.title, "Architecture", "the question is asked inside the chosen Tour");
@@ -639,7 +679,7 @@ test(
       assert.ok(path.isAbsolute(questions[0].workspace), "the workspace the Host opened");
 
       assert.equal(
-        host.blocks[1],
+        host.blocks[2],
         "The gateway is the first hop of the request.",
         "the answer is shown in the panel, through the route a block takes"
       );
@@ -698,16 +738,22 @@ test(
     const host = connect();
     try {
       const session = await openSession(host, root);
-      // The Tour opens on its first Step, which compares nothing: a block with
-      // no link. Moving to the Step that comments the change is what writes it.
+      // The Tour opens on its first Step, which compares nothing: the block the
+      // session writes on opening carries no link. Moving to the Step that
+      // comments the change is what writes one.
+      await host.waitForBlocks(1);
+      assert.ok(
+        !host.blocks[0].includes("Step Diff Link"),
+        `Expected the Step the session opened on to compare nothing in:\n${host.blocks[0]}`
+      );
       await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
         sessionId: session.sessionId,
         configId: "step",
         value: "1"
       });
-      await host.waitForBlocks(1);
+      await host.waitForBlocks(2);
 
-      const block = host.blocks[0];
+      const block = host.blocks[1];
       const first = block.split("\n")[0];
       // The link names the file and the two commits it compares, at the head.
       assert.match(first, /^\[Step Diff Link — src\/example\.ts: base `/);
@@ -725,6 +771,77 @@ test(
         sessionId: session.sessionId
       });
       assert.equal(existsSync(arrivalPath), false, "the Tour's snapshots go when it closes");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * A session can open on the Step that comments the change, and then its very
+ * first block is the one that carries the Step Diff Link: the reader sees the
+ * comparison the Tour declares before moving anywhere, and still no editor
+ * moves (spec #428, ticket #433, ticket #437).
+ */
+test(
+  "a session that opens on a Step comparing a change writes its link, and moves nothing",
+  { timeout: 30_000 },
+  async () => {
+    const { root, baseRef, ref } = changesWorkspaceWithCommits();
+    // The same repository, with the comparison first: the Step the session
+    // opens on is the one that comments the change.
+    writeFileSync(
+      path.join(root, ".tours", "changes.tour"),
+      JSON.stringify({
+        title: "Changes",
+        baseRef,
+        ref,
+        steps: [
+          {
+            title: "The rule",
+            description: "The rule changed.",
+            file: "src/example.ts",
+            display: "diff",
+            line: 2
+          }
+        ]
+      })
+    );
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      assert.deepEqual(
+        session.configOptions?.map(option => option.id),
+        ["tour", "step"],
+        "the session announces its two selectors"
+      );
+      await host.waitForBlocks(1);
+
+      const lines = host.blocks[0].split("\n");
+      assert.match(
+        lines[0],
+        new RegExp(
+          "^\\[Step Diff Link — src/example\\.ts: base `" + baseRef.slice(0, 7) +
+            "` → arrival `" + ref.slice(0, 7) + "`\\]\\("
+        ),
+        `Expected the Step Diff Link at the head of the opening block in:\n${host.blocks[0]}`
+      );
+      assert.equal(
+        lines[1],
+        "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 1`",
+        "the command names the Step the session opened on"
+      );
+      // The link heads the block and nothing behind it moves: the title, then
+      // the position, exactly as a change writes them.
+      assert.ok(
+        host.blocks[0].includes("\n\n## The rule\n\n1 / 1\n\nThe rule changed."),
+        `Expected the Step's title, position and description after the link in:\n${host.blocks[0]}`
+      );
+
+      // A link is not a move: opening the session walks no editor anywhere.
+      await host.settle();
+      assert.equal(host.follows.length, 0, "opening a session moves nothing, link or not");
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });

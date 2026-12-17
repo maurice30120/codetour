@@ -178,11 +178,16 @@ test(
       });
       assert.equal(answered.stopReason, "end_turn", "the shipped command answers the question");
 
+      // The Step the session opened on, then the answer it was given.
       const deadline = Date.now() + 10_000;
-      while (blocks.length === 0 && Date.now() < deadline) {
+      while (blocks.length < 2 && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 20));
       }
-      assert.deepEqual(blocks, [ "Tour answer, part two." ], "the answer reaches the panel");
+      assert.deepEqual(
+        blocks,
+        [ "## Introduction\n\n1 / 2\n\nWelcome.", "Tour answer, part two." ],
+        "the Step the session opened on and the answer both reach the panel"
+      );
 
       // The question was grounded in the Step the reader is on, over the wire
       // the Host opened.
