@@ -53,9 +53,16 @@ export function emptyWorkspaceBlock(): string {
  *
  * Selecting a Step is the whole request: the reader sees where they are and
  * what the Step says without typing anything and without a model, so the block
- * states both. It is the Step's title — the one the reader's other surfaces
- * head it with, never a second spelling of it — then its position in the Tour,
- * then the description.
+ * states both. It is one heading carrying the Step's position in the Tour and
+ * its title — the one the reader's other surfaces head it with, never a second
+ * spelling of it — then the description.
+ *
+ * The position joins the title with the em dash the Tour's own captions use,
+ * because a number alone on its own line reads as a stray fact rather than as
+ * where the reader is. The rule that ends the block is what makes a transcript
+ * of many Steps read as many blocks instead of one run-on column; it closes the
+ * block whatever the Step describes, and only the tail moves — the head stays
+ * the Step Diff Link's (ADR 0047).
  *
  * The description is the author's Markdown through the one renderer every
  * surface shares, in the mode that leaves a `mermaid` fence for a Host that
@@ -81,12 +88,13 @@ export async function stepBlock(
     // The link the spec reserves the head of the block for (ADR 0047): the
     // first section and nothing else moves.
     diffLink ?? "",
-    "## " + stepTitle(step, stepIndex),
-    stepIndex + 1 + " / " + tour.steps.length,
-    await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+    "## " + (stepIndex + 1) + " / " + tour.steps.length + " — " + stepTitle(step, stepIndex),
+    await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" }),
+    // The rule that ends the block. It is a section of its own so a Step the
+    // author left without a description still reads as a heading and a rule,
+    // never as an empty line.
+    "---"
   ];
-  // A Step the author left without a description reads as a heading and a
-  // position, not as an empty line under them.
   return sections.filter(section => section.length > 0).join("\n\n");
 }
 

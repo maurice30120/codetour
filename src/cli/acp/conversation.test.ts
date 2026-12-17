@@ -94,7 +94,7 @@ const DESCRIPTION = "The pipeline reads one row at a time.";
  * The block the panel opens on: the first Step of the Tour the fixture holds,
  * written by `session/new` without a prompt (spec #428, user story 3).
  */
-const OPENING = "## Reading\n\n1 / 2\n\n" + DESCRIPTION;
+const OPENING = "## 1 / 2 — Reading\n\n" + DESCRIPTION + "\n\n---";
 
 const ARCHITECTURE = {
   title: "Architecture",
@@ -280,7 +280,7 @@ test("a change of Step releases the conversation the reader left", { timeout: 60
     // then the new Step's block, then its answer.
     assert.equal(session.host.blocks[0], OPENING);
     assert.equal(session.host.blocks[1], "Tour answer, part two.");
-    assert.ok(session.host.blocks[2].startsWith("## Writing\n\n2 / 2\n\n"), `Expected the Step block in:\n${session.host.blocks[2]}`);
+    assert.ok(session.host.blocks[2].startsWith("## 2 / 2 — Writing\n\n"), `Expected the Step block in:\n${session.host.blocks[2]}`);
     assert.equal(session.host.blocks[3], "Tour answer, part two.");
   } finally {
     await session.close();
@@ -422,7 +422,10 @@ test("with no agent installed, the panel is told so and the Tour stays readable"
     const moved = await session.select("1");
     assert.equal(currentValueOf(moved.configOptions[1]), "1");
     await session.host.waitForBlocks(3);
-    assert.ok(session.host.blocks[2].startsWith("## Writing"), `Expected the Step block in:\n${session.host.blocks[2]}`);
+    assert.ok(
+      session.host.blocks[2].startsWith("## 2 / 2 — Writing\n\n"),
+      `Expected the Step block in:\n${session.host.blocks[2]}`
+    );
   } finally {
     await session.close();
   }
