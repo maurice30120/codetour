@@ -108,6 +108,50 @@ test("the command opens the native diff on the Tour's two commits, at the Step's
   }
 });
 
+/**
+ * The block prints two arguments, not three: a reader standing at the workspace
+ * root copies `codetour --internal-open-step-diff .tours/changes.tour 1` and runs
+ * it there (ADR 0048). So the command that works only with a hidden workspace
+ * argument is the command the block does not print, and this is the invocation
+ * that has to open the diff on a Tour filed where the product files them.
+ */
+test("the two-argument command the block prints opens the diff from the workspace root", async () => {
+  const { root, tourFile } = changesWorkspace();
+  const previousCwd = process.cwd();
+  try {
+    process.chdir(root);
+    const launched: string[][] = [];
+    await runInternalOpenStepDiff(
+      // Exactly what the printed line names, and nothing more: the Tour's path
+      // as the block spells it, relative to the root the reader stands in.
+      [ path.relative(root, tourFile), "1" ],
+      {
+        zedAvailable: async () => true,
+        execution: { spawn: async (command, args) => void launched.push([ command, ...args ]) }
+      }
+    );
+
+    assert.equal(launched.length, 1, "the command as printed opens the diff");
+    const [ , , , basePath, arrival ] = launched[0];
+    const arrivalPath = arrival.slice(0, arrival.lastIndexOf(":3"));
+    // The two sides are the Tour's commits, so the workspace the command
+    // resolved is the one the Tour's commits live in — not the `.tours`
+    // directory the Tour file happens to sit in.
+    assert.equal(readFileSync(basePath, "utf8"), "const alpha = 1;\nconst beta = 2;\n");
+    assert.equal(
+      readFileSync(arrivalPath, "utf8"),
+      "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
+    );
+    assert.ok(
+      basePath.startsWith(realpathSync(stepDiffSnapshotDirectory(root)) + path.sep),
+      `Expected the mirror under the workspace's Git directory in: ${basePath}`
+    );
+  } finally {
+    process.chdir(previousCwd);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the command purges what a previous process left, before it opens anything", async () => {
   const { root, tourFile } = changesWorkspace();
   try {

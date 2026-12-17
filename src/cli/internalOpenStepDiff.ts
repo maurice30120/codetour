@@ -29,6 +29,7 @@ import {
   planOpenStepDiff,
   type StepDiffExecutionDeps
 } from "./openStepDiff";
+import { repositoryRoot } from "./workspaceTours";
 
 /** The injectable seams of the command; fakes drive it in process. */
 export interface InternalOpenStepDiffDeps {
@@ -36,6 +37,33 @@ export interface InternalOpenStepDiffDeps {
   zedAvailable?: () => Promise<boolean>;
   /** The execution seam of the plan's executor. */
   execution?: Partial<StepDiffExecutionDeps>;
+}
+
+/**
+ * The workspace a Tour file belongs to, when the command is given no workspace
+ * argument: the Git worktree root of the directory the file sits in.
+ *
+ * This is the resolution the other surfaces already make — `repositoryRoot` is
+ * what the ACP façade names a workspace with (`workspaceRootOf`) and what the
+ * terminal runner is handed — and it has to be, because the block prints the
+ * command with two arguments only (ADR 0048). The Tour file's own directory is
+ * not the workspace: the product files generated Tours under `.tours/`, so
+ * taking the directory would make `<workspace>/.tours` the root the comparison
+ * is read in, and every `git ls-tree` pathspec would then match nothing — both
+ * sides would read as absent and a Step naming a file present in both commits
+ * would report an unavailable comparison.
+ *
+ * A directory in no worktree is its own workspace: it has no commits for the
+ * Tour to declare, so the comparison is unavailable by itself and no better
+ * root exists to name.
+ */
+function workspaceOfTourFile(tourFile: string): string {
+  const directory = path.dirname(tourFile);
+  try {
+    return repositoryRoot(directory);
+  } catch {
+    return directory;
+  }
 }
 
 /**
@@ -59,7 +87,9 @@ export async function runInternalOpenStepDiff(
   const tourFile = requestedWorkspace
     ? path.resolve(requestedWorkspace, requestedTour)
     : path.resolve(requestedTour);
-  const workspace = canonicalWorkspacePath(requestedWorkspace || path.dirname(tourFile));
+  const workspace = canonicalWorkspacePath(
+    requestedWorkspace || workspaceOfTourFile(tourFile)
+  );
   const tour = loadTour(await fs.readFile(tourFile, "utf8"), pathToFileURL(tourFile).toString());
 
   const position = Number(requestedStep);

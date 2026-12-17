@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import type { CodeTour } from "../../store";
 import { emptyWorkspaceBlock, stepBlock, stepBlockWithDiffLink } from "./block";
+import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
@@ -229,10 +230,40 @@ test("a Step that comments a change opens with a link naming the file and both c
 
     // The one action that opens the native diff a click cannot: stated with
     // the Tour's own workspace-relative path and the Step's displayed position.
-    assert.ok(
-      block.includes("`codetour --internal-open-step-diff .tours/changes.tour 1`"),
+    const nativeDiff = lines[1];
+    assert.match(
+      nativeDiff,
+      /^Native diff: `codetour --internal-open-step-diff \.tours\/changes\.tour 1`$/,
       `Expected the native-diff command in:\n${block}`
     );
+
+    // What the block prints has to run as printed: a reader stands at the
+    // workspace root and copies these words, with no workspace argument behind
+    // them. Running the printed words is the assertion that catches the two
+    // drifting apart again — a third argument added to the text, or a command
+    // that only opens a diff when one is passed (ADR 0048).
+    const printedWords = nativeDiff.slice(nativeDiff.indexOf("`") + 1, -1).split(" ");
+    assert.equal(
+      printedWords.length,
+      4,
+      `Expected the printed command to take two arguments and no workspace: ${nativeDiff}`
+    );
+    // The line names a Tour file, so the workspace holds the Tour the block was
+    // built from: the words are run against the Step the reader was reading.
+    writeFileSync(
+      path.join(root, ".tours", "changes.tour"),
+      JSON.stringify({ title: tour.title, baseRef: tour.baseRef, ref: tour.ref, steps: tour.steps })
+    );
+    const fromRoot = process.cwd();
+    process.chdir(root);
+    try {
+      await runInternalOpenStepDiff(printedWords.slice(2), {
+        zedAvailable: async () => true,
+        execution: { spawn: async () => undefined }
+      });
+    } finally {
+      process.chdir(fromRoot);
+    }
 
     // Nothing else moved: the title, the position and the description follow,
     // in that order, exactly as they read without a link.
@@ -271,6 +302,43 @@ test("a comparison that cannot be resolved says so at the head, and shows no pat
     assert.ok(!first.includes("zed://"), "an unavailable comparison opens nothing");
     assert.ok(!first.includes(root), "and shows no path of this machine");
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Tour Discovery can reach a directory outside the workspace — a
+ * `codetour.customTourDirectory` holding a `..` — and such a Tour file has no
+ * workspace-relative spelling. A bare file name would be worse than no command:
+ * it resolves against the reader's shell, where a same-named Tour at the root
+ * would be opened in its place. So the line states why it names no command.
+ */
+test("a Tour filed outside the workspace states why no command is named", async () => {
+  const { root, baseRef, ref } = changesWorkspace();
+  const outside = mkdtempSync(path.join(os.tmpdir(), "codetour-step-link-outside-"));
+  try {
+    const tour: CodeTour = {
+      id: "file:///" + path.join(outside, ".tours", "changes.tour"),
+      title: "Changes",
+      baseRef,
+      ref,
+      steps: [
+        { title: "The rule", description: "A change.", file: "src/example.ts", display: "diff", line: 3 }
+      ]
+    };
+    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const lines = block.split("\n");
+
+    // The comparison itself is still the one the Tour declares, so the link
+    // opens it; only the command a reader cannot run is left unstated.
+    assert.match(lines[0], /^\[Step Diff Link — src\/example\.ts: base `/, block);
+    assert.match(lines[1], /^Native diff: not stated — /, block);
+    assert.ok(
+      !lines[1].includes("changes.tour"),
+      `Expected no Tour name the reader's shell would resolve elsewhere in: ${lines[1]}`
+    );
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });
