@@ -54,6 +54,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0045 | — | [Leave the author's Mermaid fence to a Host that draws its own diagrams](0045-leave-the-mermaid-fence-to-a-host-that-draws-its-own-diagrams.md) |
 | 0046 | — | [Select the Tour and the Step with two session configuration options](0046-select-the-tour-and-the-step-with-two-session-configuration-options.md) |
 | 0047 | — | [Write a Step Block as one agent message, not a thread of its own](0047-write-a-step-block-as-one-agent-message.md) |
+| 0048 | — | [Materialise a Step's comparison under the workspace's Git directory, and open it with the one launch a reader can reach](0048-materialise-a-steps-comparison-under-the-git-directory-and-open-it-with-a-command.md) |
 
 ## Retired former numbers
 
