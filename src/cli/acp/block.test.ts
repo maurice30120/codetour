@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
@@ -261,15 +261,38 @@ test("a Step that comments a change opens with a link naming the file and both c
       JSON.stringify({ title: tour.title, baseRef: tour.baseRef, ref: tour.ref, steps: tour.steps })
     );
     const fromRoot = process.cwd();
+    const launched: string[][] = [];
     process.chdir(root);
     try {
       await runInternalOpenStepDiff(printedWords.slice(2), {
         zedAvailable: async () => true,
-        execution: { spawn: async () => undefined }
+        execution: { spawn: async (command, args) => void launched.push([ command, ...args ]) }
       });
     } finally {
       process.chdir(fromRoot);
     }
+
+    // The command and the block agree about the pair compared (ADR 0048): the
+    // link opens the arrival side of the mirror this pair of commits derives,
+    // and the launch puts that very file on the right, at the Step's line.
+    // Both are read back by their physical path, because macOS reports this
+    // temporary directory as `/var/...` and Git as `/private/var/...`.
+    assert.equal(launched.length, 1, "the command the block prints launches one diff");
+    const [ , , , baseArgument, arrivalArgument ] = launched[0];
+    const physicalArrival = realpathSync(arrivalPath);
+    assert.equal(
+      arrivalArgument,
+      physicalArrival + ":3",
+      "the command opens the file the link names, at the Step's line"
+    );
+    assert.equal(
+      baseArgument,
+      physicalArrival.replace(
+        path.sep + "arrival" + path.sep,
+        path.sep + "base" + path.sep
+      ),
+      "and puts the base side of that same mirror on the left"
+    );
 
     // Nothing else moved: the title, the position and the description follow,
     // in that order, exactly as they read without a link.
@@ -307,6 +330,32 @@ test("a comparison that cannot be resolved says so at the head, and shows no pat
     assert.match(first, /0123456789012345678901234567890123456789/);
     assert.ok(!first.includes("zed://"), "an unavailable comparison opens nothing");
     assert.ok(!first.includes(root), "and shows no path of this machine");
+
+    // And the command refuses the same comparison, with the sentence the block
+    // states: the two renderings of the pair cannot drift (ADR 0048).
+    const tourFile = path.join(root, ".tours", "changes.tour");
+    writeFileSync(
+      tourFile,
+      JSON.stringify({ title: tour.title, baseRef: tour.baseRef, ref: tour.ref, steps: tour.steps })
+    );
+    const fromRoot = process.cwd();
+    let refusal: Error | undefined;
+    process.chdir(root);
+    try {
+      await runInternalOpenStepDiff([ path.relative(root, tourFile), "1" ], {
+        zedAvailable: async () => true,
+        execution: { spawn: async () => { throw new Error("nothing opens an unavailable comparison"); } }
+      });
+    } catch (error) {
+      refusal = error as Error;
+    } finally {
+      process.chdir(fromRoot);
+    }
+    assert.ok(refusal, "the command refuses the comparison the block calls unavailable");
+    assert.ok(
+      first.includes(refusal.message),
+      `Expected the block's head to state the command's refusal in:\n${first}`
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

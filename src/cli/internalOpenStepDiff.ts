@@ -18,8 +18,7 @@ import * as path from "path";
 import { pathToFileURL } from "url";
 import { loadTour } from "../store/tourSchema";
 import { canonicalWorkspacePath } from "./openInVscode";
-import { declaredComparison } from "../core/stepContextDiff";
-import { declaredStepComparison, freezeReadonlyTourRefs } from "./stepContext";
+import { freezeReadonlyTourRefs, resolveStepComparison } from "./stepContext";
 import {
   materialiseStepDiff, purgeStepDiffSnapshots, releaseStepDiffSnapshots
 } from "./stepDiffSnapshots";
@@ -98,20 +97,16 @@ export async function runInternalOpenStepDiff(
   }
   const stepIndex = position - 1;
   const step = tour.steps[stepIndex];
-  const declared = declaredStepComparison(tour, step);
-  if (!declared) {
+  // The commits the Tour declares, read by the one resolution the block that
+  // prints this command also uses: a ref that does not resolve is refused here
+  // rather than compared as itself, and the pair is the one the link names
+  // (ADR 0048).
+  const read = resolveStepComparison(tour, step, () => freezeReadonlyTourRefs(workspace, tour));
+  if (read.kind === "none") {
     throw new Error("Step " + position + " of this Tour compares nothing: there is no diff to open.");
   }
-
-  // The commits the Tour declares, frozen the way every reader freezes them: a
-  // ref that does not resolve is refused here rather than compared as itself.
-  const refs = freezeReadonlyTourRefs(workspace, tour);
-  const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
-  if (inaccessible) throw new Error("Invalid persisted Git commit " + inaccessible + ".");
-  const comparison = declaredComparison(
-    { baseRef: refs.baseRef, ref: refs.ref },
-    { baseFile: step.baseFile, file: step.file as string }
-  );
+  if (read.kind === "unavailable") throw new Error(read.message);
+  const comparison = read.comparison;
 
   purgeStepDiffSnapshots(workspace);
   const materialised = materialiseStepDiff(workspace, comparison);
