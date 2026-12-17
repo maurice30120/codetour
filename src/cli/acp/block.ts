@@ -1,0 +1,67 @@
+/**
+ * The blocks the ACP façade writes into the Host's agent panel.
+ *
+ * A block is content the Host displays without a prompt, a slash command or a
+ * model call: the façade knows the Tour it is serving, so it states what the
+ * reader is looking at rather than asking an agent to describe it. The block
+ * is one `session/update` agent message — the only variant a Host renders as
+ * prose — and this module owns both its text and the single way it leaves, so
+ * every later block reaches a Host by the same route.
+ */
+import { randomUUID } from "crypto";
+import * as acp from "@agentclientprotocol/sdk";
+import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
+
+/**
+ * The block of a workspace that holds no Tour.
+ *
+ * A Host that is given no configuration option has nothing to select, so the
+ * session says what the reader can act on: every place a Tour is discovered,
+ * and the one documented way of generating one. It points at ADR 0038 and the
+ * `codetour-generate` skill instead of restating the method, so the block
+ * cannot disagree with them.
+ *
+ * The paths are the discovery constants and never a re-typed list, and nothing
+ * of the machine — no absolute path, no clock, no reader — enters the text: the
+ * same workspace always reads the same block.
+ */
+export function emptyWorkspaceBlock(): string {
+  const directories = SUB_TOUR_DIRECTORIES.map(directory => "`" + directory + "/`").join(", ");
+  const files = MAIN_TOUR_FILES.map(file => "`" + file + "`").join(", ");
+  return [
+    "## No Tours in this workspace",
+    "",
+    "CodeTour looked for a Tour in this workspace and found none, so there is nothing to select yet.",
+    "",
+    "Tours are discovered in " + directories + " and in the files " + files + ".",
+    "",
+    "To generate one, install the integration for the agent you use " +
+      "(`codetour --install copilot`, or `codetour --install pi`) and follow its " +
+      "`codetour-generate` skill: the skill explores the workspace and hands one JSON " +
+      "proposal to `codetour create-project-tour` or `codetour create-changes-tour`, " +
+      "which writes and validates the Tour. ADR 0038 records why generation is a " +
+      "command invocation rather than a session transport."
+  ].join("\n");
+}
+
+/**
+ * How a block reaches the Host: one agent message in this session, sent with
+ * no prompt in flight.
+ *
+ * Each block gets its own message identity, so consecutive blocks read as
+ * separate messages instead of one growing chunk.
+ */
+export async function emitBlock(
+  client: acp.AgentContext,
+  sessionId: acp.SessionId,
+  block: string
+): Promise<void> {
+  await client.notify(acp.methods.client.session.update, {
+    sessionId,
+    update: {
+      sessionUpdate: "agent_message_chunk",
+      messageId: randomUUID(),
+      content: { type: "text", text: block }
+    }
+  });
+}
