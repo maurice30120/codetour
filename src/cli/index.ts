@@ -19,6 +19,7 @@ import { installerManagedDirectory, removeInstallerInstallation } from "./instal
 import { renderStepDescriptionMarkdown } from "./stepDescription";
 import { resolveReadonlyStepContext } from "./stepContext";
 import { runTerminalTour } from "./terminal";
+import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
 import { runInternalOpenVsCode } from "./internalOpenVscode";
 import { runInternalValidateTour } from "./internalValidateTour";
 import { openTourInVsCode } from "./openInVscode";
@@ -59,6 +60,7 @@ interface Options {
   internalTour?: string[];
   internalValidateTour?: string[];
   internalOpenVscode?: string[];
+  internalOpenStepDiff?: string[];
   experimentalTtyHandoff?: string[]; }
 
 function buildProgram(): Command {
@@ -89,6 +91,10 @@ function buildProgram(): Command {
     .option("--internal-tour <args...>", "internal: run the terminal reader on a Tour file")
     .option("--internal-validate-tour <args...>", "internal: validate a Tour against its workspace")
     .option("--internal-open-vscode <args...>", "internal: open a Tour file in VS Code at the active step")
+    .option(
+      "--internal-open-step-diff <args...>",
+      "internal: open the native diff of a Tour Step's comparison (Tour file, Step number, optional workspace)"
+    )
     .option(
       HANDOFF_OPTION,
       "experimental: hand this terminal's control to the Tour reader, " +
@@ -324,6 +330,11 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
 
   if (options.internalOpenVscode) {
     await runInternalOpenVsCode(options.internalOpenVscode);
+    return;
+  }
+
+  if (options.internalOpenStepDiff) {
+    await runInternalOpenStepDiff(options.internalOpenStepDiff);
     return;
   }
 
