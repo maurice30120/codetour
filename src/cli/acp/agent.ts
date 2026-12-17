@@ -104,11 +104,11 @@ export interface StepQuestion extends StepSelection {
  * block a change produces — reaches this port, which is why a reader walks a
  * whole Tour without a model call.
  *
- * The two notifications exist so the port can keep one conversation per Step
- * instead of one per Host Session: a reader who moves on must not keep the
- * agent of the Step they left, and a reader who stops an answer must reach
- * that Step's session and nothing else (ADR 0042). Neither is ever sent for a
- * change the façade makes by itself.
+ * The two notifications exist so that each Step's conversation stays apart
+ * inside one Host Session: a reader who moves on must not keep the agent of the
+ * Step they left, and a reader who stops an answer must reach that Step's
+ * session and nothing else (ADR 0042). Neither is ever sent for a change the
+ * façade makes by itself.
  */
 export interface StepConversation {
   /** Answers one question about the Step the session is reading. */
