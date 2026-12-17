@@ -11,6 +11,7 @@ import type { CodeTour } from "../store";
 import { loadTour } from "../store/tourSchema";
 import { runCreateTourCommand } from "./createTour";
 import { runReviseTourCommand } from "./reviseTour";
+import { runAcpServe } from "./acp/serve";
 import { createStandaloneTourHtml } from "./html";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
@@ -129,6 +130,18 @@ function buildProgram(): Command {
     .helpOption(false)
     .action(async (args: string[]) => {
       process.exitCode = await runReviseTourCommand(args);
+    });
+  // The ACP agent a Host drives. Like the creation commands it parses its own
+  // (empty) command line and owns its exit code, and `acp` is a reserved token:
+  // a Tour whose title is `acp` reaches the reader through the numbered prompt
+  // or --internal-tour-id, never by name.
+  command
+    .command("acp")
+    .description("speak the Agent Client Protocol, for a Host that runs CodeTour as an external agent")
+    .command("serve")
+    .description("serve an agent session on stdin and stdout")
+    .action(async () => {
+      process.exitCode = await runAcpServe();
     });
   return command;
 }
