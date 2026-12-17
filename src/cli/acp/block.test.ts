@@ -219,9 +219,15 @@ test("a Step that comments a change opens with a link naming the file and both c
     const target = lines[0].slice(lines[0].indexOf("](") + 2, -1);
     assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
     const arrivalPath = target.slice("zed://file".length);
-    assert.ok(arrivalPath.includes(ref.slice(0, 7) + "/arrival/src/example.ts") ||
-      arrivalPath.includes(ref.slice(0, 7) + ".." + ref.slice(0, 7) + "/arrival/src/example.ts") ||
-      arrivalPath.endsWith("/arrival/src/example.ts"), `Expected the arrival side in: ${arrivalPath}`);
+    // The mirror this pair of commits derives, on its arrival side: a link
+    // that opened another pair, or the base side, would hand the reader a
+    // version of the file the Step never comments.
+    assert.ok(
+      arrivalPath.endsWith(
+        path.join(baseRef.slice(0, 7) + ".." + ref.slice(0, 7), "arrival", "src", "example.ts")
+      ),
+      `Expected this pair's arrival side in: ${arrivalPath}`
+    );
     assert.equal(
       readFileSync(arrivalPath, "utf8"),
       "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n",
