@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Readable, Writable } from "node:stream";
+import { recordsOf } from "../../test/fakeAgentJournal";
 
 /**
  * `codetour acp serve`, launched the way a Host launches it: the shipped CLI
@@ -107,3 +108,102 @@ test("codetour acp serve answers a Host on the standard channel", { timeout: 60_
   child.kill("SIGKILL");
   rmSync(root, { recursive: true, force: true });
 });
+
+/** The fake ACP agent the package ships as its test double, as a real child process. */
+const fakeAgent = path.join(
+  path.dirname(require.resolve("codetour-agent-management")),
+  "fakeAcpAgent.js"
+);
+
+test(
+  "codetour acp serve answers a question with the agent the catalogue chose",
+  { timeout: 120_000 },
+  async () => {
+    const root = workspace();
+    const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-serve-agent-"));
+    const log = path.join(agentHome, "agent.log");
+    // The Host names the workspace; the machine names the agent, through the
+    // escape hatch the terminal reader already has (ADR 0033). Everything
+    // between them is the shipped path: the catalogue, the Agent Controller and
+    // the ACP Session a Step's question opens.
+    const child = spawn(process.execPath, [cli, "acp", "serve"], {
+      cwd: root,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        CODETOUR_ACP_COMMAND: process.execPath,
+        CODETOUR_ACP_ARGS: fakeAgent + " " + log
+      }
+    });
+    const diagnostics = collect(child.stderr!);
+    const blocks: string[] = [];
+    const connection = acp
+      .client({ name: "host" })
+      .onNotification(acp.methods.client.session.update, context => {
+        const update = context.params.update;
+        if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+          blocks.push(update.content.text);
+        }
+      })
+      .connect(
+        acp.ndJsonStream(
+          Writable.toWeb(child.stdin!) as unknown as WritableStream<Uint8Array>,
+          Readable.toWeb(child.stdout!) as unknown as ReadableStream<Uint8Array>
+        )
+      );
+    try {
+      await connection.agent.request(acp.methods.agent.initialize, {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: true }, session: { configOptions: {} } }
+      });
+      const session = await connection.agent.request(acp.methods.agent.session.new, {
+        cwd: root,
+        mcpServers: []
+      });
+
+      // A conversation wired in changes nothing a Host may choose: the Tour and
+      // the Step, and no agent, no model and no mode list.
+      assert.deepEqual(
+        session.configOptions?.map(option => option.id),
+        ["tour", "step"],
+        "the answering agent is not a selector"
+      );
+      assert.equal(session.modes, undefined, "no mode list is announced either");
+
+      // The panel's input field, on the Step the session opened on: the shipped
+      // command answers, where it used to refuse every question.
+      const answered = await connection.agent.request(acp.methods.agent.session.prompt, {
+        sessionId: session.sessionId,
+        prompt: [{ type: "text", text: "What is this Step about?" }]
+      });
+      assert.equal(answered.stopReason, "end_turn", "the shipped command answers the question");
+
+      const deadline = Date.now() + 10_000;
+      while (blocks.length === 0 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.deepEqual(blocks, [ "Tour answer, part two." ], "the answer reaches the panel");
+
+      // The question was grounded in the Step the reader is on, over the wire
+      // the Host opened.
+      const prompts = recordsOf(log).filter(record => record.method === "session/prompt");
+      assert.equal(prompts.length, 1, "one question, one prompt to the agent");
+      const sent = ((prompts[0].params as { prompt?: acp.ContentBlock[] })?.prompt ?? [])
+        .flatMap(block => (block.type === "text" ? [ block.text ] : []))
+        .join("\n");
+      assert.ok(sent.includes("Description: Welcome."), `Expected the Step's description in:\n${sent}`);
+      assert.ok(sent.endsWith("What is this Step about?"), "the question comes last");
+
+      assert.equal(diagnostics(), "", "a healthy session writes no diagnostic");
+    } finally {
+      connection.close();
+      child.stdin!.end();
+    }
+    // The conversation's agent is released with the channel: were it not, the
+    // command would keep the host's terminal open forever.
+    assert.equal(await exitOf(child), 0, "the agent exits once the channel is closed");
+    child.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+);
