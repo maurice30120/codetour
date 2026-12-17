@@ -777,3 +777,74 @@ test(
     }
   }
 );
+
+/**
+ * A session can open on the Step that comments the change, and then its very
+ * first block is the one that carries the Step Diff Link: the reader sees the
+ * comparison the Tour declares before moving anywhere, and still no editor
+ * moves (spec #428, ticket #433, ticket #437).
+ */
+test(
+  "a session that opens on a Step comparing a change writes its link, and moves nothing",
+  { timeout: 30_000 },
+  async () => {
+    const { root, baseRef, ref } = changesWorkspaceWithCommits();
+    // The same repository, with the comparison first: the Step the session
+    // opens on is the one that comments the change.
+    writeFileSync(
+      path.join(root, ".tours", "changes.tour"),
+      JSON.stringify({
+        title: "Changes",
+        baseRef,
+        ref,
+        steps: [
+          {
+            title: "The rule",
+            description: "The rule changed.",
+            file: "src/example.ts",
+            display: "diff",
+            line: 2
+          }
+        ]
+      })
+    );
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      assert.deepEqual(
+        session.configOptions?.map(option => option.id),
+        ["tour", "step"],
+        "the session announces its two selectors"
+      );
+      await host.waitForBlocks(1);
+
+      const lines = host.blocks[0].split("\n");
+      assert.match(
+        lines[0],
+        new RegExp(
+          "^\\[Step Diff Link — src/example\\.ts: base `" + baseRef.slice(0, 7) +
+            "` → arrival `" + ref.slice(0, 7) + "`\\]\\("
+        ),
+        `Expected the Step Diff Link at the head of the opening block in:\n${host.blocks[0]}`
+      );
+      assert.equal(
+        lines[1],
+        "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 1`",
+        "the command names the Step the session opened on"
+      );
+      // The link heads the block and nothing behind it moves: the title, then
+      // the position, exactly as a change writes them.
+      assert.ok(
+        host.blocks[0].includes("\n\n## The rule\n\n1 / 1\n\nThe rule changed."),
+        `Expected the Step's title, position and description after the link in:\n${host.blocks[0]}`
+      );
+
+      // A link is not a move: opening the session walks no editor anywhere.
+      await host.settle();
+      assert.equal(host.follows.length, 0, "opening a session moves nothing, link or not");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
