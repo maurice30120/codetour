@@ -155,7 +155,7 @@ One conversation held with a single agent process over the Agent Client Protocol
 _Avoid_: Chat session, Step Chat session, ACP connection
 
 **Host Session**:
-The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named and the Tour and Tour Step currently selected, it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042).
+The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named, the Tour and Tour Step currently selected, and the Agent Profile that answers its questions, which the reader chooses from the panel itself; it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042, ADR 0051).
 _Avoid_: ACP Session, panel session, chat session
 
 **Step Diff Link**:

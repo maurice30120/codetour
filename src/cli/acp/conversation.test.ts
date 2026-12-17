@@ -6,7 +6,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentProfile } from "codetour-agent-management";
 import { createAcpStepConversation, type AcpStepConversation } from "./conversation";
-import { connect, currentValueOf, openSession, workspace, type Host } from "../../test/acpHost";
+import {
+  connect,
+  currentValueOf,
+  openSession,
+  optionsOf,
+  workspace,
+  type Host
+} from "../../test/acpHost";
 import { processAlive, recordsOf } from "../../test/fakeAgentJournal";
 
 /**
@@ -119,8 +126,12 @@ interface Reading {
   conversation: AcpStepConversation;
   host: Host;
   sessionId: string;
+  /** The options the session announced when it opened. */
+  options: acp.SessionConfigOption[];
   /** Selects a Step the way a Host does in the panel. */
   select(step: string): Promise<acp.SetSessionConfigOptionResponse>;
+  /** Chooses the Agent Profile that answers, the way a Host does in the panel. */
+  chooseAgent(name: string): Promise<acp.SetSessionConfigOptionResponse>;
   /** Asks one question, as the panel's input field does. */
   ask(text: string): Promise<acp.PromptResponse>;
   close(): Promise<void>;
@@ -150,11 +161,18 @@ async function reading(options: {
     conversation,
     host,
     sessionId: session.sessionId,
+    options: session.configOptions ?? [],
     select: step =>
       host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
         sessionId: session.sessionId,
         configId: "step",
         value: step
+      }),
+    chooseAgent: name =>
+      host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: session.sessionId,
+        configId: "agent",
+        value: name
       }),
     ask: text => ask(host, session.sessionId, text),
     close: async () => {
@@ -356,12 +374,13 @@ test("a stop reaches only the Step's conversation, and the Tour and the Step sta
     // The Tour and the Step are still selected: the very same Host Session
     // still announces them, and a later question on another Step is answered.
     const moved = await session.select("1");
-    assert.equal(moved.configOptions.length, 2, "the session still offers its two selectors");
+    assert.equal(moved.configOptions.length, 3, "the session still offers its selectors");
     assert.ok(
       currentValueOf(moved.configOptions[0]).includes("architecture.tour"),
       "the Tour is still the one the reader selected"
     );
     assert.equal(currentValueOf(moved.configOptions[1]), "1", "the Step is still the one the reader selected");
+    assert.equal(currentValueOf(moved.configOptions[2]), "Fake", "and the agent that answers is still named");
 
     await session.ask("Does the next Step still answer?");
     await session.host.waitForBlocks(3);
@@ -376,10 +395,12 @@ test("a stop reaches only the Step's conversation, and the Tour and the Step sta
   }
 });
 
-test("the catalogue's rules pick which agent answers, not the Host", { timeout: 60_000 }, async () => {
+test("the catalogue's rules pick which agent answers until the Host chooses one", { timeout: 60_000 }, async () => {
   // Two Agent Profiles in rank order: the first one's executable is not on this
-  // machine, the second one is the fake agent. Nothing on the ACP wire names an
-  // agent, so this is exactly the catalogue deciding.
+  // machine, the second one is the fake agent. Nothing on the wire asked for an
+  // agent, so the profile that answers is the catalogue's own decision — and it
+  // is the one the session names, because a profile this machine lacks is not a
+  // value a Host may pick (ADR 0033, ADR 0051).
   const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
   const log = path.join(agentHome, "agent.log");
   const session = await reading({
@@ -389,12 +410,115 @@ test("the catalogue's rules pick which agent answers, not the Host", { timeout: 
     ]
   });
   try {
+    // The session names the profile that answers, and offers only the profiles
+    // this machine really holds: the absent one is not a value a Host may pick.
+    const agentOption = session.options[2];
+    assert.equal(currentValueOf(agentOption), "Fake", "the profile the catalogue reached is the one named");
+    assert.deepEqual(
+      optionsOf(agentOption).map(option => option.value),
+      [ "Fake" ],
+      "a profile that is not on this machine is not offered"
+    );
+
     await session.ask("Who answers this?");
     await session.host.waitForBlocks(2);
     assert.equal(session.host.blocks[1], "Tour answer, part two.", "the profile the catalogue could reach answered");
     assert.equal(promptsOf(log).length, 1, "the absent profile was never prompted");
   } finally {
     await session.close();
+  }
+});
+
+test("the Host chooses the agent behind the bridge, and the next question opens on it", { timeout: 60_000 }, async () => {
+  // Two profiles this machine really holds — two fake ACP agents, each with its
+  // own journal — so the choice is proven by which process answered, not by a
+  // label the panel painted (ADR 0051).
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
+  const first = path.join(agentHome, "first.log");
+  const second = path.join(agentHome, "second.log");
+  const root = fixture();
+  const conversation = createAcpStepConversation({
+    profiles: [ fakeProfile(first), { ...fakeProfile(second), name: "Other", rank: 1 } ]
+  });
+  const host = connect({ conversation });
+  const choose = (configId: string, value: string, sessionId: string) =>
+    host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId,
+      configId,
+      value
+    });
+  try {
+    const session = await openSession(host, root);
+    await host.waitForBlocks(1);
+
+    // Three selectors: the Tour, the Step, and the agent that answers — named by
+    // the profile the catalogue reached, offered in rank order, with the state
+    // the Agent Probe established for each.
+    const agentOption = session.configOptions?.[2];
+    assert.ok(agentOption, "the session announces an agent option");
+    assert.equal(agentOption.id, "agent");
+    assert.equal(agentOption.name, "Agent");
+    assert.equal(currentValueOf(agentOption), "Fake", "the profile that answers is the one named");
+    const offered = optionsOf(agentOption) as { value: string; description?: string }[];
+    assert.deepEqual(offered.map(option => option.value), [ "Fake", "Other" ], "in rank order");
+    assert.equal(
+      offered[1].description,
+      "installed but unverified",
+      "the profile the initial probe classified without starting it says so"
+    );
+
+    // Choosing the other agent writes no block and asks nobody anything: it is a
+    // choice, not a reading.
+    const confirmed = await choose("agent", "Other", session.sessionId);
+    assert.equal(
+      currentValueOf(confirmed.configOptions[2]),
+      "Other",
+      "the reply carries the profile the controller holds"
+    );
+    await host.settle();
+    assert.deepEqual(host.blocks, [ OPENING ], "choosing an agent writes no block");
+    assert.equal(promptsOf(first).length, 0, "and asks the profile it left nothing");
+
+    // The Step's next question opens on the agent just chosen, and the profile
+    // the reader left is never prompted.
+    await ask(host, session.sessionId, "Who answers now?");
+    await host.waitForBlocks(2);
+    assert.equal(host.blocks[1], "Tour answer, part two.", "the chosen profile answered");
+    assert.ok(promptsOf(second)[0].endsWith("Who answers now?"), "the question reached the agent the reader chose");
+    assert.equal(promptsOf(first).length, 0, "the profile the reader left was not asked");
+    assert.equal(sessionsOpened(second), 1, "the chosen profile opened the Step's one conversation");
+
+    // The choice belongs to the reading, not to the Step: the next Step is
+    // answered by the same agent, without choosing again.
+    await choose("step", "1", session.sessionId);
+    await ask(host, session.sessionId, "And on this Step?");
+    await host.waitForBlocks(4);
+    assert.equal(promptsOf(second).length, 2, "the chosen agent answers every Step of the reading");
+    assert.equal(promptsOf(first).length, 0, "the profile the reader left stayed silent");
+
+    // Changing agent on a Step the reading already answered releases the session
+    // that agent held and opens the next question on the profile just chosen: it
+    // is a change of agent, not a change of conversation (ADR 0033, ADR 0051).
+    const answeredBy = launches(second)[0];
+    assert.ok(answeredBy !== undefined, "the chosen profile answered");
+    await choose("agent", "Fake", session.sessionId);
+    await waitUntil(
+      () => !processAlive(answeredBy),
+      "the profile the reader left kept the session it answered with"
+    );
+    await ask(host, session.sessionId, "And now?");
+    await host.waitForBlocks(5);
+    assert.ok(promptsOf(first)[0].endsWith("And now?"), "the next question reaches the profile just chosen");
+    assert.equal(promptsOf(second).length, 2, "the profile the reader left is not asked again");
+  } finally {
+    host.connection.close();
+    await conversation.dispose();
+    await waitUntil(
+      () => !launches(first).concat(launches(second)).some(pid => processAlive(pid)),
+      "ending the reading left an agent process behind"
+    );
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
   }
 });
 
@@ -408,6 +532,14 @@ test("with no agent installed, the panel is told so and the Tour stays readable"
   };
   const session = await reading({ profiles: [ absent ] });
   try {
+    // Nothing can answer, so there is no `currentValue` to announce: the session
+    // offers the Tour and the Step, and no agent at all (ADR 0046, ADR 0051).
+    assert.deepEqual(
+      session.options.map(option => option.id),
+      [ "tour", "step" ],
+      "a session with no agent to answer with announces no agent option"
+    );
+
     const answered = await session.ask("Who can answer this?");
     assert.equal(answered.stopReason, "end_turn", "the turn ends instead of hanging on a missing agent");
 

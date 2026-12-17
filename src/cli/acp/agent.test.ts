@@ -5,6 +5,7 @@ import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AgentProfileState } from "codetour-agent-management";
 import type { StepQuestion } from "./agent";
 import { emptyWorkspaceBlock } from "./block";
 import {
@@ -95,8 +96,9 @@ test("a session announces the workspace's Tours and one Step select", { timeout:
   try {
     const session = await openSession(host, root);
 
-    // Exactly two selectors: the Tour and the Step. No agent, no model, no
-    // effort, and no modes list — a mode list would be a third selector.
+    // Exactly two selectors: the Tour and the Step. No agent, because no
+    // conversation is plugged in to answer with one; no model, no effort, and no
+    // modes list — a mode list would be a third selector (ADR 0046, ADR 0051).
     assert.equal(session.configOptions?.length, 2, "the session announces two options");
     assert.equal(session.modes, undefined, "the session announces no mode list");
 
@@ -683,6 +685,107 @@ test(
         host.blocks[2],
         "The gateway is the first hop of the request.",
         "the answer is shown in the panel, through the route a block takes"
+      );
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "the agent option is the conversation's, and the Host's choice is what it confirms",
+  { timeout: 30_000 },
+  async () => {
+    // The port the real controller implements, held to what the façade owes a
+    // Host: the profiles that can answer, named with the state the Agent Probe
+    // established, and the choice handed over rather than decided here.
+    const chosen: string[] = [];
+    const profiles: AgentProfileState[] = [
+      { name: "Copilot", state: "available", selected: true, selectable: true, signIn: false },
+      {
+        name: "Vibe",
+        state: "unverified",
+        selected: false,
+        selectable: true,
+        signIn: true
+      }
+    ];
+    const host = connect({
+      conversation: {
+        ask: async () => "",
+        agents: async () => profiles,
+        chooseAgent: ({ name }) => {
+          chosen.push(name);
+          return profiles.map(profile => ({ ...profile, selected: profile.name === name }));
+        }
+      }
+    });
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    try {
+      const session = await openSession(host, root);
+      await host.waitForBlocks(1);
+
+      // Three selectors: the Tour, the Step, and the profile that answers.
+      assert.equal(session.configOptions?.length, 3, "the session announces its agent");
+      const agentOption = session.configOptions![2];
+      assert.equal(agentOption.id, "agent");
+      assert.equal(agentOption.name, "Agent");
+      assert.equal(agentOption.category, undefined, "an Agent Profile is not a model to a Host");
+      assert.equal(currentValueOf(agentOption), "Copilot", "the profile that answers is the one named");
+      const offered = optionsOf(agentOption) as { value: string; description?: string }[];
+      assert.deepEqual(offered.map(option => option.value), [ "Copilot", "Vibe" ], "in rank order");
+      assert.equal(
+        offered[1].description,
+        "installed but unverified",
+        "each value carries the availability the probe established"
+      );
+
+      // The choice is the port's: the façade hands the name over and answers
+      // with what the port confirmed.
+      const confirmed = await host.connection.agent.request(
+        acp.methods.agent.session.setConfigOption,
+        { sessionId: session.sessionId, configId: "agent", value: "Vibe" }
+      );
+      assert.deepEqual(chosen, [ "Vibe" ], "the name reaches the conversation");
+      assert.equal(currentValueOf(confirmed.configOptions[2]), "Vibe", "the reply carries the confirmed profile");
+
+      // Choosing an agent reads no Step: no block is written, no question is
+      // asked, and the Tour and the Step the reader was on stay selected.
+      await host.settle();
+      assert.deepEqual(
+        host.blocks,
+        [ "## 1 / 3 — Introduction\n\nWelcome.\n\n---" ],
+        "choosing an agent writes no block"
+      );
+      assert.equal(
+        currentValueOf(confirmed.configOptions[0]),
+        currentValueOf(session.configOptions![0]),
+        "the Tour the reader was on is unchanged"
+      );
+      assert.equal(currentValueOf(confirmed.configOptions[1]), "0", "the Step has not moved");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "a conversation that can offer no agent leaves the session with its two selectors",
+  { timeout: 30_000 },
+  async () => {
+    // A reading nothing can answer — every profile absent from this machine.
+    const host = connect({
+      conversation: { ask: async () => "", agents: async () => [] }
+    });
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    try {
+      const session = await openSession(host, root);
+      assert.deepEqual(
+        session.configOptions?.map(option => option.id),
+        [ "tour", "step" ],
+        "no agent is announced when none can answer"
       );
     } finally {
       host.connection.close();
