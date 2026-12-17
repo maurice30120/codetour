@@ -54,6 +54,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0045 | — | [Leave the author's Mermaid fence to a Host that draws its own diagrams](0045-leave-the-mermaid-fence-to-a-host-that-draws-its-own-diagrams.md) |
 | 0046 | — | [Select the Tour and the Step with two session configuration options](0046-select-the-tour-and-the-step-with-two-session-configuration-options.md) |
 | 0047 | — | [Write a Step Block as one agent message, not a thread of its own](0047-write-a-step-block-as-one-agent-message.md) |
+| 0048 | — | [Keep one conversation per Tour Step inside a Host Session that holds none](0048-keep-one-conversation-per-tour-step-inside-a-host-session-that-holds-none.md) |
 
 ## Retired former numbers
 
