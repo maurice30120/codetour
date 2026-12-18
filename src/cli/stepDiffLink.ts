@@ -1,67 +1,91 @@
 /**
- * The Step Diff Link: the line that opens with a Step Block and says what the
- * Tour compares for the file it comments (spec #428, ticket #433).
+ * The comparison section a Step Block carries under its numbered title for the
+ * change the Step comments (spec #428, ticket #433; reordered by spec #439,
+ * ticket #443 — ADR 0053).
  *
  * The two sides are snapshots of the Tour's own base and arrival commits,
  * materialised under the workspace's Git directory, so a modified worktree
- * cannot change what the reader is shown (ADR 0018, ADR 0043). The link names
- * the file and both commits before anything else, because that is the identity
- * of the comparison — not a state of the checkout — and it addresses the
- * arrival side, which is the version the Step comments.
+ * cannot change what the reader is shown (ADR 0018, ADR 0043). The section
+ * names the file and its known line, then the two commits, because that is the
+ * identity of the comparison — not a state of the checkout.
  *
- * What a click can do on Zed 1.33.0 is measured, not assumed: the editor's open
- * listener handles `zed://file/<path>` and reports `unhandled url: zed://diff/…`
- * for anything diff-shaped, and the native diff exists only as
- * `zed --diff <path> <path>`, a process launch no click performs. So the link
- * opens the side the Tour declares, and the one action that opens the native diff
- * — the CLI's own command — is stated beside it. ADR 0048 records both the
- * measurement and why this is the honest shape rather than a handler that
- * pretends.
+ * What a click can do on Zed 1.33.0 is measured, not assumed. The native diff
+ * exists only as `zed --diff <path> <path>`, a process launch no click
+ * performs, and the panel's own link handler refuses the `zed://file`<path>
+ * shape as `invalid zed url` — the rejections ADR 0052 records in Zed's own
+ * log — because that prefix belongs to the editor's OS-level open listener,
+ * not to the panel a reader clicks in. The handler the click actually reaches
+ * accepts a `file://<path>` URL, a bare path, and `zed:///agent/…` mentions,
+ * so the link targets the side the Tour declares through a file URL built
+ * with the platform's own encoder, and the one action that opens the native
+ * diff — the `/diff` command the façade handles locally — is stated beside it
+ * as its own line, so a reader knows what each one opens. The internal command
+ * no longer appears in the visible text (ADR 0053); a deletion identifies the
+ * starting version its link opens. ADR 0048 records the mirror's measurement,
+ * and ADR 0053 the evolution this section carries.
  */
-import * as path from "path";
-import { fileURLToPath } from "url";
+import { pathToFileURL } from "node:url";
 import { comparisonUnavailable } from "../core/stepContextDiff";
+import type { ComparisonIdentity } from "codetour-agent-management";
 import type { CodeTour } from "../store";
+import { stepTarget } from "./displayedStep";
 import { freezeReadonlyTourRefs, resolveStepComparison } from "./stepContext";
-import { relativeTourPath } from "./openInVscode";
 import { materialiseStepDiff } from "./stepDiffSnapshots";
 
 /** The name the spec gives the entry, used verbatim in the block. */
 export const STEP_DIFF_LINK = "Step Diff Link";
 
-/** The command that performs what a click cannot: the reader's own native diff. */
-export const OPEN_STEP_DIFF_FLAG = "--internal-open-step-diff";
+/** The action that opens the native diff, spelled as the reader types it. */
+export const NATIVE_DIFF_ACTION = "Native diff — /diff";
 
 /**
- * Whether the Tour file lies inside the workspace, which is the only case where
- * the command can name it: a Tour file outside the workspace has no
- * workspace-relative spelling, and `relativeTourPath` degrades to its bare file
- * name — a name that resolves against whatever directory the reader's shell is
- * in, where a same-named Tour at the root would be opened in its place.
+ * The absence a materialised comparison names, when one side's commit does not
+ * hold the file: a creation or a deletion, confirmed by Git — never a failed
+ * read represented as either (ADR 0018).
  */
-function tourFileInsideWorkspace(tourId: string, workspace: string): boolean {
-  let tourFile: string;
-  try {
-    tourFile = fileURLToPath(tourId);
-  } catch {
-    // Not a file URI: the id is already the relative contract the Tour carries.
-    return true;
-  }
-  const relative = path.relative(workspace, tourFile);
-  return relative.length > 0 && relative !== ".." &&
-    !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+export function comparisonAbsence(baseAbsent: boolean, arrivalAbsent: boolean): string {
+  return baseAbsent
+    ? " — created in the arrival commit"
+    : arrivalAbsent ? " — absent from the arrival commit" : "";
 }
 
 /**
- * The head section of a Step's block: the link when the comparison can be
- * opened, the sentence that says why when it cannot, and nothing at all for a
- * Step that comments no change.
+ * The comparison line under a Step's heading: the file with its line when the
+ * Step declares one, then the base and arrival commits the Tour compares, then
+ * the absence when one side is missing.
+ */
+export function comparisonLine(
+  comparison: ComparisonIdentity,
+  line: number | undefined,
+  baseAbsent: boolean,
+  arrivalAbsent: boolean
+): string {
+  return (
+    stepTarget(comparison.file, line) +
+    " — base `" + comparison.baseRef.slice(0, 7) + "` → arrival `" +
+    comparison.ref.slice(0, 7) + "`" + comparisonAbsence(baseAbsent, arrivalAbsent)
+  );
+}
+
+/**
+ * The link's label: the available version the click opens, or — for a deletion,
+ * where the arrival commit holds no side — the starting version, identified
+ * rather than silently opened (spec #439).
+ */
+function linkLabel(arrivalAbsent: boolean): string {
+  return STEP_DIFF_LINK + (arrivalAbsent ? " — starting version" : " — available version");
+}
+
+/**
+ * The comparison section of a Step's block, under its numbered heading: the
+ * link when the comparison can be opened, the sentence that says why when it
+ * cannot, and nothing at all for a Step that comments no change.
  *
  * Reading the Tour's commits and writing the two sides happens here, never in
  * the block's text build, so the text of a Step stays a function of the Step:
  * this is the only part of the block that touches Git or the disk.
  */
-export async function stepDiffLinkSection(
+export async function stepComparisonSection(
   workspace: string,
   tour: CodeTour,
   stepIndex: number
@@ -70,14 +94,15 @@ export async function stepDiffLinkSection(
   if (!step) return "";
   // The comparison is read by the one resolution the command that opens it also
   // uses, so the link and the command can never name two different pairs
-  // (ADR 0048). A Step that compares nothing gets no link: a line reserved for
-  // a comparison that does not exist would show the reader something that does
-  // nothing.
+  // (ADR 0048). A Step that compares nothing gets no section: a line reserved
+  // for a comparison that does not exist would show the reader something that
+  // does nothing.
   const read = resolveStepComparison(tour, step, () => freezeReadonlyTourRefs(workspace, tour));
   if (read.kind === "none") return "";
   if (read.kind === "unavailable") {
     // The same reading a diff Step gives an unresolvable commit: the reader is
-    // told which comparison is missing, never shown another version of the file.
+    // told which comparison is missing, never shown another version of the file
+    // (ADR 0043), and no action is offered that could only fail.
     return STEP_DIFF_LINK + " — " + comparisonUnavailable(read.comparison, read.message);
   }
   const comparison = read.comparison;
@@ -86,31 +111,18 @@ export async function stepDiffLinkSection(
     return STEP_DIFF_LINK + " — " + materialised.message;
   }
 
-  const baseCommit = comparison.baseRef.slice(0, 7);
-  const arrivalCommit = comparison.ref.slice(0, 7);
-  const absence = materialised.baseAbsent
-    ? " — created in the arrival commit"
-    : materialised.arrivalAbsent ? " — absent from the arrival commit" : "";
-  const label = STEP_DIFF_LINK + " — " + comparison.file +
-    ": base `" + baseCommit + "` → arrival `" + arrivalCommit + "`" + absence;
-  // The arrival side is what the Step comments, so it is what the link opens;
-  // a file the arrival commit does not hold leaves the base side to open.
-  const target = "zed://file" +
-    (materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath);
-  // Two arguments and no workspace, because that is what a reader can run: they
-  // stand at the workspace root the Tour file's path is relative to, and the
-  // command resolves the workspace itself — the worktree root of the Tour file's
-  // directory, never that directory, which is `.tours/` for a generated Tour.
-  // The printed form is the tested form (block and command tests both), so a
-  // reader never has to know an argument the line does not say. A Tour filed
-  // outside the workspace cannot be named that way at all, and the line says so
-  // rather than printing a bare file name that would resolve somewhere else — an
-  // absolute path is the block's one exception to ADR 0047, and it is the
-  // mirror's, not a second one.
-  const command = tourFileInsideWorkspace(tour.id, workspace)
-    ? "Native diff: `codetour " + OPEN_STEP_DIFF_FLAG + " " +
-      relativeTourPath(tour.id, workspace) + " " + (stepIndex + 1) + "`"
-    : "Native diff: not stated — this Tour file lies outside the workspace, and the command " +
-      "names the Tour relative to the workspace's own root.";
-  return ["[" + label + "](" + target + ")", command].join("\n");
+  // The arrival side is what the Step comments, so it is what the link opens; a
+  // file the arrival commit does not hold leaves the starting version to open,
+  // and the label says which it is. The target is a file URL built with the
+  // platform's own encoder: the panel's link handler accepts that shape and
+  // decodes it back to the exact mirror path, whatever characters the
+  // workspace path carries.
+  const target = pathToFileURL(
+    materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath
+  ).href;
+  return [
+    comparisonLine(comparison, step.line, materialised.baseAbsent, materialised.arrivalAbsent),
+    "[" + linkLabel(materialised.arrivalAbsent) + "](" + target + ")",
+    NATIVE_DIFF_ACTION
+  ].join("\n");
 }
