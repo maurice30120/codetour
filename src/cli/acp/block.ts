@@ -15,6 +15,8 @@ import type { CodeTour } from "../../store";
 import { stepTitle } from "../displayedStep";
 import { stepDiffLinkSection } from "../stepDiffLink";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
+import type { LocalCommand } from "./commands";
+import { stepLabel } from "./session";
 
 /**
  * The block of a workspace that holds no Tour.
@@ -113,6 +115,54 @@ export async function stepBlockWithDiffLink(
 ): Promise<string> {
   const diffLink = await stepDiffLinkSection(workspace, tour, stepIndex);
   return stepBlock(workspace, tour, stepIndex, diffLink);
+}
+
+/**
+ * The block a navigation command writes at a Tour's boundary (#442): the
+ * situation explained in English, and nothing moved.
+ *
+ * The command never loops — /prev on the first Step and /next on the last say
+ * where the reader is and what does move, instead of wrapping to the other
+ * end — and never duplicates: this is one explanation, not a second writing of
+ * the Step's own block. The Step is named with the selector's own label
+ * spelling, mark included — a boundary is always the Step being read, so its
+ * mark is ▶ (#441) — so the panel never shows two names for one Step, and the
+ * text carries nothing of the machine: the same boundary always reads the same.
+ */
+export function tourBoundaryBlock(
+  command: LocalCommand,
+  tour: CodeTour,
+  stepIndex: number
+): string {
+  const first = command === "prev";
+  return [
+    first ? "## First Step of the Tour" : "## Last Step of the Tour",
+    "",
+    "Already at the " + (first ? "first" : "last") + " Step (" +
+      stepLabel(tour.steps[stepIndex], stepIndex, tour.steps.length, "▶") + "): there is no " +
+      (first ? "previous" : "next") + " Step, and the selection has not moved. " +
+      (first ? "/next moves forward" : "/prev moves back") +
+      "; the Step selector jumps to any Step."
+  ].join("\n");
+}
+
+/**
+ * The block a navigation command writes in a workspace that holds no Tour
+ * (#442): the situation explained in English, and the session preserved.
+ *
+ * The commands are announced on every session, so a reader can type one before
+ * any Tour exists; the answer is where Tours come from — pointed at, not
+ * repeated, because the note the session opened with already says it — rather
+ * than an error that would read as the panel breaking.
+ */
+export function noTourNavigationBlock(): string {
+  return [
+    "## No Tour to navigate",
+    "",
+    "This workspace holds no Tour, so /next and /prev have no Step to move to. " +
+      "Nothing has moved: generate a Tour first — the note this session opened with " +
+      "says where Tours are discovered and how to create one."
+  ].join("\n");
 }
 
 /**
