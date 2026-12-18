@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import { canonicalWorkspacePath } from "../../core/workspacePath";
 import type { CodeTour } from "../../store";
+import { GATEWAY } from "../../test/codeLinkTargets";
 import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
 import { emptyWorkspaceBlock, stepBlock, stepBlockWithDiffLink } from "./block";
 import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
@@ -17,22 +18,6 @@ const TINY_PNG = Buffer.from(
 );
 
 const FLOWCHART = ["flowchart TD", "    Client --> Gateway", "    Gateway --> Service"].join("\n");
-
-/** Twelve lines, so the twelfth is a position a link can declare. */
-const GATEWAY = [
-  "const alpha = 1;",
-  "const beta = 2;",
-  "const gamma = 3;",
-  "const delta = 4;",
-  "const epsilon = 5;",
-  "const zeta = 6;",
-  "const eta = 7;",
-  "const theta = 8;",
-  "const iota = 9;",
-  "const kappa = 10;",
-  "const lambda = 11;",
-  "export const gateway = \"hop\";"
-].join("\n");
 
 const DESCRIPTION = [
   "The request flows through three layers:",

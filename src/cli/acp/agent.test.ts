@@ -14,6 +14,7 @@ import {
   optionsOf,
   workspace
 } from "../../test/acpHost";
+import { GATEWAY } from "../../test/codeLinkTargets";
 import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
 
 /**
@@ -351,20 +352,6 @@ test(
     // itself, and code links — one naming a file of the workspace with a
     // declared position, one external, one anchor, one whose target is missing.
     const DIAGRAM = ["flowchart TD", "    Client --> Gateway"].join("\n");
-    const GATEWAY = [
-      "const alpha = 1;",
-      "const beta = 2;",
-      "const gamma = 3;",
-      "const delta = 4;",
-      "const epsilon = 5;",
-      "const zeta = 6;",
-      "const eta = 7;",
-      "const theta = 8;",
-      "const iota = 9;",
-      "const kappa = 10;",
-      "const lambda = 11;",
-      "export const gateway = \"hop\";"
-    ].join("\n");
     const TINY_PNG = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
       "base64"

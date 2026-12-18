@@ -3,24 +3,9 @@ import * as assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { GATEWAY } from "../../test/codeLinkTargets";
 import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
 import { resolveWorkspaceCodeLinks } from "./codeLinks";
-
-/** Twelve lines, so the twelfth is a position a link can declare. */
-const GATEWAY = [
-  "const alpha = 1;",
-  "const beta = 2;",
-  "const gamma = 3;",
-  "const delta = 4;",
-  "const epsilon = 5;",
-  "const zeta = 6;",
-  "const eta = 7;",
-  "const theta = 8;",
-  "const iota = 9;",
-  "const kappa = 10;",
-  "const lambda = 11;",
-  "export const gateway = \"hop\";"
-].join("\n");
 
 /** A real workspace holding `src/gateway.ts`, named by its physical path. */
 function workspace(): string {
