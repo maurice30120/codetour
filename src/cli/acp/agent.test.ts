@@ -343,12 +343,32 @@ test(
 );
 
 test(
-  "a Step Block reaches the panel as the author's Markdown, Mermaid fence and all",
+  "a Step Block resolves its code links on the wire and preserves what is not a workspace file",
   { timeout: 30_000 },
   async () => {
     // A Step that describes itself the way a real Tour does: a diagram the
-    // Host draws rather than CodeTour, and a code link the reader can follow.
+    // Host draws rather than CodeTour, a local image no Host could read for
+    // itself, and code links — one naming a file of the workspace with a
+    // declared position, one external, one anchor, one whose target is missing.
     const DIAGRAM = ["flowchart TD", "    Client --> Gateway"].join("\n");
+    const GATEWAY = [
+      "const alpha = 1;",
+      "const beta = 2;",
+      "const gamma = 3;",
+      "const delta = 4;",
+      "const epsilon = 5;",
+      "const zeta = 6;",
+      "const eta = 7;",
+      "const theta = 8;",
+      "const iota = 9;",
+      "const kappa = 10;",
+      "const lambda = 11;",
+      "export const gateway = \"hop\";"
+    ].join("\n");
+    const TINY_PNG = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
+      "base64"
+    );
     const root = workspace({
       "architecture.tour": {
         title: "Architecture",
@@ -363,12 +383,20 @@ test(
               DIAGRAM,
               "```",
               "",
-              "See [the gateway](src/gateway.ts#L12)."
+              "![Architecture](images/tiny.png)",
+              "",
+              "See [the gateway](src/gateway.ts#L12), [the docs](https://example.com/docs),",
+              "[the top](#top) and [the ghost](src/ghost.ts)."
             ].join("\n")
           }
         ]
       }
     });
+    // The file the code link names, and the image the description references.
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "gateway.ts"), GATEWAY);
+    mkdirSync(path.join(root, "images"));
+    writeFileSync(path.join(root, "images", "tiny.png"), TINY_PNG);
     const host = connect();
     try {
       const session = await openSession(host, root);
@@ -382,15 +410,50 @@ test(
       // The Step the session opened on came first; this is the change.
       const block = host.blocks[1];
       assert.ok(block.startsWith("## 2 / 2 — Request lifecycle\n\n"), `Expected the heading in:\n${block}`);
+
+      // The Mermaid fence reaches the Host as the author wrote it, and the
+      // local image is still resolved against the workspace.
       assert.ok(
         block.includes("```mermaid\n" + DIAGRAM + "\n```"),
         `Expected the author's fenced source, for the Host to draw, in:\n${block}`
       );
       assert.ok(!block.includes("data:image/svg+xml"), "CodeTour draws nothing on this surface");
       assert.ok(
-        block.includes("[the gateway](src/gateway.ts#L12)"),
-        `Expected the author's code link as written, in:\n${block}`
+        block.includes("![Architecture](data:image/png;base64," + TINY_PNG.toString("base64") + ")"),
+        `Expected the local image resolved against the workspace in:\n${block}`
       );
+
+      // The code link is resolved to the Host file URL of the file it names,
+      // with its declared position in the Host contract's own form, read back
+      // the way the Host's open listener decodes it (ticket #448).
+      const open = block.indexOf("[the gateway](");
+      assert.ok(open >= 0, `Expected the code link in:\n${block}`);
+      const target = block.slice(open + "[the gateway](".length, block.indexOf(")", open));
+      assert.ok(target.startsWith("zed://file"), `Expected a Host file URL in:\n${block}`);
+      assert.ok(target.endsWith(":12"), `Expected the declared position in: ${target}`);
+      const decoded = parseHostFileUrl(target, localHostPathStyle());
+      const file = decoded.slice(0, -":12".length);
+      assert.equal(readFileSync(file, "utf8"), GATEWAY, "the click opens the file the author named");
+      assert.equal(
+        readFileSync(file, "utf8").split("\n")[11],
+        "export const gateway = \"hop\";",
+        "the click opens it at the declared line"
+      );
+
+      // External links, anchors and a missing target reach the Host exactly as
+      // the author wrote them, and no target claims the missing file: the one
+      // Host file URL in the block is the gateway's.
+      assert.ok(
+        block.includes("[the docs](https://example.com/docs)"),
+        `Expected the external link as written in:\n${block}`
+      );
+      assert.ok(block.includes("[the top](#top)"), `Expected the anchor as written in:\n${block}`);
+      assert.ok(
+        block.includes("[the ghost](src/ghost.ts)"),
+        `Expected the missing target as written in:\n${block}`
+      );
+      const targets = [ ...block.matchAll(/zed:\/\/file[^)\s]*/g) ];
+      assert.equal(targets.length, 1, `Expected exactly one resolved code link in:\n${block}`);
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
