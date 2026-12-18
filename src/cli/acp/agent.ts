@@ -20,6 +20,11 @@
  * `session/cancel` tells it which Step's answer to stop. Neither is answered
  * with an error — a notification cannot be — and neither touches the selection
  * the reader made.
+ *
+ * Each prompt captures the session's selection identity, and a change of Tour
+ * or Step bumps it before the Step left behind is released: a result, fragment
+ * or error that settles afterwards is ignored, and the prompt in flight answers
+ * `cancelled` rather than presenting an old answer as finished (spec #446).
  */
 import { randomUUID } from "crypto";
 import * as path from "path";
@@ -220,6 +225,11 @@ export function createCodeTourAcpAgent(
       // as the change is confirmed. The selection answered here is the one the
       // block describes, even if the reader moves again before it is written.
       if (after && isStepChange(before, after)) {
+        // Invalidate the selection identity every in-flight prompt captured,
+        // before the conversation releases the Step left behind: from here on,
+        // whatever that prompt settles belongs to a selection the reader has
+        // left, and the façade will ignore it (spec #446).
+        session.selectionVersion += 1;
         // The Step the reader left keeps its exchanges but not its agent: the
         // conversation is told where the reading moved before its block is
         // written, so a Step already answered is released at once (ADR 0042).
@@ -265,20 +275,40 @@ export function createCodeTourAcpAgent(
       // A stop the Host asked for before this turn began has already been
       // served: this turn is a new one.
       stopping.delete(session.id);
+      // The selection identity this prompt captures: a change of Tour or Step
+      // bumps it before the Step left behind is released, so whatever settles
+      // afterwards is ignored and this turn answers cancelled (spec #446).
+      const identity = session.selectionVersion;
       // The question goes to the engine that answers it for the other Hosts,
       // and its answer is shown through the one route a block takes. Grounding
       // the question, keeping a Step's exchanges and cancelling one of them are
       // the conversation's own work (#434): the façade hands over and reports.
-      const answer = await conversation.ask({
-        hostSession: session.id,
-        workspace: session.workspace,
-        tour: selection.tour,
-        stepIndex: selection.stepIndex,
-        text: questionOf(context.params.prompt)
-      });
+      let answer: string;
+      try {
+        answer = await conversation.ask({
+          hostSession: session.id,
+          workspace: session.workspace,
+          tour: selection.tour,
+          stepIndex: selection.stepIndex,
+          text: questionOf(context.params.prompt)
+        });
+      } catch (error) {
+        // A late failure of the Step left behind is ignored like its result.
+        if (session.selectionVersion !== identity) {
+          return { stopReason: "cancelled" } as acp.PromptResponse;
+        }
+        throw error;
+      }
       if (stopping.delete(session.id)) {
         // The reader stopped this answer: it is over, and what had streamed is
         // not shown as if it were the answer to the question.
+        return { stopReason: "cancelled" } as acp.PromptResponse;
+      }
+      if (session.selectionVersion !== identity) {
+        // The reader moved to another Tour or Step while this prompt was in
+        // flight: the answer belongs to the selection they left, so it is
+        // neither written behind the new Step's block nor reported as a
+        // finished turn.
         return { stopReason: "cancelled" } as acp.PromptResponse;
       }
       if (answer.length > 0) {

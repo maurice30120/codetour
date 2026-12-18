@@ -30,6 +30,13 @@ export interface TourSession {
   /** Every Tour the workspace holds, as discovery lists them. */
   readonly tours: CodeTour[];
   selection: TourSelection | undefined;
+  /**
+   * The identity of the current selection, bumped by every change of Tour or
+   * Step. A prompt captures it when it starts: a result that settles after a
+   * bump belongs to a selection the reader has left, so the façade ignores it
+   * and the prompt answers `cancelled` (spec #446).
+   */
+  selectionVersion: number;
 }
 
 /** A session on `workspace`, open on the first Tour's first Step. */
@@ -42,7 +49,8 @@ export function tourSession(
     id,
     workspace,
     tours,
-    selection: tours.length > 0 ? { tour: tours[0], stepIndex: 0 } : undefined
+    selection: tours.length > 0 ? { tour: tours[0], stepIndex: 0 } : undefined,
+    selectionVersion: 0
   };
 }
 
