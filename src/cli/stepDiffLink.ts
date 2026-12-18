@@ -1,7 +1,7 @@
 /**
- * The Step Diff Link section: what a Step Block carries under its numbered
- * title for the change the Step comments (spec #428, ticket #433; reordered by
- * spec #439, ticket #443 — ADR 0053).
+ * The comparison section a Step Block carries under its numbered title for the
+ * change the Step comments (spec #428, ticket #433; reordered by spec #439,
+ * ticket #443 — ADR 0053).
  *
  * The two sides are snapshots of the Tour's own base and arrival commits,
  * materialised under the workspace's Git directory, so a modified worktree
@@ -9,17 +9,22 @@
  * names the file and its known line, then the two commits, because that is the
  * identity of the comparison — not a state of the checkout.
  *
- * What a click can do on Zed 1.33.0 is measured, not assumed: the editor's
- * open listener handles `zed://file/<path>` and reports `unhandled url:
- * zed://diff/…` for anything diff-shaped, and the native diff exists only as
- * `zed --diff <path> <path>`, a process launch no click performs. So the link
- * opens the side the Tour declares, and the one action that opens the native
+ * What a click can do on Zed 1.33.0 is measured, not assumed. The native diff
+ * exists only as `zed --diff <path> <path>`, a process launch no click
+ * performs, and the panel's own link handler refuses the `zed://file`<path>
+ * shape as `invalid zed url` — the rejections ADR 0052 records in Zed's own
+ * log — because that prefix belongs to the editor's OS-level open listener,
+ * not to the panel a reader clicks in. The handler the click actually reaches
+ * accepts a `file://<path>` URL, a bare path, and `zed:///agent/…` mentions,
+ * so the link targets the side the Tour declares through a file URL built
+ * with the platform's own encoder, and the one action that opens the native
  * diff — the `/diff` command the façade handles locally — is stated beside it
  * as its own line, so a reader knows what each one opens. The internal command
  * no longer appears in the visible text (ADR 0053); a deletion identifies the
- * starting version its link opens. ADR 0048 records the measurement, and ADR
- * 0052 the evolution this section carries.
+ * starting version its link opens. ADR 0048 records the mirror's measurement,
+ * and ADR 0053 the evolution this section carries.
  */
+import { pathToFileURL } from "node:url";
 import { comparisonUnavailable } from "../core/stepContextDiff";
 import type { ComparisonIdentity } from "codetour-agent-management";
 import type { CodeTour } from "../store";
@@ -80,7 +85,7 @@ function linkLabel(arrivalAbsent: boolean): string {
  * the block's text build, so the text of a Step stays a function of the Step:
  * this is the only part of the block that touches Git or the disk.
  */
-export async function stepDiffLinkSection(
+export async function stepComparisonSection(
   workspace: string,
   tour: CodeTour,
   stepIndex: number
@@ -108,9 +113,13 @@ export async function stepDiffLinkSection(
 
   // The arrival side is what the Step comments, so it is what the link opens; a
   // file the arrival commit does not hold leaves the starting version to open,
-  // and the label says which it is.
-  const target = "zed://file" +
-    (materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath);
+  // and the label says which it is. The target is a file URL built with the
+  // platform's own encoder: the panel's link handler accepts that shape and
+  // decodes it back to the exact mirror path, whatever characters the
+  // workspace path carries.
+  const target = pathToFileURL(
+    materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath
+  ).href;
   return [
     comparisonLine(comparison, step.line, materialised.baseAbsent, materialised.arrivalAbsent),
     "[" + linkLabel(materialised.arrivalAbsent) + "](" + target + ")",

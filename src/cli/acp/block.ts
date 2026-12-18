@@ -13,9 +13,9 @@ import * as acp from "@agentclientprotocol/sdk";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import type { CodeTour } from "../../store";
 import { stepTitle } from "../displayedStep";
-import { stepDiffLinkSection } from "../stepDiffLink";
+import { stepComparisonSection } from "../stepDiffLink";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
-import type { LocalCommand } from "./commands";
+import type { NavigationCommand } from "./commands";
 import { stepLabel } from "./session";
 
 /**
@@ -89,7 +89,7 @@ export async function stepBlock(
   tour: CodeTour,
   stepIndex: number,
   /** The prepared comparison section, already materialised by its own module. */
-  diffLink?: string
+  comparisonSection?: string
 ): Promise<string> {
   const step = tour.steps[stepIndex];
   const sections = [
@@ -98,7 +98,7 @@ export async function stepBlock(
     "## " + (stepIndex + 1) + " / " + tour.steps.length + " — " + stepTitle(step, stepIndex),
     // The comparison section follows the heading (ADR 0053); a Step that
     // compares nothing contributes none.
-    diffLink ?? "",
+    comparisonSection ?? "",
     await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" }),
     // The rule that ends the block. It is a section of its own so a Step the
     // author left without a description still reads as a heading and a rule,
@@ -109,20 +109,20 @@ export async function stepBlock(
 }
 
 /**
- * The block a Host reads for a Step, Step Diff Link included.
+ * The block a Host reads for a Step, its comparison section included.
  *
- * The link is prepared before the text is built, because materialising the two
- * sides of a comparison reads the Tour's commits and writes files — an effect
- * `stepBlock` itself never has. A Step that compares nothing contributes no
- * section, so the plain block is exactly what it was (ADR 0047).
+ * The section is prepared before the text is built, because materialising the
+ * two sides of a comparison reads the Tour's commits and writes files — an
+ * effect `stepBlock` itself never has. A Step that compares nothing
+ * contributes no section, so the plain block is exactly what it was (ADR 0047).
  */
-export async function stepBlockWithDiffLink(
+export async function stepBlockWithComparison(
   workspace: string,
   tour: CodeTour,
   stepIndex: number
 ): Promise<string> {
-  const diffLink = await stepDiffLinkSection(workspace, tour, stepIndex);
-  return stepBlock(workspace, tour, stepIndex, diffLink);
+  const comparisonSection = await stepComparisonSection(workspace, tour, stepIndex);
+  return stepBlock(workspace, tour, stepIndex, comparisonSection);
 }
 
 /**
@@ -137,19 +137,38 @@ export async function stepBlockWithDiffLink(
  * mark is ▶ (#441) — so the panel never shows two names for one Step, and the
  * text carries nothing of the machine: the same boundary always reads the same.
  */
+/**
+ * The two wordings a Tour boundary alternates between, chosen once by the
+ * command rather than repeated as a first/last cascade at every use.
+ */
+const TOUR_BOUNDARY_WORDING = {
+  prev: {
+    heading: "## First Step of the Tour",
+    position: "first",
+    missing: "previous",
+    moves: "/next moves forward"
+  },
+  next: {
+    heading: "## Last Step of the Tour",
+    position: "last",
+    missing: "next",
+    moves: "/prev moves back"
+  }
+} as const;
+
 export function tourBoundaryBlock(
-  command: LocalCommand,
+  command: NavigationCommand,
   tour: CodeTour,
   stepIndex: number
 ): string {
-  const first = command === "prev";
+  const wording = TOUR_BOUNDARY_WORDING[command];
   return [
-    first ? "## First Step of the Tour" : "## Last Step of the Tour",
+    wording.heading,
     "",
-    "Already at the " + (first ? "first" : "last") + " Step (" +
+    "Already at the " + wording.position + " Step (" +
       stepLabel(tour.steps[stepIndex], stepIndex, tour.steps.length, "▶") + "): there is no " +
-      (first ? "previous" : "next") + " Step, and the selection has not moved. " +
-      (first ? "/next moves forward" : "/prev moves back") +
+      wording.missing + " Step, and the selection has not moved. " +
+      wording.moves +
       "; the Step selector jumps to any Step."
   ].join("\n");
 }

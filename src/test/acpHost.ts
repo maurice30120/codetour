@@ -206,3 +206,16 @@ export function currentValueOf(option: acp.SessionConfigOption): string {
   assert.equal(option.type, "select", `the ${option.name} option is a select`);
   return (option as acp.SessionConfigSelect).currentValue;
 }
+
+/**
+ * The labels of the Step selector in one announced option set, in the order
+ * the Host shows them. The marks a label carries — ▶ the selection, ✓ a Step
+ * whose Block was emitted, ○ a Step not yet read — are what ticket #441 adds.
+ * Shared by the Host ACP test files, so the reading of an announced option
+ * set is written once.
+ */
+export function stepLabelsOf(configOptions: acp.SessionConfigOption[]): string[] {
+  const step = configOptions.find(option => option.id === "step");
+  assert.ok(step, "the option set announces the Step selector");
+  return optionsOf(step).map(option => option.name);
+}
