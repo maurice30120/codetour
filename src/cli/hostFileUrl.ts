@@ -36,7 +36,7 @@
  */
 
 /** The literal prefix the Host's open listener strips before decoding. */
-export const HOST_FILE_URL_PREFIX = "zed://file";
+const HOST_FILE_URL_PREFIX = "zed://file";
 
 /**
  * The characters a URL path segment carries literally: the RFC 3986

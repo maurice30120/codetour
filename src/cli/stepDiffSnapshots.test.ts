@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ComparisonIdentity } from "codetour-agent-management";
-import { canonicalWorkspacePath } from "../core/workspacePath";
+import { canonicalPathInside } from "../test/canonicalPaths";
 import {
   materialiseStepDiff,
   purgeStepDiffSnapshots,
@@ -287,9 +287,7 @@ test("the Git directory is the worktree's own, and a start purges what is left",
       // directory in its own spelling, and a plain realpath does not expand a
       // Windows short name, so a raw prefix compare can fake a mismatch.
       assert.ok(
-        canonicalWorkspacePath(worktreeDirectory).startsWith(
-          canonicalWorkspacePath(path.join(gitDirectory, "worktrees")) + path.sep
-        ),
+        canonicalPathInside(worktreeDirectory, path.join(gitDirectory, "worktrees")),
         `Expected the worktree's own Git directory in: ${worktreeDirectory}`
       );
       const linkedPlan = materialiseStepDiff(linked, comparison(baseRef, ref, "src/example.ts"));
