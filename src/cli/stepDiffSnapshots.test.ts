@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ComparisonIdentity } from "codetour-agent-management";
+import { canonicalPathInside } from "../test/canonicalPaths";
 import {
   materialiseStepDiff,
   purgeStepDiffSnapshots,
@@ -93,7 +94,8 @@ test("a comparison is materialised from its commits, in a mirror of the relative
       `Expected the snapshot under the Git directory in: ${plan.basePath}`
     );
 
-    // Read-only: an accidental save cannot make a commit capture diverge.
+    // Read-only is an extra protection; the guarantee is the compare-and-
+    // restore every opening performs (spec #446).
     assert.equal(statSync(plan.basePath).mode & 0o777, 0o444);
     assert.equal(statSync(plan.arrivalPath).mode & 0o777, 0o444);
 
@@ -281,8 +283,11 @@ test("the Git directory is the worktree's own, and a start purges what is left",
     try {
       git(root, "worktree", "add", "-q", linked, "-b", "linked-branch");
       const worktreeDirectory = workspaceGitDirectory(linked);
+      // Both sides in the one canonical form: Git answers the worktree's
+      // directory in its own spelling, and a plain realpath does not expand a
+      // Windows short name, so a raw prefix compare can fake a mismatch.
       assert.ok(
-        worktreeDirectory.startsWith(realpathSync(gitDirectory) + path.sep + "worktrees" + path.sep),
+        canonicalPathInside(worktreeDirectory, path.join(gitDirectory, "worktrees")),
         `Expected the worktree's own Git directory in: ${worktreeDirectory}`
       );
       const linkedPlan = materialiseStepDiff(linked, comparison(baseRef, ref, "src/example.ts"));
@@ -333,6 +338,162 @@ test("an ending process purges a mirror nobody read, and leaves one an editor ho
     child("snapshots.releaseStepDiffSnapshots(process.cwd());");
     assert.ok(existsSync(directory), "a mirror an editor is reading survives the exit");
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The guarantee a repeated click rests on (spec #446): the path is derived from
+ * the commit pair and the relative path alone, and before every opening the
+ * bytes on disk are compared to the commit's and restored when they changed.
+ * The read-only permission is an extra protection, not the guarantee itself — a
+ * buffer can be modified and saved once the permission is taken away, and the
+ * next opening must still answer the commit's bytes, whatever the mirror holds
+ * and however the worktree has moved.
+ */
+test("a snapshot changed between openings is compared to its commit and restored", () => {
+  const { root, baseRef, ref } = fixture();
+  const base = "const alpha = 1;\nconst beta = 2;\n";
+  const arrival = "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n";
+  try {
+    const first = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
+    if (first.kind !== "materialised") throw new Error(first.message);
+
+    // A buffer modified and saved over the snapshot: the read-only permission
+    // is taken away first, as any writer has to do.
+    chmodSync(first.basePath, 0o666);
+    writeFileSync(first.basePath, "const tampered = true;\n");
+    // The worktree moves as well: neither it nor the mirror may reach the
+    // next opening.
+    writeFileSync(path.join(root, "src", "example.ts"), "const worktreeOnly = true;\n");
+
+    const second = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
+    if (second.kind !== "materialised") throw new Error(second.message);
+    assert.deepEqual(second, first, "the next opening reaches the same two paths");
+    assert.equal(
+      readFileSync(second.basePath, "utf8"),
+      base,
+      "the modified side is restored to its commit's bytes"
+    );
+    assert.equal(readFileSync(second.arrivalPath, "utf8"), arrival);
+    assert.equal(
+      statSync(second.basePath).mode & 0o777,
+      0o444,
+      "the read-only protection is re-applied"
+    );
+
+    // A side deleted outright is written again from its commit.
+    chmodSync(second.arrivalPath, 0o666);
+    rmSync(second.arrivalPath);
+    const third = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
+    if (third.kind !== "materialised") throw new Error(third.message);
+    assert.equal(
+      readFileSync(third.arrivalPath, "utf8"),
+      arrival,
+      "a deleted side is written again from its commit"
+    );
+
+    // A path occupied by something that is not the side at all is replaced by
+    // the side: the mirror is scratch space, so whatever it holds is compared
+    // and restored, never trusted and never fatal to the opening.
+    chmodSync(third.basePath, 0o666);
+    rmSync(third.basePath);
+    mkdirSync(third.basePath);
+    const fourth = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
+    if (fourth.kind !== "materialised") throw new Error(fourth.message);
+    assert.equal(statSync(fourth.basePath).isFile(), true, "the squatting directory is replaced by a file");
+    assert.equal(
+      readFileSync(fourth.basePath, "utf8"),
+      base,
+      "a squatting directory is replaced by the commit's bytes"
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Two worktrees of one repository are two workspaces (spec #446): each mirror
+ * lives under its own worktree's Git directory, so the purge a reading starts
+ * with, the one the Tour's close runs, and the one the command runs before
+ * opening remove only what their own worktree wrote — never the files of
+ * another worktree of the same repository.
+ */
+test("a purge in one worktree leaves the other worktree's mirror intact", () => {
+  const { root, baseRef, ref } = fixture();
+  const linked = mkdtempSync(path.join(os.tmpdir(), "codetour-step-diff-wt-"));
+  try {
+    git(root, "worktree", "add", "-q", linked, "-b", "linked-branch");
+    const mainPlan = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
+    const linkedPlan = materialiseStepDiff(linked, comparison(baseRef, ref, "src/example.ts"));
+    if (mainPlan.kind !== "materialised") throw new Error(mainPlan.message);
+    if (linkedPlan.kind !== "materialised") throw new Error(linkedPlan.message);
+    assert.notEqual(mainPlan.basePath, linkedPlan.basePath, "two worktrees, two mirrors");
+
+    // The purge a new reading starts with removes this worktree's mirror only.
+    purgeStepDiffSnapshots(root);
+    assert.equal(existsSync(mainPlan.basePath), false, "the purged worktree loses its own mirror");
+    assert.ok(
+      existsSync(linkedPlan.basePath),
+      "the other worktree's mirror survives the purge"
+    );
+    assert.equal(readFileSync(linkedPlan.basePath, "utf8"), "const alpha = 1;\nconst beta = 2;\n");
+
+    // And the same purge run in the linked worktree spares the main one.
+    const mainAgain = materialiseStepDiff(root, comparison(baseRef, ref, "src/example.ts"));
+    if (mainAgain.kind !== "materialised") throw new Error(mainAgain.message);
+    purgeStepDiffSnapshots(linked);
+    assert.equal(existsSync(linkedPlan.basePath), false, "the linked worktree loses its own mirror");
+    assert.ok(
+      existsSync(mainAgain.basePath),
+      "the main worktree's mirror survives the linked worktree's purge"
+    );
+  } finally {
+    rmSync(linked, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The exit purge is the one moment several workspaces are purged in one
+ * process, so it is the one that could reach another worktree's files (spec
+ * #446). Each root goes through its own Git directory: a mirror an editor
+ * holds survives the exit with its commit's bytes, while the same process's
+ * other worktree — whose mirror nobody holds — is cleaned, and only it.
+ */
+test("an ending process purges each worktree's own mirror and spares the one an editor holds", () => {
+  const { root, baseRef, ref } = fixture();
+  const linked = mkdtempSync(path.join(os.tmpdir(), "codetour-step-diff-wt-"));
+  const module = path.join(__dirname, "stepDiffSnapshots.js");
+  const comparisonJson = JSON.stringify({ baseFile: "src/example.ts", baseRef, file: "src/example.ts", ref });
+  try {
+    git(root, "worktree", "add", "-q", linked, "-b", "linked-branch");
+    execFileSync(process.execPath, [ "-e", `
+      const snapshots = require(${JSON.stringify(module)});
+      const comparison = ${comparisonJson};
+      const main = snapshots.materialiseStepDiff(${JSON.stringify(root)}, comparison);
+      const linked = snapshots.materialiseStepDiff(${JSON.stringify(linked)}, comparison);
+      if (main.kind !== "materialised" || linked.kind !== "materialised") process.exit(3);
+      // The main worktree's mirror is handed to an editor; the linked one is not.
+      snapshots.releaseStepDiffSnapshots(${JSON.stringify(root)});
+    ` ], { cwd: root, encoding: "utf8", stdio: [ "ignore", "pipe", "pipe" ] });
+
+    // The handed-off mirror survives the exit, with its commit's bytes.
+    const mainDirectory = stepDiffSnapshotDirectory(root);
+    assert.ok(existsSync(mainDirectory), "a mirror an editor holds survives the exit");
+    const surviving = path.join(
+      mainDirectory, baseRef.slice(0, 7) + ".." + ref.slice(0, 7), "base", "src", "example.ts"
+    );
+    assert.equal(readFileSync(surviving, "utf8"), "const alpha = 1;\nconst beta = 2;\n");
+
+    // The linked worktree's mirror, which nobody holds, is purged — and only it.
+    assert.equal(
+      existsSync(stepDiffSnapshotDirectory(linked)),
+      false,
+      "the exit purge removes the mirror of the worktree nobody holds"
+    );
+  } finally {
+    rmSync(linked, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });

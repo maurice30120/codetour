@@ -15,6 +15,7 @@ import type { CodeTour } from "../../store";
 import { stepTitle } from "../displayedStep";
 import { stepDiffLinkSection } from "../stepDiffLink";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
+import { resolveWorkspaceCodeLinks } from "./codeLinks";
 
 /**
  * The block of a workspace that holds no Tour.
@@ -68,13 +69,19 @@ export function emptyWorkspaceBlock(): string {
  * surface shares, in the mode that leaves a `mermaid` fence for a Host that
  * draws diagrams itself: the panel shows the diagram the author wrote, while a
  * local image is still resolved against the Tour workspace, since no Host can
- * read that workspace for itself. Code links are not touched here — resolving
- * one is a reading surface's work, and this module renders no HTML.
+ * read that workspace for itself. This module is the ACP Playback Surface, so
+ * the description's workspace-relative code links are resolved here, before
+ * emission, into the Host file URLs a click can open — the one conversion the
+ * Step Diff Link also uses (ticket #451, ADR 0045 as amended for this
+ * surface). External links, anchors, missing targets and the fenced source
+ * stay exactly as the author wrote them.
  *
  * The sections are ordered rather than concatenated, so a block that gains a
  * section in front — the Step Diff Link — inserts it and changes nothing else.
- * Nothing of the machine, the moment or the reader enters the text: the same
- * Step always reads the same block.
+ * Nothing of the moment or the reader enters the text, and the only machine
+ * paths are the Host file URLs of this workspace's own files — the Step Diff
+ * Link's snapshots and the resolved code links — so the same Step in the same
+ * workspace always reads the same block.
  */
 export async function stepBlock(
   workspace: string,
@@ -89,7 +96,13 @@ export async function stepBlock(
     // first section and nothing else moves.
     diffLink ?? "",
     "## " + (stepIndex + 1) + " / " + tour.steps.length + " — " + stepTitle(step, stepIndex),
-    await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" }),
+    // The description, rendered in the source diagram mode and then resolved
+    // for this surface: workspace-relative code links become Host file URLs
+    // before the block is emitted (ticket #451).
+    resolveWorkspaceCodeLinks(
+      workspace,
+      await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+    ),
     // The rule that ends the block. It is a section of its own so a Step the
     // author left without a description still reads as a heading and a rule,
     // never as an empty line.

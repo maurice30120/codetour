@@ -5,7 +5,6 @@ import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentProfileState } from "codetour-agent-management";
 import type { StepQuestion } from "./agent";
 import { emptyWorkspaceBlock } from "./block";
 import {
@@ -15,6 +14,13 @@ import {
   optionsOf,
   workspace
 } from "../../test/acpHost";
+import {
+  GATEWAY,
+  hostFileTargetPath,
+  hostFileTargets,
+  linkTarget,
+  readHostFileTarget
+} from "../../test/codeLinkTargets";
 
 /**
  * The ACP façade, asserted on the wire a Host sees.
@@ -96,9 +102,8 @@ test("a session announces the workspace's Tours and one Step select", { timeout:
   try {
     const session = await openSession(host, root);
 
-    // Exactly two selectors: the Tour and the Step. No agent, because no
-    // conversation is plugged in to answer with one; no model, no effort, and no
-    // modes list — a mode list would be a third selector (ADR 0046, ADR 0051).
+    // Exactly two selectors: the Tour and the Step. No agent, no model, no
+    // effort, and no modes list — a mode list would be a third selector.
     assert.equal(session.configOptions?.length, 2, "the session announces two options");
     assert.equal(session.modes, undefined, "the session announces no mode list");
 
@@ -344,12 +349,18 @@ test(
 );
 
 test(
-  "a Step Block reaches the panel as the author's Markdown, Mermaid fence and all",
+  "a Step Block resolves its code links on the wire and preserves what is not a workspace file",
   { timeout: 30_000 },
   async () => {
     // A Step that describes itself the way a real Tour does: a diagram the
-    // Host draws rather than CodeTour, and a code link the reader can follow.
+    // Host draws rather than CodeTour, a local image no Host could read for
+    // itself, and code links — one naming a file of the workspace with a
+    // declared position, one external, one anchor, one whose target is missing.
     const DIAGRAM = ["flowchart TD", "    Client --> Gateway"].join("\n");
+    const TINY_PNG = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
+      "base64"
+    );
     const root = workspace({
       "architecture.tour": {
         title: "Architecture",
@@ -364,12 +375,20 @@ test(
               DIAGRAM,
               "```",
               "",
-              "See [the gateway](src/gateway.ts#L12)."
+              "![Architecture](images/tiny.png)",
+              "",
+              "See [the gateway](src/gateway.ts#L12), [the docs](https://example.com/docs),",
+              "[the top](#top) and [the ghost](src/ghost.ts)."
             ].join("\n")
           }
         ]
       }
     });
+    // The file the code link names, and the image the description references.
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "gateway.ts"), GATEWAY);
+    mkdirSync(path.join(root, "images"));
+    writeFileSync(path.join(root, "images", "tiny.png"), TINY_PNG);
     const host = connect();
     try {
       const session = await openSession(host, root);
@@ -383,15 +402,46 @@ test(
       // The Step the session opened on came first; this is the change.
       const block = host.blocks[1];
       assert.ok(block.startsWith("## 2 / 2 — Request lifecycle\n\n"), `Expected the heading in:\n${block}`);
+
+      // The Mermaid fence reaches the Host as the author wrote it, and the
+      // local image is still resolved against the workspace.
       assert.ok(
         block.includes("```mermaid\n" + DIAGRAM + "\n```"),
         `Expected the author's fenced source, for the Host to draw, in:\n${block}`
       );
       assert.ok(!block.includes("data:image/svg+xml"), "CodeTour draws nothing on this surface");
       assert.ok(
-        block.includes("[the gateway](src/gateway.ts#L12)"),
-        `Expected the author's code link as written, in:\n${block}`
+        block.includes("![Architecture](data:image/png;base64," + TINY_PNG.toString("base64") + ")"),
+        `Expected the local image resolved against the workspace in:\n${block}`
       );
+
+      // The code link is resolved to the Host file URL of the file it names,
+      // with its declared position in the Host contract's own form, read back
+      // the way the Host's open listener decodes it (ticket #448).
+      const target = linkTarget(block, "the gateway");
+      assert.ok(target.startsWith("zed://file"), `Expected a Host file URL in:\n${block}`);
+      assert.ok(target.endsWith(":12"), `Expected the declared position in: ${target}`);
+      assert.equal(readHostFileTarget(target), GATEWAY, "the click opens the file the author named");
+      assert.equal(
+        readHostFileTarget(target).split("\n")[11],
+        "export const gateway = \"hop\";",
+        "the click opens it at the declared line"
+      );
+
+      // External links, anchors and a missing target reach the Host exactly as
+      // the author wrote them, and no target claims the missing file: the one
+      // Host file URL in the block is the gateway's.
+      assert.ok(
+        block.includes("[the docs](https://example.com/docs)"),
+        `Expected the external link as written in:\n${block}`
+      );
+      assert.ok(block.includes("[the top](#top)"), `Expected the anchor as written in:\n${block}`);
+      assert.ok(
+        block.includes("[the ghost](src/ghost.ts)"),
+        `Expected the missing target as written in:\n${block}`
+      );
+      const targets = hostFileTargets(block);
+      assert.equal(targets.length, 1, `Expected exactly one resolved code link in:\n${block}`);
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
@@ -694,90 +744,15 @@ test(
 );
 
 test(
-  "the agent option is the conversation's, and the Host's choice is what it confirms",
+  "a conversation plugged in adds no selector: the session still announces exactly the Tour and the Step",
   { timeout: 30_000 },
   async () => {
-    // The port the real controller implements, held to what the façade owes a
-    // Host: the profiles that can answer, named with the state the Agent Probe
-    // established, and the choice handed over rather than decided here.
-    const chosen: string[] = [];
-    const profiles: AgentProfileState[] = [
-      { name: "Copilot", state: "available", selected: true, selectable: true, signIn: false },
-      {
-        name: "Vibe",
-        state: "unverified",
-        selected: false,
-        selectable: true,
-        signIn: true
-      }
-    ];
+    // The seam #434 plugs the responder into, held to one thing: a conversation
+    // that answers questions changes nothing a Host may choose. The Tour and
+    // the Step are the two selectors ADR 0046 defines, and no agent, no model
+    // and no effort is announced beside them.
     const host = connect({
-      conversation: {
-        ask: async () => "",
-        agents: async () => profiles,
-        chooseAgent: ({ name }) => {
-          chosen.push(name);
-          return profiles.map(profile => ({ ...profile, selected: profile.name === name }));
-        }
-      }
-    });
-    const root = workspace({ "architecture.tour": ARCHITECTURE });
-    try {
-      const session = await openSession(host, root);
-      await host.waitForBlocks(1);
-
-      // Three selectors: the Tour, the Step, and the profile that answers.
-      assert.equal(session.configOptions?.length, 3, "the session announces its agent");
-      const agentOption = session.configOptions![2];
-      assert.equal(agentOption.id, "agent");
-      assert.equal(agentOption.name, "Agent");
-      assert.equal(agentOption.category, undefined, "an Agent Profile is not a model to a Host");
-      assert.equal(currentValueOf(agentOption), "Copilot", "the profile that answers is the one named");
-      const offered = optionsOf(agentOption) as { value: string; description?: string }[];
-      assert.deepEqual(offered.map(option => option.value), [ "Copilot", "Vibe" ], "in rank order");
-      assert.equal(
-        offered[1].description,
-        "installed but unverified",
-        "each value carries the availability the probe established"
-      );
-
-      // The choice is the port's: the façade hands the name over and answers
-      // with what the port confirmed.
-      const confirmed = await host.connection.agent.request(
-        acp.methods.agent.session.setConfigOption,
-        { sessionId: session.sessionId, configId: "agent", value: "Vibe" }
-      );
-      assert.deepEqual(chosen, [ "Vibe" ], "the name reaches the conversation");
-      assert.equal(currentValueOf(confirmed.configOptions[2]), "Vibe", "the reply carries the confirmed profile");
-
-      // Choosing an agent reads no Step: no block is written, no question is
-      // asked, and the Tour and the Step the reader was on stay selected.
-      await host.settle();
-      assert.deepEqual(
-        host.blocks,
-        [ "## 1 / 3 — Introduction\n\nWelcome.\n\n---" ],
-        "choosing an agent writes no block"
-      );
-      assert.equal(
-        currentValueOf(confirmed.configOptions[0]),
-        currentValueOf(session.configOptions![0]),
-        "the Tour the reader was on is unchanged"
-      );
-      assert.equal(currentValueOf(confirmed.configOptions[1]), "0", "the Step has not moved");
-    } finally {
-      host.connection.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-);
-
-test(
-  "a conversation that can offer no agent leaves the session with its two selectors",
-  { timeout: 30_000 },
-  async () => {
-    // A reading nothing can answer — every profile absent from this machine.
-    const host = connect({
-      conversation: { ask: async () => "", agents: async () => [] }
+      conversation: { ask: async () => "An answer." }
     });
     const root = workspace({ "architecture.tour": ARCHITECTURE });
     try {
@@ -785,8 +760,9 @@ test(
       assert.deepEqual(
         session.configOptions?.map(option => option.id),
         [ "tour", "step" ],
-        "no agent is announced when none can answer"
+        "a conversation adds no selector to the two a session announces"
       );
+      assert.equal(session.modes, undefined, "no mode list is announced either");
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
@@ -864,10 +840,10 @@ test(
       assert.ok(first.includes(baseRef.slice(0, 7)), `the base commit is named in: ${first}`);
       assert.ok(first.includes(ref.slice(0, 7)), `the arrival commit is named in: ${first}`);
       assert.equal(block.split("\n")[1], "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 2`");
-      // Its sides are the commits' snapshots, read back from the mirror.
+      // Its sides are the commits' snapshots, read back from the mirror
+      // through the target the Host's open listener would decode (ticket #448).
       const target = first.slice(first.indexOf("](") + 2, -1);
-      assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
-      const arrivalPath = target.slice("zed://file".length);
+      const arrivalPath = hostFileTargetPath(target);
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
 
       // Closing the Tour deletes the two sides it materialised.

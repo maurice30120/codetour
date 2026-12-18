@@ -11,6 +11,8 @@ export interface FakeAgentRecord {
   params?: Record<string, unknown>;
   pid?: number;
   outcome?: string;
+  /** The text of an emitted fragment, for `agent_message_chunk` records. */
+  content?: string;
 }
 
 /** The records a fake ACP agent wrote, empty while its log does not exist. */

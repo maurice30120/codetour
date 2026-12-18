@@ -92,25 +92,13 @@ test("codetour acp serve answers a Host on the standard channel", { timeout: 60_
     });
     // The workspace this session serves is the one the Host named, so its Tour
     // is the one it announces — the agent process ran in the same directory
-    // here, and in a Host it would not. Which agent answers is the machine's own
-    // business: the profile is announced when this machine holds one that can
-    // answer, and absent when it holds none (ADR 0051), so the pair a Host always
-    // gets is what this test names.
-    const ids = session.configOptions?.map(option => option.id) ?? [];
-    assert.deepEqual(ids.slice(0, 2), ["tour", "step"], "the session announces the Tour and the Step");
-    assert.ok(
-      ids.length === 2 || (ids.length === 3 && ids[2] === "agent"),
-      `Expected the Tour, the Step and at most the agent that answers, got ${JSON.stringify(ids)}`
+    // here, and in a Host it would not.
+    assert.deepEqual(
+      session.configOptions?.map(option => option.id),
+      ["tour", "step"],
+      "the session announces the Tour and the Step, and nothing else"
     );
-    // Standard output is the wire, so a diagnostic is written to standard
-    // error, and a healthy session writes none of its own. What this can see
-    // there is the probed agent's: an ACP agent's standard error is inherited
-    // from its parent (`acpAgentProcess`), which is how the agent's own noise
-    // stays off the wire without this command buffering it.
-    assert.ok(
-      !diagnostics().includes("CodeTour:"),
-      `Expected no CodeTour diagnostic in:\n${diagnostics()}`
-    );
+    assert.equal(diagnostics(), "", "a healthy session writes no diagnostic");
   } finally {
     // The Host closes the channel; the agent owns nothing to keep alive.
     connection.close();
@@ -173,17 +161,13 @@ test(
         mcpServers: []
       });
 
-      // A conversation wired in adds the one selector it is about: the agent that
-      // answers. The escape hatch declares a single profile, so that profile is
-      // what the Host is offered — and no model and no mode list beside it
-      // (ADR 0051).
+      // A conversation wired in changes nothing a Host may choose: the Tour and
+      // the Step, and no agent, no model and no mode list.
       assert.deepEqual(
         session.configOptions?.map(option => option.id),
-        ["tour", "step", "agent"],
-        "the answering agent is the one selector a conversation adds"
+        ["tour", "step"],
+        "the answering agent is not a selector"
       );
-      const answering = session.configOptions![2] as acp.SessionConfigSelect;
-      assert.equal(answering.currentValue, "custom", "the profile the escape hatch declares is the one named");
       assert.equal(session.modes, undefined, "no mode list is announced either");
 
       // The panel's input field, on the Step the session opened on: the shipped
