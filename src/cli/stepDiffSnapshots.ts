@@ -22,7 +22,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
-import type { ComparisonIdentity } from "codetour-agent-management";
+import { sameComparisonPath, type ComparisonIdentity } from "codetour-agent-management";
 import { COMMIT_SHA } from "../core/codeProvenance";
 import { comparisonUnavailable } from "../core/stepContextDiff";
 import { regularFileAtCommit, snapshotContent } from "./stepContext";
@@ -219,7 +219,10 @@ export function materialiseStepDiff(
     // and stays an unavailable comparison rather than an absent side.
     const basePresent = regularFileAtCommit(root, comparison.baseRef, base);
     const arrivalPresent = regularFileAtCommit(root, comparison.ref, arrival);
-    if (comparison.baseFile !== comparison.file && !basePresent) {
+    // A rename is decided in the canonical form of the declared paths: two
+    // spellings of one path (a Windows-authored separator spelling) must not
+    // refuse the comparison as a base file its commit does not hold.
+    if (!sameComparisonPath(comparison.baseFile, comparison.file) && !basePresent) {
       throw new Error("the declared base file " + comparison.baseFile +
         " is not in " + comparison.baseRef + ".");
     }
