@@ -54,14 +54,35 @@ export interface Host {
    * test that wants to say "one block per Step" must still be able to.
    */
   follows: acp.ToolCall[];
+  /**
+   * Every command list the façade pushed, in arrival order, as the
+   * `available_commands_update` that carried it.
+   *
+   * Collected on its own, never counted as a block: a command list is what the
+   * Host offers the reader to type, not something the reader reads.
+   */
+  commandUpdates: acp.AvailableCommand[][];
+  /**
+   * Every option set the façade pushed, in arrival order, as the
+   * `config_option_update` that carried it.
+   *
+   * Collected on its own: a selector refresh is what the Host's controls show,
+   * not something the reader reads, but it is recorded in `order` so a test can
+   * assert where a refresh landed among the blocks and locations.
+   */
+  configUpdates: acp.SessionConfigOption[][];
   /** What reached the panel, block or follow, in the order a reader scrolls it. */
-  order: Array<"block" | "follow">;
+  order: Array<"block" | "follow" | "config">;
   /** Every client-side method the façade asked this Host to serve. */
   asked: string[];
   /** Waits until at least `count` blocks have arrived, or the test times out. */
   waitForBlocks(count: number): Promise<void>;
   /** Waits until at least `count` follow locations have arrived. */
   waitForFollows(count: number): Promise<void>;
+  /** Waits until at least `count` command lists have arrived. */
+  waitForCommandUpdates(count: number): Promise<void>;
+  /** Waits until at least `count` option sets have arrived. */
+  waitForConfigUpdates(count: number): Promise<void>;
   /**
    * Waits until the façade has had its turn. A block is written after the
    * reply that confirmed the change, so "nothing more arrived" is only true
@@ -74,7 +95,9 @@ export interface Host {
 export function connect(options: CodeTourAcpAgentOptions = {}): Host {
   const blocks: string[] = [];
   const follows: acp.ToolCall[] = [];
-  const order: Array<"block" | "follow"> = [];
+  const commandUpdates: acp.AvailableCommand[][] = [];
+  const configUpdates: acp.SessionConfigOption[][] = [];
+  const order: Array<"block" | "follow" | "config"> = [];
   const asked: string[] = [];
   const waiters: Array<() => void> = [];
   const record = (method: string) => () => {
@@ -102,6 +125,20 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
         order.push("follow");
         for (const waiter of waiters.splice(0)) waiter();
       }
+      // A pushed command list replaces the one the Host holds: it is collected
+      // as the notification it is, never read as panel content.
+      if (update.sessionUpdate === "available_commands_update") {
+        commandUpdates.push(update.availableCommands);
+        for (const waiter of waiters.splice(0)) waiter();
+      }
+      // A pushed option set refreshes the Host's selectors: collected as the
+      // notification it is, and placed in the panel's order so a test can see
+      // where the refresh landed among blocks and locations.
+      if (update.sessionUpdate === "config_option_update") {
+        configUpdates.push(update.configOptions);
+        order.push("config");
+        for (const waiter of waiters.splice(0)) waiter();
+      }
     })
     .connect(createCodeTourAcpAgent(options));
   const waitForBlocks = async (count: number): Promise<void> => {
@@ -114,13 +151,36 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
       await new Promise<void>(resolve => waiters.push(resolve));
     }
   };
+  const waitForCommandUpdates = async (count: number): Promise<void> => {
+    while (commandUpdates.length < count) {
+      await new Promise<void>(resolve => waiters.push(resolve));
+    }
+  };
+  const waitForConfigUpdates = async (count: number): Promise<void> => {
+    while (configUpdates.length < count) {
+      await new Promise<void>(resolve => waiters.push(resolve));
+    }
+  };
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 3; turn++) {
       await new Promise<void>(resolve => setImmediate(resolve));
     }
     await new Promise<void>(resolve => setTimeout(resolve, 20));
   };
-  return { connection, blocks, follows, order, asked, waitForBlocks, waitForFollows, settle };
+  return {
+    connection,
+    blocks,
+    follows,
+    commandUpdates,
+    configUpdates,
+    order,
+    asked,
+    waitForBlocks,
+    waitForFollows,
+    waitForCommandUpdates,
+    waitForConfigUpdates,
+    settle
+  };
 }
 
 /** The handshake a Host performs before it can open a session. */
