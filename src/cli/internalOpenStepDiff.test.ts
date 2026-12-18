@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadTour } from "../store/tourSchema";
-import { canonicalWorkspacePath } from "../core/workspacePath";
+import { canonicalPathInside } from "../test/canonicalPaths";
 import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
 import { stepDiffSnapshotDirectory } from "./stepDiffSnapshots";
 import { ZED_UNAVAILABLE_MESSAGE } from "./openStepDiff";
@@ -94,9 +94,7 @@ test("the command opens the native diff on the Tour's two commits, at the Step's
     // temporary directory, a Windows short name or a case difference would
     // otherwise fake a mismatch (ticket #448).
     assert.ok(
-      canonicalWorkspacePath(basePath).startsWith(
-        canonicalWorkspacePath(stepDiffSnapshotDirectory(root)) + path.sep
-      ),
+      canonicalPathInside(basePath, stepDiffSnapshotDirectory(root)),
       `Expected the snapshot under the Git directory in: ${basePath}`
     );
     assert.equal(
@@ -155,9 +153,7 @@ test("the two-argument command the block prints opens the diff from the workspac
       "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
     );
     assert.ok(
-      canonicalWorkspacePath(basePath).startsWith(
-        canonicalWorkspacePath(stepDiffSnapshotDirectory(root)) + path.sep
-      ),
+      canonicalPathInside(basePath, stepDiffSnapshotDirectory(root)),
       `Expected the mirror under the workspace's Git directory in: ${basePath}`
     );
   } finally {
