@@ -162,6 +162,10 @@ _Avoid_: ACP Session, panel session, chat session
 The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised under the workspace's own Git directory in a mirror of the relative path — every opening compares the bytes on disk to the commit's and restores them if they changed, the read-only permission being an extra protection rather than a claim that a buffer cannot be modified — and a click opens the arrival side through the editor's `zed://file` URL because no click can launch a native diff (ADR 0048).
 _Avoid_: PR link, diff button, GitHub link, compare link
 
+**Host file URL**:
+The target a click opens a workspace file with on a Host: the literal `zed://file` prefix the Host's open listener strips, then the absolute path in URL-path form, percent-encoded segment by segment, with a declared line position travelling as the `:line` suffix the Host contract parses out of every path it opens — built by the one conversion of `src/cli/hostFileUrl.ts` (measured against Zed's `open_listener.rs` and `paths.rs`) for the Step Diff Link's snapshot target and the ACP Playback Surface's resolved code links alike, and decoded independently by the test simulator `src/test/hostFileUrl.ts` (ADR 0045, ADR 0048).
+_Avoid_: file URL, zed link, deep link
+
 ### Distribution
 
 **Host**:
