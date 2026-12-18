@@ -59,6 +59,8 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0050 | — | [Follow a change of Step with one location the Host's editor can open](0050-follow-a-step-change-with-one-location-the-host-can-open.md) |
 | 0052 | — | [Record the end-to-end verification of the corrected Zed path](0052-record-the-end-to-end-verification-of-the-corrected-zed-path.md) — numbering note inside: `integration/428-poc-zed` already uses 0052; the merge must renumber one side |
 
+Retired after 0.2.0 — **0051**, *Let the Host choose the Agent Profile that answers*: removed by spec #446, ticket #447 (ADR 0046's two selectors replaced the Host-chosen agent). The file is deleted and, per the rule above, the number stays a gap; this note is its marker in the index, the table below staying scoped to pre-0.2.0 former numbers.
+
 ## Retired former numbers
 
 These records no longer exist; their decisions were superseded or removed with the feature they governed.
