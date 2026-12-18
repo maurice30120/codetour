@@ -18,6 +18,22 @@ const TINY_PNG = Buffer.from(
 
 const FLOWCHART = ["flowchart TD", "    Client --> Gateway", "    Gateway --> Service"].join("\n");
 
+/** Twelve lines, so the twelfth is a position a link can declare. */
+const GATEWAY = [
+  "const alpha = 1;",
+  "const beta = 2;",
+  "const gamma = 3;",
+  "const delta = 4;",
+  "const epsilon = 5;",
+  "const zeta = 6;",
+  "const eta = 7;",
+  "const theta = 8;",
+  "const iota = 9;",
+  "const kappa = 10;",
+  "const lambda = 11;",
+  "export const gateway = \"hop\";"
+].join("\n");
+
 const DESCRIPTION = [
   "The request flows through three layers:",
   "",
@@ -43,11 +59,13 @@ const ARCHITECTURE: CodeTour = {
   ]
 };
 
-/** A real workspace holding the image `DESCRIPTION` references. */
+/** A real workspace holding the image and the code file `DESCRIPTION` references. */
 function workspace(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "codetour-step-block-"));
   mkdirSync(path.join(root, "images"));
   writeFileSync(path.join(root, "images", "tiny.png"), TINY_PNG);
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "gateway.ts"), GATEWAY);
   return root;
 }
 
@@ -85,10 +103,10 @@ test("the empty-workspace block names every Tour location and the generation pat
 
 /**
  * The block a Step change writes into the panel. The reader learns where they
- * are and what the Step says in one read, with nothing to ask for and nothing
- * to click: one heading carrying the position and the title, then the
- * description as the author wrote it, because this Host draws the diagrams
- * itself, then a rule that ends the block.
+ * are and what the Step says in one read, with nothing to ask for: one heading
+ * carrying the position and the title, then the description — the Mermaid
+ * fence left for this Host to draw, the code links resolved into the Host
+ * file URLs a click can open — then a rule that ends the block.
  */
 test("a Step Block reads as one heading carrying its position and title, its description, then a rule", async () => {
   const root = workspace();
@@ -120,15 +138,32 @@ test("a Step Block reads as one heading carrying its position and title, its des
     );
 
     // The description is the author's, not a rendering of it: the Mermaid fence
-    // is left for the Host to draw, and the code link is left as written.
+    // is left for the Host to draw.
     assert.ok(
       block.includes("```mermaid\n" + FLOWCHART + "\n```"),
       `Expected the author's fenced source in:\n${block}`
     );
     assert.ok(!block.includes("data:image/svg+xml"), "the Host draws the diagram itself");
-    assert.ok(
-      block.includes("[the gateway](src/gateway.ts#L12)"),
-      "the author's code link reaches the panel as written"
+
+    // The code link is resolved before emission into the Host file URL of the
+    // file it names, its declared position in the Host contract's own form,
+    // read back the way the Host's open listener decodes it (ticket #448).
+    const open = block.indexOf("[the gateway](");
+    assert.ok(open >= 0, `Expected the code link in:\n${block}`);
+    const target = block.slice(open + "[the gateway](".length, block.indexOf(")", open));
+    assert.ok(target.startsWith("zed://file"), `Expected a Host file URL in:\n${block}`);
+    assert.ok(target.endsWith(":12"), `Expected the declared position in: ${target}`);
+    const decoded = parseHostFileUrl(target, localHostPathStyle());
+    const gatewayFile = decoded.slice(0, -":12".length);
+    assert.equal(
+      readFileSync(gatewayFile, "utf8"),
+      GATEWAY,
+      "the click opens the file the author named"
+    );
+    assert.equal(
+      readFileSync(gatewayFile, "utf8").split("\n")[11],
+      "export const gateway = \"hop\";",
+      "the click opens it at the declared line"
     );
 
     // A local image no Host could read for itself is still resolved here.
@@ -137,8 +172,12 @@ test("a Step Block reads as one heading carrying its position and title, its des
       `Expected the local image resolved against the workspace in:\n${block}`
     );
 
-    // Nothing of the machine, the moment or the reader enters the block.
-    assert.ok(!block.includes(root), "the workspace path never reaches the panel");
+    // Nothing of the moment or the reader enters the block; the workspace path
+    // appears only inside the Host file URLs of the workspace's own files.
+    assert.ok(
+      !block.replace(/zed:\/\/file[^)\s]*/g, "").includes(root),
+      "the workspace path appears only inside resolved Host file URLs"
+    );
     assert.equal(await stepBlock(root, ARCHITECTURE, 1), block, "the same Step reads the same block");
   } finally {
     rmSync(root, { recursive: true, force: true });
