@@ -28,6 +28,7 @@ import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf, type AgentProfileState } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
+import type { InternalOpenStepDiffDeps } from "../internalOpenStepDiff";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import {
@@ -37,7 +38,13 @@ import {
   stepBlockWithDiffLink,
   tourBoundaryBlock
 } from "./block";
-import { emitAvailableCommands, localCommandOf, navigationCommands, type LocalCommand } from "./commands";
+import {
+  emitAvailableCommands,
+  localCommandOf,
+  localCommands,
+  runDiffCommand,
+  type NavigationCommand
+} from "./commands";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
   AGENT_CONFIG_ID,
@@ -175,6 +182,14 @@ export interface CodeTourAcpAgentOptions {
    * and answers nothing: a CodeTour that converses is ticket #434's.
    */
   readonly conversation?: StepConversation;
+  /**
+   * The launcher that opens a Step's native diff for the `/diff` command: the
+   * editor probe and the execution seam, mirroring the terminal command's
+   * (ADR 0048). Absent, the real probe and executor run; a Host or a test
+   * injects them and reads the argv a real launch would run, so only the
+   * executor ever touches a process.
+   */
+  readonly stepDiffLauncher?: InternalOpenStepDiffDeps;
 }
 
 /**
@@ -217,12 +232,13 @@ export function createCodeTourAcpAgent(
       purgeSnapshotsQuietly(workspace);
       const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
       sessions.set(session.id, session);
-      // The panel's own navigation commands are announced as soon as the
-      // session exists, ahead of any content, so the reader can walk the Tour
-      // without reopening the Step selector (#442). The push replaces the list
-      // the Host holds, so it is announced once per session, on every session —
-      // a workspace with no Tour still answers the command with an explanation.
-      const commands = navigationCommands();
+      // The panel's own local commands are announced as soon as the session
+      // exists, ahead of any content, in one list: /next and /prev walk the
+      // Tour without reopening the Step selector (#442), /diff opens the
+      // current Step's native diff (#443). The push replaces the list the Host
+      // holds, so it is announced once per session, on every session — a
+      // workspace with no Tour still answers each command with an explanation.
+      const commands = localCommands();
       void queueBlock(session.id, () =>
         emitAvailableCommands(context.client, session.id, commands)
       );
@@ -256,7 +272,8 @@ export function createCodeTourAcpAgent(
       // they are on without moving, typing or asking anything (spec #428, user
       // story 3). It leaves through the same queue and the same write as a
       // change, Step Diff Link included — and it writes no follow location,
-      // because opening a session moves no editor (ticket #437).
+      // because opening a session moves no editor (ticket #437). The local
+      // commands were announced above, ahead of any content, in the same queue.
       const opening = session.selection;
       if (opening && opening.tour.steps[opening.stepIndex]) {
         void queueBlock(session.id, () => emitStepBlock(context.client, session, opening));
@@ -327,10 +344,31 @@ export function createCodeTourAcpAgent(
       // A local command is the façade's own work and is answered before any
       // conversation is consulted: walking the Tour this way costs no model
       // call, exactly like a walk driven by the Step selector (ADR 0047,
-      // ticket #442). Anything that is not the exact command text below is an
-      // ordinary question and keeps flowing to the agent the reader chose.
+      // tickets #442 and #443). Anything that is not the exact command text
+      // below is an ordinary question and keeps flowing to the agent the
+      // reader chose.
       const command = localCommandOf(text);
+      if (command === "diff") {
+        // The selection confirmed at request time, captured before any await:
+        // the diff opens what the reader was reading when they typed the
+        // command, even if the selection moves while the launch runs (spec
+        // #439, ticket #443). Handled through the same queue as every block:
+        // no conversation, no model call, and the session stays open whatever
+        // the outcome — the command writes its confirmation or its explanation.
+        const selection = session.selection;
+        void queueBlock(session.id, () =>
+          runDiffCommand({
+            client: context.client,
+            sessionId: session.id,
+            workspace: session.workspace,
+            selection,
+            launcher: options.stepDiffLauncher
+          })
+        );
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
       if (command) {
+        // /next and /prev: the same move the Step selector takes (#442).
         await runLocalCommand(context.client, session, command, options.conversation, queueBlock);
         return { stopReason: "end_turn" } as acp.PromptResponse;
       }
@@ -483,7 +521,7 @@ async function emitStepChange(
 async function runLocalCommand(
   client: acp.AgentContext,
   session: TourSession,
-  command: LocalCommand,
+  command: NavigationCommand,
   conversation: StepConversation | undefined,
   queueBlock: ReturnType<typeof blockQueue>
 ): Promise<void> {

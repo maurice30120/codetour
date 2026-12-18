@@ -1,6 +1,6 @@
 # Materialise a Step's comparison under the workspace's Git directory, and open it with the one launch a reader can reach
 
-Status: accepted (spec #428)
+Status: accepted (spec #428) · Amended by: ADR 0053 (the `/diff` command opens the native diff from the panel; the internal command leaves the block's visible text)
 
 A Step that comments a change opens with a Step Diff Link: it names the file and the two commits the Tour compares, and it opens the comparison the Tour declares — never the moving worktree. Two decisions make that possible, and one measurement decides how far the link can go.
 
