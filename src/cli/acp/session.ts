@@ -126,6 +126,55 @@ export function stepLabel(
 }
 
 /**
+ * The segments of a Tour's identity that a label can name: the path of its
+ * file URL, decoded, so a workspace path with spaces reads as itself.
+ */
+function identitySegments(id: string): string[] {
+  return id
+    .replace(/^file:\/\//, "")
+    .split("/")
+    .filter(segment => segment.length > 0)
+    .map(segment => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    });
+}
+
+/**
+ * The label the Tour selector shows for one Tour (spec #439, user story 12).
+ *
+ * A title only one Tour carries is the label alone, as ADR 0046 recorded. Two
+ * Tours may share a title, and a selector that showed both as the same word
+ * would give the reader no way to choose between them, so a colliding title
+ * carries the shortest trailing run of its identity's path segments that no
+ * other Tour sharing the title has: the file name when the names differ, more
+ * of the path when they do not. The addition is derived from the identity
+ * alone, so it is stable across sessions, and a unique title's label never
+ * changes. The value stays the identity itself, so choosing a Tour and keying
+ * its reading's marks are untouched.
+ */
+export function tourLabel(tours: readonly CodeTour[], tour: CodeTour): string {
+  const sharing = tours.filter(candidate => candidate.title === tour.title);
+  if (sharing.length < 2) return tour.title;
+  const mine = identitySegments(tour.id);
+  let length = 1;
+  while (
+    length < mine.length &&
+    sharing.some(
+      candidate =>
+        candidate.id !== tour.id &&
+        identitySegments(candidate.id).slice(-length).join("/") === mine.slice(-length).join("/")
+    )
+  ) {
+    length += 1;
+  }
+  return tour.title + " — " + mine.slice(-length).join("/");
+}
+
+/**
  * What one Agent Profile's availability is called in a Host's selector.
  *
  * A Host shows one label per value, so the state the Agent Probe established is
@@ -215,7 +264,10 @@ export function sessionConfigOptions(
       // The Tour's identity, not its title: two Tours may share a title, and a
       // title may be renamed between two sessions.
       currentValue: selection.tour.id,
-      options: session.tours.map(tour => ({ value: tour.id, name: tour.title }))
+      // The label is the title, told apart from a same-title Tour by the
+      // shortest part of the identity that distinguishes it (spec #439, user
+      // story 12); a unique title stays the label alone.
+      options: session.tours.map(tour => ({ value: tour.id, name: tourLabel(session.tours, tour) }))
     },
     {
       id: STEP_CONFIG_ID,

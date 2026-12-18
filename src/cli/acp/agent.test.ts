@@ -609,7 +609,7 @@ test(
   { timeout: 30_000 },
   async () => {
     // Same title, different Step counts, so a label says which Tour's list the
-    // Host is showing; the Tour selector still offers both as "Shared".
+    // Host is showing; the Tour selector tells the two apart by their files.
     const root = workspace({
       "alpha.tour": {
         title: "Shared",
@@ -631,21 +631,20 @@ test(
     try {
       const session = await openSession(host, root);
       const tourOption = session.configOptions![0];
-      assert.deepEqual(
-        optionsOf(tourOption).map(option => option.name),
-        ["Shared", "Shared"],
-        "both Tours offer the same title"
-      );
       // The Tours are told apart by their identity — the file URL — never by
-      // their title. Discovery sorts by title, so which of the two opens first
-      // is read from the wire rather than assumed.
-      const valueOf = (file: string) => {
-        const offered = optionsOf(tourOption).find(option => option.value.endsWith(file));
-        assert.ok(offered, `the Tour selector offers ${file}`);
-        return offered.value;
+      // their title: the selector labels the shared title with the file each
+      // identity names (spec #439, user story 12). Discovery sorts by title,
+      // so which of the two opens first is read from the wire rather than
+      // assumed.
+      const offered = (file: string) => {
+        const option = optionsOf(tourOption).find(candidate => candidate.value.endsWith(file));
+        assert.ok(option, `the Tour selector offers ${file}`);
+        return option;
       };
-      const alpha = valueOf("alpha.tour");
-      const beta = valueOf("beta.tour");
+      assert.equal(offered("alpha.tour").name, "Shared — alpha.tour");
+      assert.equal(offered("beta.tour").name, "Shared — beta.tour");
+      const alpha = offered("alpha.tour").value;
+      const beta = offered("beta.tour").value;
       const openedOnAlpha = currentValueOf(tourOption) === alpha;
       const select = (configId: string, value: string) =>
         host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
@@ -709,6 +708,116 @@ test(
         "one Block per move between the two Tours, and no duplicate"
       );
       assert.deepEqual(host.asked, [], "marking a Step asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * Spec #439, user story 12: two Tours may carry the same title, and the Tour
+ * selector must still tell them apart — a selector that offered both as the
+ * same word would give the reader no way to choose between them. A title only
+ * one Tour carries stays the label alone; a colliding title carries the
+ * shortest trailing part of the Tour's identity — its file URL — that no other
+ * Tour sharing the title has.
+ */
+test(
+  "two Tours sharing a title are distinguishable in the Tour selector, and a unique title keeps its label",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({
+      "alpha.tour": {
+        title: "Shared",
+        steps: [{ title: "Alpha one", description: "First of alpha." }]
+      },
+      "beta.tour": {
+        title: "Shared",
+        steps: [{ title: "Beta one", description: "First of beta." }]
+      },
+      "unique.tour": {
+        title: "Unique",
+        steps: [{ title: "Only one", description: "The only Unique." }]
+      }
+    });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const offered = optionsOf(session.configOptions![0]);
+
+      // A title only one Tour carries is the label alone, as ADR 0046 recorded.
+      const unique = offered.find(option => option.value.endsWith("unique.tour"));
+      assert.ok(unique, "the Tour selector offers unique.tour");
+      assert.equal(unique.name, "Unique", "a unique title keeps its label alone");
+
+      // The colliding title carries the file name that tells the two apart,
+      // read from the wire because discovery's order between equal titles is
+      // not assumed.
+      const labelOf = (file: string) => {
+        const option = offered.find(candidate => candidate.value.endsWith(file));
+        assert.ok(option, `the Tour selector offers ${file}`);
+        return option.name;
+      };
+      assert.equal(labelOf("alpha.tour"), "Shared — alpha.tour");
+      assert.equal(labelOf("beta.tour"), "Shared — beta.tour");
+      assert.notEqual(
+        labelOf("alpha.tour"),
+        labelOf("beta.tour"),
+        "the two Shared Tours read as two different choices"
+      );
+
+      // The values are still the Tours' identities, so choosing either one
+      // still selects exactly that Tour and its own Steps.
+      const alpha = offered.find(option => option.value.endsWith("alpha.tour"))!;
+      const chosen = await host.connection.agent.request(
+        acp.methods.agent.session.setConfigOption,
+        { sessionId: session.sessionId, configId: "tour", value: alpha.value }
+      );
+      assert.equal(currentValueOf(chosen.configOptions[0]), alpha.value);
+      assert.deepEqual(
+        optionsOf(chosen.configOptions[1]).map(option => option.name),
+        ["▶ 1/1 — Alpha one"],
+        "the chosen Tour's own Steps follow its identity, not its title"
+      );
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * The disambiguator escalates only as far as the collision reaches: two Tours
+ * that share a title and a file name, discovered in different directories,
+ * are told apart by more of their identity's path.
+ */
+test(
+  "two Tours sharing a title and a file name are told apart by more of their path",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({});
+    // The same file name in two discovered directories, both titled Shared.
+    mkdirSync(path.join(root, ".github", "tours"), { recursive: true });
+    const tour = (step: string) =>
+      JSON.stringify({ title: "Shared", steps: [{ title: step, description: step + "." }] });
+    writeFileSync(path.join(root, ".tours", "shared.tour"), tour("In tours"));
+    writeFileSync(path.join(root, ".github", "tours", "shared.tour"), tour("In github"));
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const offered = optionsOf(session.configOptions![0]);
+      const labelOf = (suffix: string) => {
+        const option = offered.find(candidate => candidate.value.endsWith(suffix));
+        assert.ok(option, `the Tour selector offers a Tour ending in ${suffix}`);
+        return option.name;
+      };
+      // The file name alone collides, so one more segment of the identity
+      // tells the two apart.
+      assert.equal(labelOf(".tours/shared.tour"), "Shared — .tours/shared.tour");
+      assert.equal(labelOf(".github/tours/shared.tour"), "Shared — tours/shared.tour");
+      assert.deepEqual(host.asked, []);
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
