@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
+import { canonicalWorkspacePath } from "../../core/workspacePath";
 import type { CodeTour } from "../../store";
+import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
 import { emptyWorkspaceBlock, stepBlock, stepBlockWithDiffLink } from "./block";
 import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
 
@@ -243,16 +245,21 @@ test("a Step that comments a change opens with a link naming the file and both c
       `Expected the Step Diff Link to head the block in:\n${block}`
     );
 
-    // It is a real link, addressed at the arrival snapshot the Tour declares.
+    // It is a real link, addressed at the arrival snapshot the Tour declares,
+    // read back the way the Host's open listener decodes it (ticket #448):
+    // the literal prefix stripped, the remainder percent-decoded, one leading
+    // slash dropped before an absolute Windows path.
     const target = lines[0].slice(lines[0].indexOf("](") + 2, -1);
-    assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
-    const arrivalPath = target.slice("zed://file".length);
+    const arrivalPath = parseHostFileUrl(target, localHostPathStyle());
     // The mirror this pair of commits derives, on its arrival side: a link
     // that opened another pair, or the base side, would hand the reader a
-    // version of the file the Step never comments.
+    // version of the file the Step never comments. The decoded path is in
+    // URL-path form on every platform, so the tail compares with its
+    // separators normalised; a short name or a case difference can only ever
+    // sit in the root, which this tail does not contain.
     assert.ok(
       arrivalPath.endsWith(
-        path.join(baseRef.slice(0, 7) + ".." + ref.slice(0, 7), "arrival", "src", "example.ts")
+        baseRef.slice(0, 7) + ".." + ref.slice(0, 7) + "/arrival/src/example.ts"
       ),
       `Expected this pair's arrival side in: ${arrivalPath}`
     );
@@ -303,11 +310,13 @@ test("a Step that comments a change opens with a link naming the file and both c
     // The command and the block agree about the pair compared (ADR 0048): the
     // link opens the arrival side of the mirror this pair of commits derives,
     // and the launch puts that very file on the right, at the Step's line.
-    // Both are read back by their physical path, because macOS reports this
-    // temporary directory as `/var/...` and Git as `/private/var/...`.
+    // Both are read in the one canonical form — the file system's own answer —
+    // because macOS reports this temporary directory as `/var/...` and Git as
+    // `/private/var/...`, and a Windows short name would spell it differently
+    // again.
     assert.equal(launched.length, 1, "the command the block prints launches one diff");
     const [ , , , baseArgument, arrivalArgument ] = launched[0];
-    const physicalArrival = realpathSync(arrivalPath);
+    const physicalArrival = canonicalWorkspacePath(arrivalPath);
     assert.equal(
       arrivalArgument,
       physicalArrival + ":3",
@@ -476,23 +485,25 @@ test("a creation or a deletion names its empty side in the link", async () => {
     };
 
     // A creation: the base side is empty and named, and the click opens the
-    // arrival side — the file the Step comments.
+    // arrival side — the file the Step comments. The target is read back the
+    // way the Host's open listener decodes it (ticket #448), so the decoded
+    // path is in URL-path form on every platform.
     const creation = (await stepBlockWithDiffLink(root, tour, 0)).split("\n")[0];
     assert.match(creation, / — created in the arrival commit\]\(zed:\/\/file/);
-    const createdTarget = creation.slice(creation.indexOf("](") + 2, -1).slice("zed://file".length);
-    assert.ok(createdTarget.endsWith(path.join("arrival", "src", "created.ts")));
+    const createdTarget = parseHostFileUrl(creation.slice(creation.indexOf("](") + 2, -1), localHostPathStyle());
+    assert.ok(createdTarget.endsWith("arrival/src/created.ts"));
     assert.equal(readFileSync(createdTarget, "utf8"), "export const created = true;\n");
-    const createdBase = createdTarget.replace(path.sep + "arrival" + path.sep, path.sep + "base" + path.sep);
+    const createdBase = createdTarget.replace("/arrival/", "/base/");
     assert.equal(readFileSync(createdBase, "utf8"), "", "the absent base side is an empty document");
 
     // A deletion: the arrival side is empty and named, and the click opens the
     // base side — the last version that existed, never a substitute.
     const deletion = (await stepBlockWithDiffLink(root, tour, 1)).split("\n")[0];
     assert.match(deletion, / — absent from the arrival commit\]\(zed:\/\/file/);
-    const deletedTarget = deletion.slice(deletion.indexOf("](") + 2, -1).slice("zed://file".length);
-    assert.ok(deletedTarget.endsWith(path.join("base", "src", "added.ts")));
+    const deletedTarget = parseHostFileUrl(deletion.slice(deletion.indexOf("](") + 2, -1), localHostPathStyle());
+    assert.ok(deletedTarget.endsWith("base/src/added.ts"));
     assert.equal(readFileSync(deletedTarget, "utf8"), "const gone = 1;\n");
-    const deletedArrival = deletedTarget.replace(path.sep + "base" + path.sep, path.sep + "arrival" + path.sep);
+    const deletedArrival = deletedTarget.replace("/base/", "/arrival/");
     assert.equal(readFileSync(deletedArrival, "utf8"), "", "the absent arrival side is an empty document");
   } finally {
     rmSync(root, { recursive: true, force: true });
