@@ -57,6 +57,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0048 | — | [Materialise a Step's comparison under the workspace's Git directory, and open it with the one launch a reader can reach](0048-materialise-a-steps-comparison-under-the-git-directory-and-open-it-with-a-command.md) |
 | 0049 | — | [Keep one conversation per Tour Step inside a Host Session that holds none](0049-keep-one-conversation-per-tour-step-inside-a-host-session-that-holds-none.md) |
 | 0050 | — | [Follow a change of Step with one location the Host's editor can open](0050-follow-a-step-change-with-one-location-the-host-can-open.md) |
+| 0052 | — | [Record the end-to-end verification of the corrected Zed path](0052-record-the-end-to-end-verification-of-the-corrected-zed-path.md) — numbering note inside: `integration/428-poc-zed` already uses 0052; the merge must renumber one side |
 
 ## Retired former numbers
 
