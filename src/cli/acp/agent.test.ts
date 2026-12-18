@@ -5,6 +5,7 @@ import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentProfileState } from "codetour-agent-management";
 import { ZED_UNAVAILABLE_MESSAGE } from "../openStepDiff";
 import { stepDiffSnapshotDirectory } from "../stepDiffSnapshots";
@@ -1293,7 +1294,7 @@ test(
       // and the internal command no longer appears in the visible text.
       const link = lines[3];
       assert.ok(
-        link.startsWith("[Step Diff Link — available version](zed://file/"),
+        link.startsWith("[Step Diff Link — available version](file://"),
         `Expected the available-version link in:\n${host.blocks[1]}`
       );
       assert.equal(
@@ -1307,8 +1308,8 @@ test(
       );
       // Its sides are the commits' snapshots, read back from the mirror.
       const target = link.slice(link.indexOf("](") + 2, -1);
-      assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
-      const arrivalPath = target.slice("zed://file".length);
+      assert.ok(target.startsWith("file://"), `Expected a file URL in: ${target}`);
+      const arrivalPath = fileURLToPath(target);
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
 
       // Closing the Tour deletes the two sides it materialised.
@@ -1375,7 +1376,7 @@ test(
         `Expected the comparison under the heading in:\n${host.blocks[0]}`
       );
       assert.ok(
-        lines[3].startsWith("[Step Diff Link — available version](zed://file/"),
+        lines[3].startsWith("[Step Diff Link — available version](file://"),
         `Expected the available-version link in:\n${host.blocks[0]}`
       );
       assert.equal(
