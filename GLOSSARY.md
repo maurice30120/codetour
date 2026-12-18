@@ -92,6 +92,18 @@ _Avoid_: Prototype, variant A
 A discussion with an agent about one Tour Step, grounded in its displayed code and explanation; each Tour Step has its own.
 _Avoid_: Tour chat, workspace chat
 
+**Step Context**:
+What a Tour Step Conversation's agent is given about its Tour Step when a session opens: the full description, the targeted code or diff with its Code Provenance, and the step's completed exchanges in order.
+_Avoid_: Prompt context, grounding
+
+**Context Window**:
+The bounded run of lines around a Tour Anchor that a Step Context carries when the whole file is longer; never smaller than the explicitly targeted code.
+_Avoid_: Excerpt, snippet
+
+**Code Provenance**:
+Which version of the code a reader displays and grounds the agent in: the current code, a Git snapshot at one commit, a comparison between two commits, embedded content, local changes, or unavailable code.
+_Avoid_: Source, origin, version label
+
 **Forbidden tool**:
 A tool call a Tour Step Conversation's agent is never allowed to run — one that writes, deletes, moves or executes; the reader is told when one runs anyway.
 _Avoid_: Disallowed tool, unsafe tool
@@ -134,10 +146,26 @@ _Avoid_: Auto model, hidden model
 The one bounded handshake that turns an Agent Profile's unknown or unverified availability into a state the reader can act on, without asking a question.
 _Avoid_: Health check, ping, preflight
 
+**Agent Controller**:
+The one object a Playback Surface owns to select, probe, launch and release the Agent Profiles that answer its Tour Step Conversations — the selection rules, the Agent Probe and its refresh, the confirmed Effective Agent and Effective Model, the reader's model memory, and the connection plan the host presents — with one instance per reader and never a singleton.
+_Avoid_: Conversation controller, agent manager, agent stack
+
+**ACP Session**:
+One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash or a change of agent releases the session with its process.
+_Avoid_: Chat session, Step Chat session, ACP connection
+
+**Host Session**:
+The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named, the Tour and Tour Step currently selected, and the Agent Profile that answers its questions, which the reader chooses from the panel itself; it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042, ADR 0051).
+_Avoid_: ACP Session, panel session, chat session
+
+**Step Diff Link**:
+The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised read-only under the workspace's Git directory in a mirror of the relative path, and a click opens the arrival side through the editor's `zed://file` URL because no click can launch a native diff (ADR 0048).
+_Avoid_: PR link, diff button, GitHub link, compare link
+
 ### Distribution
 
 **Host**:
-A tool that receives a CodeTour integration: VS Code receives the extension, GitHub Copilot CLI and Pi receive the Agent Plugin.
+A tool that receives a CodeTour integration: VS Code receives the extension, GitHub Copilot CLI and Pi receive the Agent Plugin, and Zed receives the ACP agent the CLI serves.
 _Avoid_: Agent (for the install target), target, platform
 
 **Installer**:

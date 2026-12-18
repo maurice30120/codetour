@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import * as path from "node:path";
 import { findLocalImageReferences, imageMimeType } from "codetour-description-renderer";
+import { messageOf } from "codetour-agent-management";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
@@ -40,8 +41,7 @@ export async function readTourImages(
   } catch (error) {
     return {
       images,
-      problems: ["cannot read workspace root: " +
-        (error instanceof Error ? error.message : String(error))]
+      problems: ["cannot read workspace root: " + messageOf(error)]
     };
   }
 
@@ -62,8 +62,7 @@ export async function readTourImages(
       bytes = await readFile(image);
     } catch (error) {
       if (options.missingIsProblem) {
-        problems.push("cannot read " + imagePath + ": " +
-          (error instanceof Error ? error.message : String(error)));
+        problems.push("cannot read " + imagePath + ": " + messageOf(error));
       }
       continue;
     }

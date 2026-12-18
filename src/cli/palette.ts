@@ -25,5 +25,8 @@ export const palette = {
   diffAddedBackground: "#20303b",
   diffRemoved: "#e26a75",
   diffRemovedBackground: "#37222c",
-  diffHunk: "#82aaff"
+  diffHunk: "#82aaff",
+  // The line a Step anchors to: a warm surface the diff's teal and plum tints
+  // never produce, so an anchor cannot be read as a change (ticket #413).
+  anchorBackground: "#3d2f1e"
 } as const;

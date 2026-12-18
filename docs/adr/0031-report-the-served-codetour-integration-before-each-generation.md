@@ -37,7 +37,7 @@ per-`runId` trial record shows launcher, workspace, adapter origin, plugin
 version and launcher build, and the problems observed at launch time for
 every generation used in a comparison. A session that bypasses the wrapper
 creates no run state and therefore no record; it keeps its status from ADR
-0041: unguarded, without invented guarantees.
+0029: unguarded, without invented guarantees.
 
 **Consequences.** A later generation on an old, moved or duplicated
 integration is visible at first contact instead of being discovered in a

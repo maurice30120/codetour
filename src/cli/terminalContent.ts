@@ -6,6 +6,7 @@ import {
   renderMermaidDiagram
 } from "codetour-description-renderer";
 import type { DiagramFence } from "codetour-description-renderer";
+import { messageOf } from "codetour-agent-management";
 import { renderMarkdownToHtml } from "../player/markdown";
 import type { CodeTour, CodeTourStep } from "../store";
 import { readTourImages } from "./stepImages";
@@ -102,8 +103,7 @@ export async function renderTerminalDescription(
     try {
       await renderMermaidDiagram(fence.source, "dark");
     } catch (error) {
-      fail("Mermaid", "rasterization failed: " +
-        (error instanceof Error ? error.message : String(error)));
+      fail("Mermaid", "rasterization failed: " + messageOf(error));
     }
     const drawing = await renderDiagramText(fence.source);
     diagramBlocks.push(drawing
@@ -124,6 +124,6 @@ export async function renderTerminalDescription(
     return renderMarkdownToHtml(rendered);
   } catch (error) {
     if (error instanceof TerminalStepRenderError) throw error;
-    return fail("rich content", error instanceof Error ? error.message : String(error));
+    return fail("rich content", messageOf(error));
   }
 }

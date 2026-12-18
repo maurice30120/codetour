@@ -22,14 +22,21 @@ import {
   workspace
 } from "vscode";
 import { clearMermaidRenderCache } from "codetour-description-renderer";
+import { messageOf } from "codetour-agent-management";
 import { CONTENT_URI, SMALL_ICON_URL } from "../constants";
+import { classifyStepContextTarget, FILE_NOT_FOUND } from "../core/stepContextTarget";
+import { codeUnavailable, displayedCodeProvenance } from "../core/codeProvenance";
+import {
+  freezeTourRefs, pendingRefs, readingTourOf, resolveEditorTarget, tourWorkspaceState,
+  visibleDocument
+} from "./stepCode";
+import { resolveStepAnchor, stepSourceCode } from "../core/stepContextWindow";
 import { CodeTour, CodeTourStep, store } from "../store";
 import { initializeStorage } from "../store/storage";
 import {
   getActiveStepMarker,
   getActiveTourNumber,
   getFileUri,
-  getStepFileUri,
   getStepLabel,
   getTourTitle
 } from "../utils";
@@ -220,86 +227,97 @@ export function getNextTour(): CodeTour | undefined {
 }
 
 
-async function renderCurrentStep(forceCurrentFile = false) {
+async function renderCurrentStep() {
   const version = ++renderVersion;
   if (store.activeTour!.thread) {
     store.activeTour!.thread.dispose();
     store.activeTour!.thread = null;
   }
 
-  const currentTour = store.activeTour!.tour;
-  const currentStep = store.activeTour!.step;
+  const active = store.activeTour!;
+  const currentStep = active.step;
+  const step = active.tour.steps[currentStep];
+  if (!step) return;
 
-  const step = currentTour!.steps[currentStep];
-  if (!step) {
-    return;
-  }
-
-  const workspaceRoot = store.activeTour?.workspaceRoot;
-  let diff = forceCurrentFile ? undefined : await getStepDiff(step, currentTour, workspaceRoot);
-  let uri = diff?.modified || await getStepFileUri(
-    step, workspaceRoot, step.display === "diff" ? undefined : currentTour.ref
-  );
+  const workspaceRoot = active.workspaceRoot;
+  const frozen = active.frozenRefs ?? freezeTourRefs(active.tour, workspaceRoot);
+  const refs = pendingRefs(frozen) ? await frozen : frozen;
+  if (version !== renderVersion || !controller) return;
+  const tour = readingTourOf(active.tour, refs);
+  const resolution = await getStepDiff(step, tour, workspaceRoot);
+  let diff = resolution.kind === "diff" ? resolution.diff : undefined;
+  const file = resolution.kind === "none"
+    ? await resolveEditorTarget(step, workspaceRoot, refs)
+    : undefined;
+  if (version !== renderVersion || !controller) return;
+  let uri = diff?.modified ?? file?.uri ?? CONTENT_URI;
   let unavailableFile = false;
+  let sourceDiagnostic: string | undefined;
   let document: TextDocument | undefined;
-  let line = step.line
+  let anchorStartLine: number | undefined;
+  let anchorDiagnostic: string | undefined;
+  let line = step.line !== undefined
     ? step.line - 1
     : step.selection
     ? step.selection.end.line - 1
     : undefined;
 
-  // The existing fallback when a step's target cannot be opened: the reader
-  // is warned, the step stays readable and the tour continues.
-  const markUnavailableFile = () => {
+  const markUnavailableFile = (notice: string) => {
     unavailableFile = true;
+    sourceDiagnostic = notice;
     line = 0;
     uri = CONTENT_URI;
+    document = undefined;
     if (version === renderVersion) {
-      window.showWarningMessage(
-        `CodeTour: file unavailable: ${step.file || step.uri}. You can continue the tour.`
-      );
+      const message = notice === FILE_NOT_FOUND ? `file unavailable: ${step.file || step.uri} (${notice})` : notice;
+      void window.showWarningMessage(`CodeTour: ${message}. You can continue the tour.`);
     }
   };
-
-  if (step.display === "diff" && step.file) {
-    try {
-      document = await workspace.openTextDocument(uri);
-    } catch {
-      diff = undefined;
-      uri = await getStepFileUri(step, workspaceRoot);
-      try {
-        document = await workspace.openTextDocument(uri);
-      } catch {
-        markUnavailableFile();
-      }
-    }
-  }
-  if (version !== renderVersion || !store.activeTour || !controller) return;
-
-  if (step.file && !unavailableFile && line === undefined) {
-    const stepPattern = step.pattern || getActiveStepMarker();
-    if (stepPattern) {
-      try {
-        document = document || await workspace.openTextDocument(uri);
-        const match = document.getText().match(new RegExp(stepPattern, "m"));
-        if (match) {
-          line = document.positionAt(match.index!).line;
-        }
-      } catch (error) {
-        if (!isWebviewPlayback()) {
-          throw error;
-        }
-        if (version !== renderVersion || !store.activeTour) {
-          return;
-        }
-        // In webview mode a missing pattern host keeps the step readable in
-        // the panel instead of breaking the render.
-        markUnavailableFile();
-      }
-    }
+  if (resolution.kind === "unavailable") {
+    markUnavailableFile(`comparison unavailable: ${step.file} (${resolution.reason})`);
+  } else if (file?.target.diagnostic) {
+    markUnavailableFile(file.target.diagnostic);
   }
 
   const hasCodeAnchor = step.file !== undefined || step.uri !== undefined || step.contents !== undefined;
+  const marker = step.file && line === undefined && step.pattern === undefined
+    ? getActiveStepMarker()
+    : undefined;
+  if (hasCodeAnchor && !unavailableFile && (diff || file?.uri)) {
+    try {
+      document = visibleDocument(uri);
+      if (!document?.isDirty) {
+        document = await workspace.openTextDocument(uri, { encoding: "utf8" });
+      }
+      if (version !== renderVersion) return;
+      const source = document.getText();
+      const target = classifyStepContextTarget(step, { read: () => source });
+      // The reader displays what the agent can receive: a target the shared
+      // classification refuses, or a Context Window the transport cannot
+      // carry, is reported instead of shown (#388, ADR 0043).
+      const code = target.kind === "code"
+        ? stepSourceCode({ path: step.file || step.uri, source: target.text ?? "", anchors: step })
+        : undefined;
+      const diagnostic = target.diagnostic
+        ?? (code?.kind === "too-large" ? code.diagnostic : undefined);
+      if (diagnostic) {
+        markUnavailableFile(diagnostic);
+        diff = undefined;
+      } else if (line !== undefined || step.pattern !== undefined || marker) {
+        const anchor = resolveStepAnchor(source, marker ? { pattern: marker } : step);
+        anchorStartLine = anchor.range && anchor.range.start - 1;
+        line = anchor.range && anchor.range.end - 1;
+        if (!marker && !diff) anchorDiagnostic = anchor.diagnostic;
+      }
+    } catch (error) {
+      if (version !== renderVersion) return;
+      markUnavailableFile(diff
+        ? `comparison unavailable: ${step.file} (${messageOf(error)})`
+        : FILE_NOT_FOUND);
+      diff = undefined;
+    }
+  }
+
   const hasSourceAnchor = line !== undefined && hasCodeAnchor && !unavailableFile;
   if (line === undefined) {
     // The step doesn't have a discoverable line number and so
@@ -319,9 +337,9 @@ async function renderCurrentStep(forceCurrentFile = false) {
     // to the 0-based positions that
     // VS Code's editor uses.
     selection = new Selection(
-      step.selection.start.line - 1,
+      anchorStartLine ?? step.selection.start.line - 1,
       step.selection.start.character - 1,
-      step.selection.end.line - 1,
+      line,
       step.selection.end.character - 1
     );
   } else {
@@ -335,7 +353,7 @@ async function renderCurrentStep(forceCurrentFile = false) {
   // only the description presentation differs. In webview mode, a step
   // without an anchorable document stays readable in the panel: nothing is
   // opened and no anchor marker is invented.
-  if (isWebviewPlayback() && !hasCodeAnchor && !unavailableFile) {
+  if (isWebviewPlayback() && (!hasCodeAnchor || unavailableFile)) {
     // Keep the reading panel as the only presentation of this step. No
     // anchorable document exists, so none is recorded: resuming reveals
     // the panel without ever trying to show a document.
@@ -344,28 +362,53 @@ async function renderCurrentStep(forceCurrentFile = false) {
   } else if (currentDiff) {
     try {
       await showDiff(currentDiff, range, selection, version);
-    } catch {
-      if (version === renderVersion) await renderCurrentStep(true);
-      return;
+    } catch (error) {
+      if (version !== renderVersion) return;
+      // The comparison could not be shown: the step stays readable, with no
+      // other version of the code substituted for the missing comparison.
+      markUnavailableFile(
+        `comparison unavailable: ${step.file || step.uri} (${messageOf(error)})`
+      );
+      currentDiff = undefined;
+      currentAnchor = undefined;
+      currentSelection = undefined;
     }
   } else {
     try {
       await showDocument(uri, range, selection, version);
     } catch (error) {
-      if (!isWebviewPlayback()) {
-        throw error;
-      }
       if (version !== renderVersion || !store.activeTour) {
         return;
       }
       // In webview mode a file that cannot be opened leaves the step
       // readable in the panel: no anchor is invented and the tour continues.
-      markUnavailableFile();
+      markUnavailableFile(FILE_NOT_FOUND);
       currentAnchor = undefined;
       currentSelection = undefined;
     }
   }
   if (version !== renderVersion || !store.activeTour) return;
+  const inaccessible = resolution.kind === "none"
+    ? (step.display === "diff" ? undefined : refs.unavailableRef)
+    : refs.unavailableBaseRef || refs.unavailableRef;
+  active.codeProvenance = unavailableFile
+    ? codeUnavailable(inaccessible)
+    : displayedCodeProvenance(tourWorkspaceState(workspaceRoot), {
+        comparison: diff ? { baseRef: tour.baseRef!, ref: tour.ref! } : undefined,
+        embedded: step.contents !== undefined,
+        snapshotRef: !diff && step.display !== "diff" && file?.uri?.scheme === "git"
+          ? refs.ref
+          : undefined,
+        refs
+      });
+  active.renderedSource = {
+    step: currentStep,
+    uri: unavailableFile ? undefined : file?.uri,
+    diagnostic: sourceDiagnostic
+  };
+  if (!unavailableFile && anchorDiagnostic) {
+    void window.showWarningMessage(`CodeTour: ${anchorDiagnostic}`);
+  }
 
   if (isWebviewPlayback()) {
     // The description lives only in the expanded view; code keeps its logo.
@@ -386,7 +429,7 @@ async function renderCurrentStep(forceCurrentFile = false) {
       workspace.getConfiguration("codetour", uri).get("commentPosition", "above") === "above"
     ) {
       document = document || await workspace.openTextDocument(uri);
-      const startLine = step.selection ? step.selection.start.line - 1 : line!;
+      const startLine = anchorStartLine ?? line;
       const commentLine = getCommentLineAbove(startLine, document);
       commentRange = new Range(commentLine, 0, commentLine, 0);
     }
@@ -445,6 +488,7 @@ async function presentCurrentStepInThread(
   if (currentTour.title) {
     const title = getTourTitle(currentTour);
     label += ` (${title})`;
+    if (store.activeTour!.codeProvenance) label += ` · ${store.activeTour!.codeProvenance}`;
   }
 
   const uri = currentAnchor!.uri;
@@ -456,7 +500,9 @@ async function presentCurrentStepInThread(
       ? CommentMode.Editing
       : CommentMode.Preview;
   let content = step.description;
+  const diagnostic = store.activeTour!.renderedSource?.diagnostic;
   if (mode === CommentMode.Preview) {
+    if (diagnostic) content += `\n\n${diagnostic}`;
     content = await renderPreviewDescription(content, undefined, {
       tour: currentTour,
       tours: store.activeTour!.tours,

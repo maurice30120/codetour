@@ -1,13 +1,14 @@
-import { execFileSync } from "node:child_process";
 import {
+  AGENT_CATALOGUE,
   agentCatalogueLabel,
-  catalogueProfiles,
-  commandExists,
-  type AcpAgentProfile
-} from "../agent/agentCatalogue";
-import { createFallbackStepChatResponder } from "../agent/fallbackStepChatAgent";
-import type { StepChatContext, StepChatResponder } from "../agent/stepChatContract";
-import type { CodeTour, CodeTourStep } from "../store";
+  createAgentController,
+  type AgentController,
+  type AgentProfile,
+  type StepChatContext
+} from "codetour-agent-management";
+import { comparisonPaths } from "../core/stepContextDiff";
+import { stepSourceCode } from "../core/stepContextWindow";
+import type { CodeTourStep } from "../store";
 import type { ReadonlyStepContext } from "./stepContext";
 
 /**
@@ -17,132 +18,119 @@ import type { ReadonlyStepContext } from "./stepContext";
 export const NO_AGENT_INSTALLED_MESSAGE =
   `No ACP agent is installed (${agentCatalogueLabel("sentence")}).`;
 
-export interface TerminalChatSession {
-  /**
-   * The first installed Agent Profile: only the preselection the panel names
-   * until a session handshake confirms the agent that really answers.
-   */
-  profile?: AcpAgentProfile;
-  /**
-   * The Tour Step Conversation responder: automatic failover until the reader
-   * chooses an installed Agent Profile.
-   */
-  responder?: StepChatResponder;
-  agentNames?: readonly string[];
-  selectAgent?(name: string): Promise<void>;
-  dispose(): Promise<void>;
-}
-
 /**
- * The terminal reader's Tour Step Conversation session. Only installed
- * candidates are tried, in rank order until a manual Agent Profile choice.
- * The reader starts a session when it opens the model picker or asks a question.
+ * A reading surface's Agent Controller, over the CLI's Agent Profiles: the one
+ * the terminal reader and the local web reader each hold, and the composition
+ * the VS Code panel is handed too (ADR 0044). It owns the probe, the selection
+ * and its fallback, the model memory and the ACP sessions of one reading; both
+ * CLI readers compose it here with the catalogue's profiles instead of keeping
+ * a composition of their own.
  */
-export function openTerminalChat(
+export function createReaderAgentController(
   root: string,
-  options: {
-    profiles?: AcpAgentProfile[];
-    exists?: (command: string) => boolean;
-    createResponder?: (profiles: AcpAgentProfile[]) => StepChatResponder;
-    env?: NodeJS.ProcessEnv;
-  } = {}
-): TerminalChatSession {
-  const env = options.env ?? process.env;
-  const exists = options.exists ?? commandExists;
-  const profiles = (options.profiles ?? configuredProfiles(root, env))
-    .filter(profile => exists(profile.entry.command));
-  if (!profiles.length) {
-    return { dispose: async () => undefined };
-  }
-  let chosen: AcpAgentProfile | undefined;
-  const responder = options.createResponder?.(profiles) ??
-    createFallbackStepChatResponder(() => chosen ? [chosen] : profiles);
-  return {
-    get profile() { return chosen ?? profiles[0]; },
-    responder,
-    agentNames: profiles.map(profile => profile.name),
-    async selectAgent(name) {
-      const profile = profiles.find(candidate => candidate.name === name);
-      if (!profile || profile === chosen) return;
-      chosen = profile;
-      await responder.dispose?.();
-    },
-    async dispose() {
-      await responder.dispose?.();
-    }
-  };
+  options: { profiles?: readonly AgentProfile[]; env?: NodeJS.ProcessEnv } = {}
+): AgentController {
+  return createAgentController({
+    workspaceRoot: root,
+    profiles: options.profiles ?? terminalAgentProfiles(options.env ?? process.env)
+  });
 }
 
 /**
- * `CODETOUR_ACP_COMMAND` (with `CODETOUR_ACP_ARGS`) runs one explicit ACP
- * command, as the tests and an advanced reader do; `CODETOUR_ACP_PROVIDER`
- * restricts the installed Agent Profiles by name. Otherwise every launchable
- * profile on PATH is a candidate, in the catalogue's rank order.
+ * The Agent Profiles the terminal reader operates on: the versioned catalogue,
+ * restricted by name under `CODETOUR_ACP_PROVIDER`, or replaced by the single
+ * explicit profile `CODETOUR_ACP_COMMAND` (with `CODETOUR_ACP_ARGS`) declares.
+ * The explicit options stay in front of the catalogue, exactly as before
+ * (ADR 0033): a reader who names an agent keeps it, whatever is installed.
  */
-function configuredProfiles(root: string, env: NodeJS.ProcessEnv): AcpAgentProfile[] {
+export function terminalAgentProfiles(
+  env: NodeJS.ProcessEnv = process.env
+): readonly AgentProfile[] {
   const command = env.CODETOUR_ACP_COMMAND?.trim();
   if (command) {
     return [{
       name: "custom",
-      entry: {
+      rank: 0,
+      entry: cwd => ({
         command,
         args: (env.CODETOUR_ACP_ARGS ?? "").split(" ").filter(Boolean),
-        cwd: root
-      }
+        cwd
+      })
     }];
   }
   const only = env.CODETOUR_ACP_PROVIDER?.trim().toLowerCase();
-  const profiles = catalogueProfiles(root);
-  if (!only) return profiles;
-  return profiles.filter(profile => profile.name.toLowerCase().includes(only));
+  if (!only) return AGENT_CATALOGUE;
+  return AGENT_CATALOGUE.filter(profile => profile.name.toLowerCase().includes(only));
 }
 
 /**
  * The Step context a question is grounded in: the code the reader sees, or
- * both snapshots of a diff Step. A target that cannot be read is reported as
+ * the comparison a diff Step displays. The displayed bytes and the sent
+ * bytes are one resolution — the diff the reader renders is the diff the
+ * agent receives — and a target that cannot be resolved is reported as
  * unavailable rather than replaced by another file.
  */
 export function buildStepChatContext(
-  tour: CodeTour,
   step: CodeTourStep,
-  context: ReadonlyStepContext,
-  readCommitFile: (ref: string, file: string) => string | undefined = () => undefined
+  context: ReadonlyStepContext
 ): StepChatContext {
   const description = step.description ?? "";
   const file = step.file || step.uri;
   if (context.kind === "code") {
-    return { available: true, path: file, code: context.text ?? "", description };
-  }
-  if (context.kind === "diff" && step.file && tour.baseRef && tour.ref) {
-    const basePath = step.baseFile || step.file;
-    const original = readCommitFile(tour.baseRef, basePath);
-    const modified = readCommitFile(tour.ref, step.file);
-    if (original !== undefined && modified !== undefined) {
+    // The window comes from the shared policy, built on the whole displayed
+    // source rather than on the reader's narrowed text, so the terminal and
+    // VS Code send byte-identical code for the same step (ADR 0043). A window
+    // the transport cannot carry is a diagnostic, never a cut-down file.
+    const source = context.source ?? context.text ?? "";
+    const code = stepSourceCode({ path: file, source, anchors: step });
+    if (code.kind === "too-large") {
       return {
-        available: true,
-        path: step.file,
-        diff: {
-          original: { path: basePath, ref: tour.baseRef, code: original },
-          modified: { path: step.file, ref: tour.ref, code: modified }
-        },
+        available: false,
+        ...(file ? { path: file } : {}),
+        diagnostic: code.diagnostic,
         description
       };
     }
+    return {
+      available: true,
+      path: file,
+      code: code.text,
+      description,
+      ...(code.diagnostic ? { diagnostic: code.diagnostic } : {})
+    };
   }
-  return { available: false, path: file, description };
-}
-
-/** Reads one file as it exists at a commit, or undefined when it cannot. */
-export function commitFileReader(root: string): (ref: string, file: string) => string | undefined {
-  return (ref, file) => {
-    if (!/^[a-f0-9]{40}$/.test(ref)) return undefined;
-    try {
-      return execFileSync("git", ["show", ref + ":" + file.replace(/\\/g, "/")], {
-        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-        maxBuffer: 20 * 1024 * 1024
-      });
-    } catch {
-      return undefined;
-    }
+  if (context.kind === "diff" && context.comparison) {
+    // The complete unified diff the reader displays, with the commits and
+    // paths it compares: one resolution feeds both the display and the
+    // agent, so the two can never drift (ADR 0043).
+    return {
+      available: true,
+      path: comparisonPaths(context.comparison),
+      diff: { text: context.text ?? "", ...context.comparison },
+      description
+    };
+  }
+  if (context.comparison) {
+    // A diff Step whose comparison could not be resolved: the agent learns
+    // which commits and paths are missing, and no other file stands in.
+    return {
+      available: false,
+      path: file,
+      description,
+      diagnostic: context.diagnostic,
+      comparison: context.comparison
+    };
+  }
+  // The shared classification decided this target cannot be displayed —
+  // binary, too large, absent, or an action only VS Code runs. The declared
+  // target, if any, is what the agent is told; no code is ever substituted,
+  // and a diagnostic travels exactly as the reader displays it.
+  const target = step.file || step.uri || step.directory;
+  return {
+    available: false,
+    ...(target ? { path: target } : {}),
+    ...(context.diagnostic ? { diagnostic: context.diagnostic } : {}),
+    description
   };
 }
+

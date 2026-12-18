@@ -19,6 +19,11 @@ export interface Ref {
 export interface RepositoryState {
   readonly HEAD: Ref | undefined;
   readonly refs: Ref[];
+  // The worktree's pending changes, as the Git extension caches them: a
+  // non-empty list of any kind is a local state Git cannot reproduce.
+  readonly workingTreeChanges?: readonly { readonly uri: vscode.Uri }[];
+  readonly indexChanges?: readonly { readonly uri: vscode.Uri }[];
+  readonly untrackedChanges?: readonly { readonly uri: vscode.Uri }[];
 }
 
 export interface Repository {

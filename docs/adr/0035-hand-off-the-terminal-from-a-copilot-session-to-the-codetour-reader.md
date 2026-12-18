@@ -18,11 +18,10 @@ reader could live inside the agent session.
 
 ## Evidence: the Copilot CLI exposes no interactive panel
 
-The CodeTour extension files the CLI installs for Copilot
-(`COPILOT_EXTENSION_FILES` in `src/cli/copilot-extension.generated.ts`) are
-`adapter.mjs`, `extension.mjs` and `run-log.mjs`. They declare a stdio MCP
-server (`codeTourMcpServer`), an agentStop hook and run-state bookkeeping;
-the sources contain no panel, canvas, tab or view surface the session could
+The CodeTour extension files the CLI installed for Copilot on that version
+were `adapter.mjs`, `extension.mjs` and `run-log.mjs`. They declared a stdio
+MCP server (`codeTourMcpServer`), an agentStop hook and run-state bookkeeping;
+the sources contained no panel, canvas, tab or view surface the session could
 hand over. Nothing named `panel`, `canvas`, `tab`, `view` (as a UI API) or
 `ui(` appears anywhere in them. The Copilot CLI's own Canvas and internal
 tabs are not declared to extensions and must not be presumed public API.
@@ -76,9 +75,9 @@ Copilot CLI 1.0.114, macOS, 20 November 2026:
 * **The CLI forks extensions with the RPC pipes on their stdio.**
   `copilot-sdk/docs/extensions.md`: "They run as separate Node.js processes
   that communicate with the CLI over JSON-RPC via stdio"; "Each extension is
-  forked as a child process". `docs/agent-author.md`: "stdout is reserved for
-  JSON-RPC". The extension's stdin/stdout are the protocol channel, never the
-  user's terminal.
+  forked as a child process". The same SDK's `nodejs/docs/agent-author.md`:
+  "stdout is reserved for JSON-RPC". The extension's stdin/stdout are the
+  protocol channel, never the user's terminal.
 * **A probe extension confirms it.** A throwaway user-scoped extension
   installed on that version recorded `process.stdin.isTTY` and
   `process.stdout.isTTY` as `undefined` both in print mode (piped stdout) and

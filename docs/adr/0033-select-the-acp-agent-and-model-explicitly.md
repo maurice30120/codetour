@@ -98,9 +98,9 @@ No network call in this increment: the official ACP registry is deferred to a
 follow-up, and the local catalogue alone satisfies "discovery keeps working
 offline". The ACP v1 client is used as is — no protocol bump, no bi-version
 adapter. New chrome is English (ADR 0013), including the residual French
-activity string in `src/agent/fallbackStepChatAgent.ts`'s failover
-message. Tour grounding, read-only policy, cancellation and per-step memory are
-untouched.
+activity string in `packages/agent-management/src/fallbackStepChatAgent.ts`'s
+failover message. Tour grounding, read-only policy, cancellation and per-step
+memory are untouched.
 
 ## Considered options
 

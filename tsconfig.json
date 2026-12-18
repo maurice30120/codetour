@@ -14,6 +14,9 @@
     "noUnusedLocals": true,
     "baseUrl": ".",
     "paths": {
+      "codetour-agent-management": [
+        "packages/agent-management/dist/src/index"
+      ],
       "codetour-description-renderer": [
         "packages/description-renderer/dist/src/index"
       ],

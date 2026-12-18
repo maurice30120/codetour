@@ -1,0 +1,186 @@
+/**
+ * What one ACP session holds, and what it offers the Host to select.
+ *
+ * A Host Session is the editor's own session: it survives a change of Tour Step
+ * and names no model, because a model belongs to the Agent Profile that answers
+ * and to it alone (ADR 0033). What it announces is the workspace's Tours, the
+ * current Tour's Steps labelled by position and title, and — when a conversation
+ * answers its questions — the Agent Profile that answers them, so the reader
+ * chooses the agent behind the bridge from the panel itself (ADR 0046,
+ * ADR 0051). Nothing else: no model, no effort, no mode list.
+ */
+import type * as acp from "@agentclientprotocol/sdk";
+import type { AgentProfileState } from "codetour-agent-management";
+import type { CodeTour, CodeTourStep } from "../../store";
+import { stepTitle } from "../displayedStep";
+
+/** The Tour selector. */
+export const TOUR_CONFIG_ID = "tour";
+/** The Step selector inside the selected Tour. */
+export const STEP_CONFIG_ID = "step";
+/** The Agent Profile that answers this session's questions. */
+export const AGENT_CONFIG_ID = "agent";
+
+/** The Tour a session is reading, and the Step it is on. */
+export interface TourSelection {
+  tour: CodeTour;
+  stepIndex: number;
+}
+
+/**
+ * The Agent Profile that answers a session, and the profiles a Host may move it
+ * to.
+ *
+ * A projection of the Agent Controller's own state (ADR 0033): a profile that is
+ * not on the machine is not a value, because the controller would refuse it, and
+ * the profile named as current is the one the controller reports — never a
+ * catalogue rank.
+ */
+export interface AgentChoices {
+  /** The Agent Profile that answers right now. */
+  readonly current: string;
+  /** The profiles a Host may choose, in the catalogue's rank order. */
+  readonly options: { value: string; name: string; description: string }[];
+}
+
+/** One Host Session: the workspace it opened, and the Tour it reads there. */
+export interface TourSession {
+  readonly id: acp.SessionId;
+  /** The workspace root: the Host's `cwd`, resolved through Git. */
+  readonly workspace: string;
+  /** Every Tour the workspace holds, as discovery lists them. */
+  readonly tours: CodeTour[];
+  selection: TourSelection | undefined;
+  /**
+   * What may answer this session's questions. Absent when the façade has no
+   * conversation to plug in, or when the Agent Probe found nothing that can
+   * answer: a session with nothing to offer announces no agent option.
+   */
+  agents?: AgentChoices;
+}
+
+/** A session on `workspace`, open on the first Tour's first Step. */
+export function tourSession(
+  id: acp.SessionId,
+  workspace: string,
+  tours: CodeTour[]
+): TourSession {
+  return {
+    id,
+    workspace,
+    tours,
+    selection: tours.length > 0 ? { tour: tours[0], stepIndex: 0 } : undefined
+  };
+}
+
+/** How the Host labels a Step: its position in the Tour, then its title. */
+export function stepLabel(step: CodeTourStep, index: number, count: number): string {
+  return index + 1 + "/" + count + " — " + stepTitle(step, index);
+}
+
+/**
+ * What one Agent Profile's availability is called in a Host's selector.
+ *
+ * A Host shows one label per value, so the state the Agent Probe established is
+ * the value's own description: whether choosing this profile can work is the one
+ * fact a reader needs before picking it (ADR 0033).
+ */
+function availabilityLabel(profile: AgentProfileState): string {
+  switch (profile.state) {
+    case "available":
+      return "available";
+    case "unverified":
+      return "installed but unverified";
+    case "auth-required":
+      return "authentication required";
+    case "connection-error":
+      return profile.detail ? "connection error: " + profile.detail : "connection error";
+    case "not-installed":
+      return "not installed";
+    default:
+      return "not probed yet";
+  }
+}
+
+/**
+ * The agent selector's values, or `undefined` when no Agent Profile answers.
+ *
+ * The profiles offered are the ones the Agent Controller would accept, which is
+ * what `selectable` reports: a profile the Agent Probe did not find on this
+ * machine is not a value a Host can honour. With nothing selected there is no
+ * `currentValue` to announce, so the session offers no agent at all rather than a
+ * preselection nobody confirmed.
+ */
+export function agentChoices(
+  profiles: readonly AgentProfileState[]
+): AgentChoices | undefined {
+  const current = profiles.find(profile => profile.selected && profile.selectable);
+  if (!current) return undefined;
+  return {
+    current: current.name,
+    options: profiles
+      .filter(profile => profile.selectable)
+      .map(profile => ({
+        value: profile.name,
+        name: profile.name,
+        description: availabilityLabel(profile)
+      }))
+  };
+}
+
+/**
+ * The options this session announces, or `undefined` when the workspace holds
+ * no Tour.
+ *
+ * The Tours and the Steps always, and the Agent Profile that answers when the
+ * session is served by a conversation and the Agent Probe found one that can
+ * answer it (ADR 0051).
+ *
+ * A `select` option cannot be announced without a `currentValue`, so a
+ * workspace with nothing to choose announces no option at all rather than two
+ * a Host cannot honour; the session says where Tours live in a block instead.
+ */
+export function sessionConfigOptions(
+  session: TourSession
+): acp.SessionConfigOption[] | undefined {
+  const selection = session.selection;
+  if (!selection) return undefined;
+  const steps = selection.tour.steps;
+  const agents = session.agents
+    ? [
+        {
+          id: AGENT_CONFIG_ID,
+          name: "Agent",
+          type: "select" as const,
+          // The profile that answers, as the Agent Controller reports it: the
+          // agent is the only source of truth for what a session displays.
+          currentValue: session.agents.current,
+          options: session.agents.options
+        }
+      ]
+    : [];
+  return [
+    {
+      id: TOUR_CONFIG_ID,
+      name: "Tour",
+      type: "select",
+      // The Tour's identity, not its title: two Tours may share a title, and a
+      // title may be renamed between two sessions.
+      currentValue: selection.tour.id,
+      options: session.tours.map(tour => ({ value: tour.id, name: tour.title }))
+    },
+    {
+      id: STEP_CONFIG_ID,
+      name: "Step",
+      type: "select",
+      // The position is the Step's identity inside its Tour, which is what the
+      // reader navigates by; the label carries the position and the title.
+      currentValue: String(selection.stepIndex),
+      options: steps.map((step, index) => ({
+        value: String(index),
+        name: stepLabel(step, index, steps.length)
+      }))
+    },
+    ...agents
+  ];
+}

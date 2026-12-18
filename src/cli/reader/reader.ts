@@ -1,13 +1,20 @@
 import type { OpenInVsCodeInvoker } from "../openInVscode";
-import type { AcpModelValue } from "../../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
-import { resolveReadonlyStepContext, type ReadonlyStepContext } from "../stepContext";
-import { renderTerminalDescription, TerminalStepRenderError } from "../terminalContent";
+import {
+  messageOf,
+  type AcpModelValue,
+  type StepChatAgentIdentity
+} from "codetour-agent-management";
+import type { FrozenTourRefs } from "../../core/codeProvenance";
+import {
+  freezeReadonlyTourRefs, resolveReadonlyStepContext, tourCodeProvenance,
+  type ReadonlyStepContext
+} from "../stepContext";
+import { describeDisplayedStep } from "../displayedStep";
+import { renderTerminalDescription } from "../terminalContent";
 import { railWindow, terminalLayout, type TerminalLayout } from "../terminalLayout";
 import type { CodeTour, CodeTourStep } from "../../store";
 import type { NarrationController } from "../narration/NarrationController";
 import type {
-  CommitFileReader,
   ConversationResponder,
   DescriptionRenderer,
   StepContextResolver
@@ -81,8 +88,6 @@ export interface ReaderOptions {
   descriptionRenderer?: DescriptionRenderer;
   /** The Step context resolver; the pure step context module by default. */
   resolveStepContext?: StepContextResolver;
-  /** The commit file reader grounding diff questions; none by default. */
-  readCommitFile?: CommitFileReader;
   /**
    * The Open-in-VS Code collaborator (ticket #244): composed by the entry
    * point over the decision module (`src/cli/openInVsCode.ts`), it receives
@@ -117,6 +122,7 @@ class TerminalReader implements TourReader {
   private readonly root: string;
   private readonly descriptionRenderer: DescriptionRenderer;
   private readonly resolveStepContext: StepContextResolver;
+  private readonly tourRefs: FrozenTourRefs | undefined;
   private readonly narration: NarrationPolicy;
   private readonly conversation: TourStepConversation;
   private readonly openInVsCode: OpenInVsCodeInvoker | undefined;
@@ -142,12 +148,16 @@ class TerminalReader implements TourReader {
   /** The content of the last committed render; a failed or superseded render changes nothing. */
   private painted = {
     tourTitle: "",
+    context: undefined as ReadonlyStepContext | undefined,
+    /** The committed Code Provenance: the displayed Step's, or the Tour's own. */
+    provenance: undefined as string | undefined,
     stepCount: { index: 0, count: 0 },
     emptyMessage: undefined as string | undefined,
     anchor: { target: "", diff: false },
     stepTitle: "",
     descriptionHtml: "",
-    source: undefined as ReaderSourceSection | undefined
+    source: undefined as ReaderSourceSection | undefined,
+    note: undefined as string | undefined
   };
 
   private asking = false;
@@ -178,8 +188,10 @@ class TerminalReader implements TourReader {
     this.terminalRows = options.rows ?? 24;
     this.descriptionRenderer = options.descriptionRenderer ??
       ((tour, index, width) => renderTerminalDescription(tour, index, this.root, { width }));
-    const resolveStepContext = options.resolveStepContext ?? resolveReadonlyStepContext;
-    this.resolveStepContext = resolveStepContext;
+    const refs = options.resolveStepContext ? undefined : freezeReadonlyTourRefs(this.root, this.tour);
+    this.tourRefs = refs;
+    this.resolveStepContext = options.resolveStepContext ??
+      ((root, tour, step) => resolveReadonlyStepContext(root, tour, step, refs));
     this.openInVsCode = options.openInVsCode;
     this.onViewChange = options.onViewChange;
     this.narration = new NarrationPolicy(
@@ -190,8 +202,10 @@ class TerminalReader implements TourReader {
       tour: options.tour,
       root: options.root,
       responder: options.responder,
-      resolveStepContext,
-      readCommitFile: options.readCommitFile ?? (() => undefined),
+      resolveStepContext: (root, tour, step) =>
+        this.displayedStep === this.current && this.painted.context
+          ? this.painted.context
+          : this.resolveStepContext(root, tour, step),
       onChange: () => this.notify()
     });
   }
@@ -215,8 +229,7 @@ class TerminalReader implements TourReader {
         this.notify();
       },
       (error: unknown) => {
-        this.openWarning = "vscode: " +
-          (error instanceof Error ? error.message : String(error));
+        this.openWarning = "vscode: " + messageOf(error);
         this.notify();
       }
     );
@@ -249,6 +262,7 @@ class TerminalReader implements TourReader {
       rendering: this.inFlight > 0,
       finished: this.finished,
       tourTitle: this.painted.tourTitle,
+      codeProvenance: this.painted.provenance,
       stepCount: this.painted.stepCount,
       emptyMessage: this.painted.emptyMessage,
       anchor: this.painted.anchor,
@@ -257,8 +271,10 @@ class TerminalReader implements TourReader {
       rail: this.railWindow(),
       railVisible: this.layout.railWidth > 0,
       source: this.painted.source,
+      note: this.painted.note,
       conversation: {
         title: "conversation",
+        capturedProvenance: this.conversation.capturedProvenance(this.current),
         meta: !hasResponder
           ? "no agent"
           : exchanges.length
@@ -268,7 +284,9 @@ class TerminalReader implements TourReader {
         agent,
         suggestions,
         exchanges,
-        responding
+        responding,
+        connectionNotice: this.conversation.connectionNotice,
+        hasInstalledAgent: this.conversation.agentNames.length > 0
       },
       composer: this.composer(conversation, suggestions),
       picker: this.pickerView(agent),
@@ -278,8 +296,9 @@ class TerminalReader implements TourReader {
         narrationEnabled: narrationState.enabled,
         speechWarning: narrationState.warning,
         canOpenInVsCode: this.openInVsCode !== undefined,
-        canSelectModel: this.conversation.canSelectModel && !this.conversation.hasAnswerInFlight,
-        canSelectAgent: this.conversation.agentNames.length > 0 && !this.conversation.hasAnswerInFlight,
+        canSelectModel: this.conversation.canSelectModel,
+        canSelectAgent: this.canOpenAgentPicker,
+        canClearConversations: this.conversation.hasConversations,
         openWarning: this.openWarning,
         modelWarning: this.modelWarning?.message,
         agent,
@@ -318,6 +337,10 @@ class TerminalReader implements TourReader {
     if (this.finished) return this.getState();
     if (step < 0 || step >= this.tour.steps.length) return this.getState();
     this.current = step;
+    // The conversation's session is bound to the displayed Step: leaving one
+    // releases it and its child, so the next question restores the Step
+    // Context and history (ADR 0042).
+    this.conversation.activate(step);
     // ADR 0026: the previous speech is cut at the keypress and the new
     // narration is committed only for the Step this navigation actually
     // displays — the render commit settles the pending want.
@@ -357,10 +380,16 @@ class TerminalReader implements TourReader {
       stepCount: this.tour.steps.length,
       pageRows: Math.max(1, this.stepViewportRows),
       canOpenInVsCode: this.openInVsCode !== undefined,
-      canSelectModel: this.conversation.canSelectModel && !this.conversation.hasAnswerInFlight,
-      canSelectAgent: this.conversation.agentNames.length > 0 && !this.conversation.hasAnswerInFlight,
-      pickerOpen: this.picker !== undefined
+      canSelectModel: this.conversation.canSelectModel,
+      canSelectAgent: this.canOpenAgentPicker,
+      canClearConversations: this.conversation.hasConversations,
+      pickerOpen: this.picker !== undefined,
+      canRefreshAgents: this.picker?.kind === "agent" && this.conversation.canRefreshAgents
     }, event);
+  }
+
+  private get canOpenAgentPicker(): boolean {
+    return this.conversation.agentNames.length > 0 || this.conversation.canRefreshAgents;
   }
 
   resize(columns: number, rows: number): ReaderViewModel {
@@ -459,14 +488,29 @@ class TerminalReader implements TourReader {
       case "open-model-picker":
         this.openModelPicker();
         break;
+      case "clear-conversations":
+        // Same command as the web reader's Clear button: every conversation
+        // of the reader is dropped and the active ACP session released.
+        this.conversation.clear();
+        break;
       case "open-agent-picker":
         this.picker = {
           kind: "agent",
           selected: Math.max(0, this.conversation.agentNames.indexOf(this.conversation.agentIdentity?.agent ?? ""))
         };
+        // Opening the selector verifies the profiles the initial probe left
+        // unverified, once: the choice is made among the same candidates as
+        // in VS Code (ADR 0033).
+        void this.conversation.settle()?.then(
+          () => this.notify(),
+          () => this.notify()
+        );
         break;
       case "picker-move":
         this.movePicker(action.delta);
+        break;
+      case "refresh-agents":
+        void this.conversation.refreshAgents()?.then(() => this.notify(), () => this.notify());
         break;
       case "picker-accept":
         this.acceptPicker();
@@ -551,26 +595,32 @@ class TerminalReader implements TourReader {
         this.tour, this.current, this.layout.textWidth
       );
       if (this.finished || request !== this.version) return;
+      // A comparison that cannot be resolved is displayed as unavailable,
+      // with the reason it carries: the Step's description and conversation
+      // stay readable, no other version of the code is substituted, and the
+      // session never stops on the Step the reader reached (ADR 0043).
       const context = this.resolveStepContext(this.root, this.tour, step);
-      // A diff Step must show its diff: fail fast on the reached Step,
-      // never prevalidate future Steps.
-      if (step.display === "diff" && context.kind !== "diff") {
-        throw new TerminalStepRenderError(this.tour, this.current, "Git diff",
-          "persisted base/head snapshot or file comparison unavailable");
-      }
-      const anchor = step.file || step.uri || step.directory || step.view || "";
-      const target = anchor ? anchor + (step.line ? ":" + step.line : "") : "";
+      // The target, the fallback title and the note are decided once for
+      // every reading surface, never re-derived by this adapter.
+      const described = describeDisplayedStep(step, this.current, context);
       this.painted = {
         tourTitle: this.tour.title,
+        context,
+        // The core derives the label once, from the displayed Step and the
+        // state of the Tour Workspace: a Step without code belongs to its
+        // Tour's frozen version, and never to the wording of its description.
+        provenance: context.provenance ??
+          tourCodeProvenance(this.root, this.tour, this.tourRefs),
         stepCount: { index: this.current, count: this.tour.steps.length },
         emptyMessage: undefined,
         // The anchor travels structured: the target the adapter paints and
         // the diff flag whose " · diff" suffix the adapter derives when
         // painting — the view model never carries painted text (spec #93).
-        anchor: { target, diff: context.kind === "diff" },
-        stepTitle: step.title || "Step " + (this.current + 1),
+        anchor: { target: described.target, diff: context.kind === "diff" },
+        stepTitle: described.title,
         descriptionHtml,
-        source: this.sourceSection(context)
+        source: this.sourceSection(context),
+        note: described.note
       };
       // The scroller is the Step box: every Step paints from the top, unless
       // this is the resize render that owns a scroll restoration (ADR 0022).
@@ -610,7 +660,7 @@ class TerminalReader implements TourReader {
    */
   private async fatal(error: unknown): Promise<void> {
     this.fatalValue = {
-      message: error instanceof Error ? error.message : String(error),
+      message: messageOf(error),
       // The typed error's identity crosses the DOM-free boundary as its
       // name; the message stays verbatim for display (spec #93).
       name: error instanceof Error ? error.name : "Error"
@@ -672,7 +722,7 @@ class TerminalReader implements TourReader {
       : responding
         ? "answer streaming · q stop"
         : !hasResponder
-          ? "no agent on PATH"
+          ? this.conversation.agentNames.length ? "no agent ready · h agents" : "no agent on PATH"
           : suggestions.length
             ? "a ask · 1-" + Math.min(4, suggestions.length) + " suggestion"
             : "a ask";
@@ -710,7 +760,9 @@ class TerminalReader implements TourReader {
         items: names.map(name => ({ label: name, effective: Boolean(agent?.effective && name === agent.agent) })),
         selected: this.pickerIndex(names.length),
         notice: undefined,
-        hint: " ↑/↓ move · enter choose · esc cancel"
+        hint: this.conversation.canRefreshAgents
+          ? " ↑/↓ move · enter choose · r refresh · esc cancel"
+          : " ↑/↓ move · enter choose · esc cancel"
       };
     }
     const announced = this.conversation.announcedModel;
@@ -733,8 +785,9 @@ class TerminalReader implements TourReader {
 
   /**
    * Opens the model picker on the model the agent confirms (ticket #266).
-   * Nothing is started here: the list is what an open session announced, and
-   * before any session the overlay says so rather than inventing values.
+   * Nothing is started here: the list is what the answering Agent Profile
+   * announced, and while nothing is announced the overlay waits for the probe
+   * to settle and says so rather than inventing values.
    */
   private openModelPicker(): void {
     const announced = this.conversation.announcedModel;
@@ -744,7 +797,7 @@ class TerminalReader implements TourReader {
     const picker = { kind: "model" as const, selected: Math.max(0, effective), notice: undefined as string | undefined };
     this.picker = picker;
     if (announced || this.conversation.agentIdentity?.effective) return;
-    const preparation = this.conversation.prepareModels();
+    const preparation = this.conversation.settle();
     if (!preparation) return;
     picker.notice = "connecting to the agent…";
     void preparation.then(
@@ -758,7 +811,7 @@ class TerminalReader implements TourReader {
       },
       (error: unknown) => {
         if (this.picker !== picker) return;
-        picker.notice = error instanceof Error ? error.message : String(error);
+        picker.notice = messageOf(error);
         this.notify();
       }
     );
@@ -787,13 +840,20 @@ class TerminalReader implements TourReader {
       const name = names[this.pickerIndex(names.length)];
       this.picker = undefined;
       this.modelWarning = undefined;
-      if (name) void this.conversation.selectAgent(name)?.catch((error: unknown) => {
-        this.modelWarning = {
-          message: "agent: " + (error instanceof Error ? error.message : String(error)),
-          confirmed: this.conversation.announcedModel?.value
-        };
-        this.notify();
-      });
+      if (name) {
+        // The request connects a profile that needs it: re-read the port once
+        // it settled, so a command the reader must run is painted.
+        void Promise.resolve(this.conversation.selectAgent(name)).then(
+          () => this.notify(),
+          (error: unknown) => {
+            this.modelWarning = {
+              message: "agent: " + messageOf(error),
+              confirmed: this.conversation.announcedModel?.value
+            };
+            this.notify();
+          }
+        );
+      }
       return;
     }
     const values = this.announcedModels();
@@ -827,7 +887,7 @@ class TerminalReader implements TourReader {
       },
       (error: unknown) => {
         this.modelWarning = {
-          message: "model: " + (error instanceof Error ? error.message : String(error)),
+          message: "model: " + messageOf(error),
           confirmed: this.conversation.announcedModel?.value
         };
         this.notify();

@@ -329,6 +329,7 @@ export interface WebviewPanel {
   receive(message: unknown): void;
 }
 class MockTextDocument implements TextDocument {
+  isDirty = false;
   constructor(
     readonly uri: Uri,
     private text: string,
@@ -364,6 +365,7 @@ class MockTextDocument implements TextDocument {
 
   replace(text: string): void {
     this.text = text;
+    this.isDirty = true;
     this.changed?.(this);
   }
 }
@@ -416,12 +418,21 @@ export interface GitObjectMock {
 // a missing object behaves like Git's UnknownPath error. `delayMs` makes
 // repository calls observable-slow so tests can interleave with in-flight
 // step resolutions.
+export interface GitChangesMock {
+  workingTreeChanges?: string[];
+  indexChanges?: string[];
+  untrackedChanges?: string[];
+}
+
 export interface GitMockOptions {
   branch?: string;
   head?: string;
   commits?: string[];
   objects?: Record<string, GitObjectMock>;
   delayMs?: number;
+  // The worktree's pending changes, as the Git extension caches them: any
+  // non-empty list makes the Tour Workspace a local state.
+  changes?: GitChangesMock;
 }
 
 export interface HostOptions {
@@ -483,6 +494,7 @@ export function createVscodeHost(options: HostOptions = {}) {
   const files = new Map<string, string>();
   const visibleTextEditors: MockTextEditor[] = [];
   const decorationTypes: TextEditorDecorationType[] = [];
+  const statusBarItems: MockStatusBarItem[] = [];
   const commentControllers: MockCommentController[] = [];
   const panels: MockWebviewPanel[] = [];
   const onDidChangeActiveTextEditor = new EventEmitter<
@@ -499,14 +511,24 @@ export function createVscodeHost(options: HostOptions = {}) {
     gitOptions?.delayMs
       ? new Promise(resolve => setTimeout(resolve, gitOptions.delayMs))
       : Promise.resolve();
+  // The worktree's pending changes are mutable at runtime so one test can move
+  // a single Tour Workspace between the clean and the modified state.
+  let gitChanges: GitChangesMock = { ...(gitOptions?.changes ?? {}) };
+  const changeList = (paths?: string[]) =>
+    (paths ?? []).map(path => ({ uri: Uri.file(path) }));
   const gitRepository = {
-    state: {
-      HEAD: {
-        type: 0,
-        name: gitOptions?.branch,
-        commit: gitOptions?.head
-      },
-      refs: []
+    get state() {
+      return {
+        HEAD: {
+          type: 0,
+          name: gitOptions?.branch,
+          commit: gitOptions?.head
+        },
+        refs: [],
+        workingTreeChanges: changeList(gitChanges.workingTreeChanges),
+        indexChanges: changeList(gitChanges.indexChanges),
+        untrackedChanges: changeList(gitChanges.untrackedChanges)
+      };
     },
     async getCommit(ref: string) {
       await gitDelay();
@@ -528,7 +550,7 @@ export function createVscodeHost(options: HostOptions = {}) {
       return {
         mode: object.mode ?? "100644",
         object: "0000000000000000000000000000000000000000",
-        size: 0
+        size: new TextEncoder().encode(object.content ?? "").byteLength
       };
     }
   };
@@ -559,6 +581,12 @@ export function createVscodeHost(options: HostOptions = {}) {
   function setFileContent(path: string, text: string): void {
     files.set(path, text);
     files.set(rootUri.path + "/" + path.replace(/^\//, ""), text);
+  }
+
+  // Moves the mocked worktree between the clean and the modified state, so a
+  // test can prove what a reader labels from it.
+  function setGitChanges(next: GitChangesMock): void {
+    gitChanges = { ...next };
   }
 
   function getFilePath(uri: Uri): string {
@@ -860,6 +888,7 @@ export function createVscodeHost(options: HostOptions = {}) {
         workspaceValue: getWorkspaceConfigurationMap(section).get(key)
       })
     }),
+    get textDocuments() { return [...documents.values()]; },
     openTextDocument: (value: Uri | { language: string; content: string }) => openTextDocument(value),
     showTextDocument: (value: Uri | MockTextDocument) => showTextDocument(value),
     registerTextDocumentContentProvider: (
@@ -888,13 +917,26 @@ export function createVscodeHost(options: HostOptions = {}) {
         fileWrites.push([uri.path, text]);
         files.set(uri.path, text);
       },
-      readFile: async (uri: Uri) =>
-        new TextEncoder().encode(files.get(uri.path) ?? ""),
-      stat: async (uri: Uri) => {
-        if (files.has(getFilePath(uri))) {
-          return { type: FileType.File };
+      readFile: async (uri: Uri) => {
+        if (uri.scheme === "git") {
+          const { ref, path } = JSON.parse(uri.query);
+          return new TextEncoder().encode(gitOptions?.objects?.[`${ref}:${path}`]?.content ?? "");
         }
-        throw FileSystemError.FileNotFound();
+        return new TextEncoder().encode(files.get(getFilePath(uri)) ?? "");
+      },
+      stat: async (uri: Uri) => {
+        if (uri.scheme === "git") {
+          const { ref, path } = JSON.parse(uri.query);
+          const object = gitOptions?.objects?.[`${ref}:${path}`];
+          if (!object) throw FileSystemError.FileNotFound();
+          return {
+            type: FileType.File,
+            size: new TextEncoder().encode(object.content ?? "").byteLength
+          };
+        }
+        const text = files.get(getFilePath(uri));
+        if (text === undefined) throw FileSystemError.FileNotFound();
+        return { type: FileType.File, size: new TextEncoder().encode(text).byteLength };
       }
     },
     applyEdit: async () => true
@@ -941,8 +983,11 @@ export function createVscodeHost(options: HostOptions = {}) {
     onDidChangeActiveColorTheme: (listener: (theme: unknown) => void) =>
       onDidChangeActiveColorTheme.event(listener),
     onDidCloseTerminal: () => new Disposable(),
-    createStatusBarItem: (_alignment?: number, _priority?: number) =>
-      new MockStatusBarItem(),
+    createStatusBarItem: (_alignment?: number, _priority?: number) => {
+      const item = new MockStatusBarItem();
+      statusBarItems.push(item);
+      return item;
+    },
     showTextDocument: (value: Uri | MockTextDocument) => showTextDocument(value),
     showWarningMessage: (message: string) => {
       messages.push(message);
@@ -1174,8 +1219,12 @@ export function createVscodeHost(options: HostOptions = {}) {
     // Every terminal the extension opened, with the options it was created with.
     terminals: () => [...terminals],
     decorationTypes,
+    // The status bar items created by the extension, so tests can read the
+    // indicator the reader shows next to the Tour.
+    statusBarItems: () => [...statusBarItems],
     visibleTextEditors,
     setFileContent,
+    setGitChanges,
     waitFor,
     liveThreads: () =>
       commentControllers.flatMap(controller =>
@@ -1199,6 +1248,14 @@ export function createVscodeHost(options: HostOptions = {}) {
       visibleTextEditors.find(editor =>
         editor.document.uri.path.endsWith(path)
       ) as MockTextEditor | undefined,
+    // The reader opened another file in the code column: the document stays
+    // open — its buffer is still there — but no editor shows it any more.
+    hideEditorFor: (path: string) => {
+      const index = visibleTextEditors.findIndex(editor =>
+        editor.document.uri.path.endsWith(path)
+      );
+      if (index !== -1) visibleTextEditors.splice(index, 1);
+    },
     changeColorTheme: (kind: number) => {
       (window.activeColorTheme as { kind: number }).kind = kind;
       onDidChangeActiveColorTheme.fire({ kind });
