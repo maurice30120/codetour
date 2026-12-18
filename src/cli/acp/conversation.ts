@@ -8,41 +8,29 @@
  * question the Step Context the other Hosts send (ADR 0027, ADR 0042, ADR 0043).
  *
  * The answering agent is chosen by the Agent Catalogue's rules through the same
- * Agent Controller the terminal and web readers compose: the Host is offered the
- * Agent Profile that answers, and nothing of the model or the effort, and the
- * Effective Agent and Effective Model are the ones the agent's own handshake
- * confirmed (ADR 0033, ADR 0051). Nothing here is written
+ * Agent Controller the terminal and web readers compose: no agent, no model and
+ * no effort is exposed to the Host, and the Effective Agent and Effective Model
+ * are the ones the agent's own handshake confirmed. Nothing here is written
  * twice: the Step Context is `stepContext`'s resolution plus the Step Chat
  * composition in `stepChatSupport`, and the per-Step lifecycle is the shared
  * `StepConversations` engine.
  */
-import type {
-  AgentController,
-  AgentProfile,
-  AgentProfileState
-} from "codetour-agent-management";
+import type { AgentController, AgentProfile } from "codetour-agent-management";
 import { StepConversations } from "../../agent/stepConversations";
 import type { CodeTour } from "../../store";
 import type { FrozenTourRefs } from "../../core/codeProvenance";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
 import { buildStepChatContext, createReaderAgentController } from "../stepChatSupport";
-import type {
-  ReadingScope,
-  StepConversation,
-  StepQuestion,
-  StepSelection
-} from "./agent";
+import type { StepConversation, StepQuestion, StepSelection } from "./agent";
 
 /**
  * One workspace's reading: the Agent Controller that chooses and launches the
  * answering agent, the engine that owns the conversation lifecycle, and the
- * probe the controller started for it.
+ * probe the controller started behind the first question.
  */
 interface Reader {
   readonly controller: AgentController;
   readonly conversations: StepConversations;
-  /** Resolves once the initial Agent Probe settled; never rejects. */
-  readonly ready: Promise<void>;
 }
 
 /** How a Host's questions are answered; the CLI's own catalogue when omitted. */
@@ -65,10 +53,9 @@ export interface AcpStepConversation extends StepConversation {
  * Readers are kept per Host Session and workspace: the Host Session is the
  * reading surface, so two panels open on one project keep their exchanges
  * apart, and the workspace is what the Agent Controller launches its agents in
- * and what the Tours are discovered in. A reading starts when the Host asks
- * what can answer it — one bounded Agent Probe, the one ADR 0033 runs at panel
- * opening — and a Step change starts nothing afterwards, so walking a Tour
- * stays free whatever this composition holds.
+ * and what the Tours are discovered in. Nothing starts before the first
+ * question — no probe, no agent, no process — so walking a Tour stays free
+ * whatever this composition holds.
  */
 export function createAcpStepConversation(
   options: AcpStepConversationOptions = {}
@@ -94,12 +81,12 @@ export function createAcpStepConversation(
       controller,
       // The engine opens the one ACP Session of a Step at its first question
       // and closes it on every boundary it owns (ADR 0042).
-      conversations: new StepConversations({ openSession: () => controller.openSession() }),
-      // The Agent Probe runs once per reading, started here and awaited by
-      // whoever needs its result: a question asked while it runs waits for it,
-      // and so does the agent selector (ADR 0033, ADR 0051).
-      ready: controller.open().catch(() => undefined)
+      conversations: new StepConversations({ openSession: () => controller.openSession() })
     };
+    // The Agent Probe runs behind the first question, and a question asked
+    // while it runs waits for it: no question is handed to a profile this
+    // reader has not verified (ADR 0033).
+    void controller.open().catch(() => undefined);
     readers.set(key, reader);
     return reader;
   };
@@ -170,26 +157,6 @@ export function createAcpStepConversation(
       // A question blocked by one still in flight, or an empty one, never
       // reached the agent: it owes the panel no answer.
       return exchange && exchange.question === asked ? exchange.answer : "";
-    },
-
-    async agents(scope: ReadingScope): Promise<readonly AgentProfileState[]> {
-      // Opening the panel is what asks this question, and the answer is what
-      // the Agent Probe established for this workspace: the profiles that can
-      // answer here, and which one answers now (ADR 0033, ADR 0051).
-      const reader = readerFor(scope.hostSession, scope.workspace);
-      await reader.ready;
-      return reader.controller.state().agents;
-    },
-
-    chooseAgent(scope: ReadingScope & { name: string }): readonly AgentProfileState[] {
-      // The choice is the controller's: a name it refuses — one this machine
-      // does not hold, or any choice made while an answer streams — leaves the
-      // profile it already had, and that unchanged state is what the Host is
-      // told. The Step's conversation keeps its exchanges and releases its
-      // session, so the next question opens on the agent just chosen (ADR 0051).
-      const reader = readerFor(scope.hostSession, scope.workspace);
-      reader.controller.chooseAgent(scope.name);
-      return reader.controller.state().agents;
     },
 
     select(selection: StepSelection): void {

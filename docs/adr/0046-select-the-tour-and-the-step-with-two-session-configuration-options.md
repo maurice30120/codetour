@@ -1,6 +1,6 @@
 # Select the Tour and the Step with two session configuration options
 
-Status: accepted (spec #428) · Amended by: ADR 0051 (a session served by a conversation announces a third option, the Agent Profile that answers)
+Status: accepted (spec #428)
 
 A Host Session must offer exactly two choices — a Tour, and a Tour Step labelled by its position and its title — and changing the Tour must change the Steps on offer. The protocol gives three mechanisms and only one of them can express that. `availableCommands` is a list of slash commands and carries no selected value at all. `modes` is one exclusive enum for the whole session, its `session/set_mode` reply may be empty, and a second selector changed by it would need a separate `config_option_update` push a client is free to ignore; a mode list of Tour titles would also collide with the Host's own mode control. `configOptions` declares N independent selectors on `session/new`, and `session/set_config_option` answers with the **full** set of options and their confirmed values, so a Tour change and the rebuilt Step list travel in one typed reply and a Host can never render a Step list belonging to another Tour.
 
