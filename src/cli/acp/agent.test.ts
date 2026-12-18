@@ -15,6 +15,7 @@ import {
   optionsOf,
   workspace
 } from "../../test/acpHost";
+import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
 
 /**
  * The ACP façade, asserted on the wire a Host sees.
@@ -864,10 +865,10 @@ test(
       assert.ok(first.includes(baseRef.slice(0, 7)), `the base commit is named in: ${first}`);
       assert.ok(first.includes(ref.slice(0, 7)), `the arrival commit is named in: ${first}`);
       assert.equal(block.split("\n")[1], "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 2`");
-      // Its sides are the commits' snapshots, read back from the mirror.
+      // Its sides are the commits' snapshots, read back from the mirror
+      // through the target the Host's open listener would decode (ticket #448).
       const target = first.slice(first.indexOf("](") + 2, -1);
-      assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
-      const arrivalPath = target.slice("zed://file".length);
+      const arrivalPath = parseHostFileUrl(target, localHostPathStyle());
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
 
       // Closing the Tour deletes the two sides it materialised.
