@@ -30,13 +30,21 @@ import { messageOf, type AgentProfileState } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
-import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
+import {
+  emitBlock,
+  emptyWorkspaceBlock,
+  noTourNavigationBlock,
+  stepBlockWithDiffLink,
+  tourBoundaryBlock
+} from "./block";
+import { emitAvailableCommands, localCommandOf, navigationCommands, type LocalCommand } from "./commands";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
   AGENT_CONFIG_ID,
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
   agentChoices,
+  emitConfigOptionsUpdate,
   markStepVisited,
   sessionConfigOptions,
   tourSession,
@@ -209,6 +217,15 @@ export function createCodeTourAcpAgent(
       purgeSnapshotsQuietly(workspace);
       const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
       sessions.set(session.id, session);
+      // The panel's own navigation commands are announced as soon as the
+      // session exists, ahead of any content, so the reader can walk the Tour
+      // without reopening the Step selector (#442). The push replaces the list
+      // the Host holds, so it is announced once per session, on every session —
+      // a workspace with no Tour still answers the command with an explanation.
+      const commands = navigationCommands();
+      void queueBlock(session.id, () =>
+        emitAvailableCommands(context.client, session.id, commands)
+      );
       if (!session.selection) {
         // Nothing to select is nothing to announce: a select without a
         // `currentValue` is not an option a Host can honour. The session says
@@ -303,6 +320,20 @@ export function createCodeTourAcpAgent(
           "The session is no longer open: start a new one."
         );
       }
+      const text = questionOf(context.params.prompt);
+      // A stop the Host asked for before this turn began has already been
+      // served: this turn is a new one, whatever kind of turn it is.
+      stopping.delete(session.id);
+      // A local command is the façade's own work and is answered before any
+      // conversation is consulted: walking the Tour this way costs no model
+      // call, exactly like a walk driven by the Step selector (ADR 0047,
+      // ticket #442). Anything that is not the exact command text below is an
+      // ordinary question and keeps flowing to the agent the reader chose.
+      const command = localCommandOf(text);
+      if (command) {
+        await runLocalCommand(context.client, session, command, options.conversation, queueBlock);
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
       const selection = session.selection;
       const conversation = options.conversation;
       if (!selection || !conversation) {
@@ -311,9 +342,6 @@ export function createCodeTourAcpAgent(
           "This agent reads Tours: it has no agent to answer a question with."
         );
       }
-      // A stop the Host asked for before this turn began has already been
-      // served: this turn is a new one.
-      stopping.delete(session.id);
       // The question goes to the engine that answers it for the other Hosts,
       // and its answer is shown through the one route a block takes. Grounding
       // the question, keeping a Step's exchanges and cancelling one of them are
@@ -323,7 +351,7 @@ export function createCodeTourAcpAgent(
         workspace: session.workspace,
         tour: selection.tour,
         stepIndex: selection.stepIndex,
-        text: questionOf(context.params.prompt)
+        text
       });
       if (stopping.delete(session.id)) {
         // The reader stopped this answer: it is over, and what had streamed is
@@ -438,6 +466,66 @@ async function emitStepChange(
   if (location) {
     await emitFollowLocation(client, session.id, location);
   }
+}
+
+/**
+ * Answers one local navigation command (#442): the same move the Step selector
+ * takes, synchronized the same way.
+ *
+ * The move itself goes through `applySelection` — the one navigation path — so
+ * a command and the selector can never disagree about where the reading went.
+ * What the Host sees is the selector path's own arrival, pushed rather than
+ * replied: the rebuilt option set refreshes the Host's selectors, then the
+ * Step Block and its follow location leave through the one queued write
+ * (ADR 0050). No diff is opened and no model is called: the conversation is
+ * only told where the reading moved, exactly as on a selector change.
+ */
+async function runLocalCommand(
+  client: acp.AgentContext,
+  session: TourSession,
+  command: LocalCommand,
+  conversation: StepConversation | undefined,
+  queueBlock: ReturnType<typeof blockQueue>
+): Promise<void> {
+  const selection = session.selection;
+  if (!selection) {
+    // No Tour: the command is answered with an explanation in the panel, in
+    // English, and the session is preserved — not with an error that would
+    // read as the panel breaking (#442).
+    await queueBlock(session.id, () =>
+      emitBlock(client, session.id, noTourNavigationBlock())
+    );
+    return;
+  }
+  const count = selection.tour.steps.length;
+  const target = command === "next" ? selection.stepIndex + 1 : selection.stepIndex - 1;
+  if (target < 0 || target >= count) {
+    // A boundary is explained in the panel, in English, and moves nothing: no
+    // loop back to the other end, no second writing of the Step's block, and
+    // no selector refresh — the selection did not change (#442).
+    await queueBlock(session.id, () =>
+      emitBlock(client, session.id, tourBoundaryBlock(command, selection.tour, selection.stepIndex))
+    );
+    return;
+  }
+  // The move itself goes through `applySelection` — the one navigation path —
+  // so a command and the selector can never disagree about where the reading
+  // went; the bounds check above has already sent boundaries to their explanation.
+  const configOptions = applySelection(session, STEP_CONFIG_ID, String(target));
+  const after = session.selection;
+  if (!after) {
+    throw acp.RequestError.internalError();
+  }
+  conversation?.select?.({
+    hostSession: session.id,
+    workspace: session.workspace,
+    tour: after.tour,
+    stepIndex: after.stepIndex
+  });
+  await queueBlock(session.id, async () => {
+    await emitConfigOptionsUpdate(client, session.id, configOptions);
+    await emitStepChange(client, session, after);
+  });
 }
 
 /**

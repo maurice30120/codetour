@@ -10,7 +10,7 @@
  * bridge from the panel itself (ADR 0046, ADR 0051). Nothing else: no model, no
  * effort, no mode list.
  */
-import type * as acp from "@agentclientprotocol/sdk";
+import * as acp from "@agentclientprotocol/sdk";
 import type { AgentProfileState } from "codetour-agent-management";
 import type { CodeTour, CodeTourStep } from "../../store";
 import { stepTitle } from "../displayedStep";
@@ -233,4 +233,27 @@ export function sessionConfigOptions(
     },
     ...agents
   ];
+}
+
+/**
+ * How a rebuilt option set reaches the Host when the façade moved the
+ * selection itself: one `config_option_update` push carrying the full set and
+ * its confirmed values.
+ *
+ * A selection the reader makes travels in the `session/set_config_option`
+ * reply, which already answers with the full set (ADR 0046). A selection the
+ * façade makes — a /next or /prev command (#442) — has no reply of its own to
+ * ride on, so the same full set is pushed instead: the Host refreshes its
+ * selectors to what the façade confirmed, and a Host that ignores the push
+ * simply keeps showing the selection it last confirmed.
+ */
+export async function emitConfigOptionsUpdate(
+  client: acp.AgentContext,
+  sessionId: acp.SessionId,
+  configOptions: acp.SessionConfigOption[]
+): Promise<void> {
+  await client.notify(acp.methods.client.session.update, {
+    sessionId,
+    update: { sessionUpdate: "config_option_update", configOptions }
+  });
 }
