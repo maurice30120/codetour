@@ -1,6 +1,6 @@
 # Leave the author's Mermaid fence to a Host that draws its own diagrams
 
-Status: accepted (spec #428)
+Status: accepted (spec #428) · Amended by: spec #446, ticket #451 (the ACP Playback Surface resolves the description's code links into Host file URLs before emission; the renderer contract is unchanged)
 
 Every shared rendering path turns a `mermaid` fence into an image: the VS Code comment thread and the Expanded Description View receive a PNG, the web reader and the static export an inline sanitized SVG, and the terminal reader replaces the fence with a `termaid` drawing or a `mermaid-source` code block (ADR 0005, ADR 0021). That is right for those surfaces, which have no Mermaid renderer of their own. It is wrong for a Host that does: Zed renders `mermaid` fences as diagrams, so a rasterized description would hand the person a reconstruction of the author's diagram, drawn by CodeTour, inside a surface that could have drawn the author's own source — worse on zoom, wrong whenever the raster fails, and a second place to fix when a diagram is unreadable.
 
