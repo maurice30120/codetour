@@ -1,17 +1,19 @@
 /**
- * The slash commands the ACP façade announces and handles locally.
+ * The local commands the façade answers itself: /next, /prev (#442) and /diff
+ * (#443).
  *
- * A Host shows the commands a session announces in its own command palette, so
- * a reader never has to remember one: `/diff` opens the native diff of the Step
- * the session is reading (spec #439, ticket #443). The commands are the
- * façade's own work — no prompt turn, no conversation, no model call reaches
- * them — and each is handled against the selection confirmed when it was
- * typed, never against a selection made afterwards.
+ * A reader walks a Tour without reopening the Step selector by typing one of
+ * these in the panel, and the façade answers it itself — the same navigation
+ * the selector takes for /next and /prev, the native diff of the current Step
+ * for /diff — with no prompt to a model (ADR 0047). The commands are announced
+ * to the Host as one `available_commands_update` push carrying the whole list:
+ * the SDK this repository pins carries no command field on the session/new
+ * reply, and a push is the one route a Host cannot miss — it replaces the list
+ * the Host holds, so announcing is idempotent.
  *
- * The announcement travels as one `available_commands_update` in the session,
- * through the same queued write as the blocks, so it can never overtake the
- * reply that opened the session. A workspace that holds no Tour announces no
- * command: there is nothing to compare.
+ * The names carry no slash: the protocol spells a command `create_plan` and
+ * the Host renders the `/` the reader types, so the façade matches the exact
+ * text `/next`, `/prev` and `/diff` when a prompt arrives.
  */
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf } from "codetour-agent-management";
@@ -25,34 +27,60 @@ import { comparisonLine } from "../stepDiffLink";
 import { emitBlock } from "./block";
 import type { TourSelection } from "./session";
 
-/** The command that opens the current Step's native diff, as the reader types it. */
-export const DIFF_COMMAND = "/diff";
+/** A local navigation command the façade answers itself, by the name the Host announces. */
+export type NavigationCommand = "next" | "prev";
 
-/** The commands a session that holds a Tour announces. */
-export function availableCommands(): acp.AvailableCommand[] {
+/** Any local command the façade answers itself, navigation and diff alike. */
+export type LocalCommand = NavigationCommand | "diff";
+
+/**
+ * The local command a prompt carries, or `undefined` when the text is an
+ * ordinary question.
+ *
+ * The match is exact — `/next`, `/prev`, `/diff`, nothing else — so a question
+ * that merely mentions a command (`/next please`, `/diff please`, `next`) still
+ * reaches the agent the reader chose, and only the command itself is answered
+ * locally.
+ */
+export function localCommandOf(text: string): LocalCommand | undefined {
+  if (text === "/next") return "next";
+  if (text === "/prev") return "prev";
+  if (text === "/diff") return "diff";
+  return undefined;
+}
+
+/**
+ * The commands a Host Session announces, in one list, in the order the panel
+ * lists them.
+ *
+ * Named without the slash the reader types (the Host renders it), and
+ * described in English like every other string this façade shows (ADR 0013).
+ * One list for every local command, so the Host never holds two announcements
+ * that could disagree about what the façade answers.
+ */
+export function localCommands(): acp.AvailableCommand[] {
   return [
+    { name: "next", description: "Move to the next Step of the current Tour." },
+    { name: "prev", description: "Move to the previous Step of the current Tour." },
     {
-      name: DIFF_COMMAND,
+      name: "diff",
       description: "Open the native diff of the current Step's comparison — base left, arrival right."
     }
   ];
 }
 
 /**
- * How the announcement reaches the Host: one `available_commands_update` in
- * this session, carrying the full set of commands (the protocol's atomic way of
- * refreshing the list).
+ * How the command list reaches the Host: one `available_commands_update` push
+ * in this session, replacing the list the Host holds.
  */
 export async function emitAvailableCommands(
   client: acp.AgentContext,
-  sessionId: acp.SessionId
+  sessionId: acp.SessionId,
+  commands: acp.AvailableCommand[]
 ): Promise<void> {
   await client.notify(acp.methods.client.session.update, {
     sessionId,
-    update: {
-      sessionUpdate: "available_commands_update",
-      availableCommands: availableCommands()
-    }
+    update: { sessionUpdate: "available_commands_update", availableCommands: commands }
   });
 }
 

@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import type { CodeTour } from "../../store";
-import { emptyWorkspaceBlock, stepBlock, stepBlockWithDiffLink } from "./block";
+import { emptyWorkspaceBlock, noTourNavigationBlock, stepBlock, stepBlockWithDiffLink, tourBoundaryBlock } from "./block";
 import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
 
 const TINY_PNG = Buffer.from(
@@ -584,4 +584,41 @@ test("a Step that comments no change carries no comparison section at all", asyn
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+/**
+ * The explanations a navigation command writes when it cannot move (#442).
+ * They are pinned here, next to the Step Block's own wording: one explanation
+ * per situation, in English, naming the Step with the selector's own spelling,
+ * and carrying nothing of the machine — the same boundary always reads the same.
+ */
+test("a command at the first Step explains there is no previous Step, and moves nothing", () => {
+  assert.equal(
+    tourBoundaryBlock("prev", ARCHITECTURE, 0),
+    "## First Step of the Tour\n\n" +
+      "Already at the first Step (▶ 1/3 — Introduction): there is no previous Step, " +
+      "and the selection has not moved. /next moves forward; the Step selector jumps to any Step."
+  );
+});
+
+test("a command at the last Step explains there is no next Step, and names the Step's fallback title", () => {
+  assert.equal(
+    tourBoundaryBlock("next", ARCHITECTURE, 2),
+    "## Last Step of the Tour\n\n" +
+      "Already at the last Step (▶ 3/3 — Step 3): there is no next Step, " +
+      "and the selection has not moved. /prev moves back; the Step selector jumps to any Step."
+  );
+});
+
+test("a command in a workspace with no Tour explains where Tours come from", () => {
+  const block = noTourNavigationBlock();
+  assert.equal(
+    block,
+    "## No Tour to navigate\n\n" +
+      "This workspace holds no Tour, so /next and /prev have no Step to move to. " +
+      "Nothing has moved: generate a Tour first — the note this session opened with " +
+      "says where Tours are discovered and how to create one."
+  );
+  // The explanation points at the opening note rather than repeating it.
+  assert.ok(!block.includes(".tours/"), "the discovery list stays in the opening note");
 });
