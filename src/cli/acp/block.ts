@@ -61,8 +61,14 @@ export function emptyWorkspaceBlock(): string {
  * because a number alone on its own line reads as a stray fact rather than as
  * where the reader is. The rule that ends the block is what makes a transcript
  * of many Steps read as many blocks instead of one run-on column; it closes the
- * block whatever the Step describes, and only the tail moves — the head stays
- * the Step Diff Link's (ADR 0047).
+ * block whatever the Step describes.
+ *
+ * The heading leads the block (spec #439): the numbered title comes before the
+ * file and the line a comparison names. The comparison section — the Step Diff
+ * Link and the « Native diff — /diff » action — follows the heading and precedes
+ * the description (ADR 0052, evolving the diff-link-first order ADR 0047
+ * recorded); a Step that compares nothing contributes no section, and its block
+ * is byte for byte what it was.
  *
  * The description is the author's Markdown through the one renderer every
  * surface shares, in the mode that leaves a `mermaid` fence for a Host that
@@ -72,23 +78,25 @@ export function emptyWorkspaceBlock(): string {
  * one is a reading surface's work, and this module renders no HTML.
  *
  * The sections are ordered rather than concatenated, so a block that gains a
- * section in front — the Step Diff Link — inserts it and changes nothing else.
- * Nothing of the machine, the moment or the reader enters the text: the same
- * Step always reads the same block.
+ * section — the comparison section under its heading — inserts it and changes
+ * nothing else. Nothing of the machine, the moment or the reader enters the
+ * text: the same Step always reads the same block.
  */
 export async function stepBlock(
   workspace: string,
   tour: CodeTour,
   stepIndex: number,
-  /** The prepared Step Diff Link, already materialised by its own module. */
+  /** The prepared comparison section, already materialised by its own module. */
   diffLink?: string
 ): Promise<string> {
   const step = tour.steps[stepIndex];
   const sections = [
-    // The link the spec reserves the head of the block for (ADR 0047): the
-    // first section and nothing else moves.
-    diffLink ?? "",
+    // The numbered title heads the block (spec #439): position and title in one
+    // heading, before the file and the line a comparison names.
     "## " + (stepIndex + 1) + " / " + tour.steps.length + " — " + stepTitle(step, stepIndex),
+    // The comparison section follows the heading (ADR 0052); a Step that
+    // compares nothing contributes none.
+    diffLink ?? "",
     await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" }),
     // The rule that ends the block. It is a section of its own so a Step the
     // author left without a description still reads as a heading and a rule,

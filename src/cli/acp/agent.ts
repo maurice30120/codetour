@@ -28,9 +28,11 @@ import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf, type AgentProfileState } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
+import type { InternalOpenStepDiffDeps } from "../internalOpenStepDiff";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
+import { DIFF_COMMAND, emitAvailableCommands, runDiffCommand } from "./commands";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
   AGENT_CONFIG_ID,
@@ -166,6 +168,14 @@ export interface CodeTourAcpAgentOptions {
    * and answers nothing: a CodeTour that converses is ticket #434's.
    */
   readonly conversation?: StepConversation;
+  /**
+   * The launcher that opens a Step's native diff for the `/diff` command: the
+   * editor probe and the execution seam, mirroring the terminal command's
+   * (ADR 0048). Absent, the real probe and executor run; a Host or a test
+   * injects them and reads the argv a real launch would run, so only the
+   * executor ever touches a process.
+   */
+  readonly stepDiffLauncher?: InternalOpenStepDiffDeps;
 }
 
 /**
@@ -238,7 +248,11 @@ export function createCodeTourAcpAgent(
       // they are on without moving, typing or asking anything (spec #428, user
       // story 3). It leaves through the same queue and the same write as a
       // change, Step Diff Link included — and it writes no follow location,
-      // because opening a session moves no editor (ticket #437).
+      // because opening a session moves no editor (ticket #437). The session
+      // also announces the commands it handles locally, `/diff` first (spec
+      // #439, ticket #443), through the same queue so the announcement can
+      // never overtake the reply that opened the session.
+      void queueBlock(session.id, () => emitAvailableCommands(context.client, session.id));
       const opening = session.selection;
       if (opening && opening.tour.steps[opening.stepIndex]) {
         void queueBlock(session.id, () =>
@@ -306,7 +320,27 @@ export function createCodeTourAcpAgent(
           "The session is no longer open: start a new one."
         );
       }
+      // The selection confirmed at request time, captured before any await: a
+      // local command is handled against what the reader was reading when they
+      // typed it, even if the selection moves while the command runs (spec
+      // #439, ticket #443).
       const selection = session.selection;
+      const text = questionOf(context.params.prompt);
+      if (text === DIFF_COMMAND) {
+        // Handled locally, through the same queue as every block: no
+        // conversation, no model call, and the session stays open whatever the
+        // outcome — the command writes its confirmation or its explanation.
+        void queueBlock(session.id, () =>
+          runDiffCommand({
+            client: context.client,
+            sessionId: session.id,
+            workspace: session.workspace,
+            selection,
+            launcher: options.stepDiffLauncher
+          })
+        );
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
       const conversation = options.conversation;
       if (!selection || !conversation) {
         throw acp.RequestError.invalidParams(
@@ -326,7 +360,7 @@ export function createCodeTourAcpAgent(
         workspace: session.workspace,
         tour: selection.tour,
         stepIndex: selection.stepIndex,
-        text: questionOf(context.params.prompt)
+        text
       });
       if (stopping.delete(session.id)) {
         // The reader stopped this answer: it is over, and what had streamed is
