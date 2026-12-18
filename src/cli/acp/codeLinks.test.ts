@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { GATEWAY } from "../../test/codeLinkTargets";
-import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
+import {
+  GATEWAY,
+  hostFileTargetPath,
+  hostFileTargets,
+  linkTarget,
+  readHostFileTarget
+} from "../../test/codeLinkTargets";
 import { resolveWorkspaceCodeLinks } from "./codeLinks";
 
 /** A real workspace holding `src/gateway.ts`, named by its physical path. */
@@ -15,19 +20,6 @@ function workspace(): string {
   return root;
 }
 
-/** The destination of the link `[text](…)`, as the Markdown carries it. */
-function linkTarget(markdown: string, text: string): string {
-  const open = markdown.indexOf("[" + text + "](");
-  assert.ok(open >= 0, `expected the link [${text}](…) in:\n${markdown}`);
-  const start = open + text.length + 3;
-  return markdown.slice(start, markdown.indexOf(")", start));
-}
-
-/** Every Host file URL target the Markdown carries. */
-function hostFileTargets(markdown: string): string[] {
-  return [ ...markdown.matchAll(/zed:\/\/file[^)\s]*/g) ].map(match => match[0]);
-}
-
 test("a workspace-relative code link resolves to the Host file URL of the file it names", () => {
   const root = workspace();
   try {
@@ -36,9 +28,9 @@ test("a workspace-relative code link resolves to the Host file URL of the file i
     assert.ok(target.startsWith("zed://file"), `expected a Host file URL in:\n${resolved}`);
     // Read back the way the Host's open listener decodes it (ticket #448):
     // the decoded target is the very file the author named, on every platform.
-    const decoded = parseHostFileUrl(target, localHostPathStyle());
+    const decoded = hostFileTargetPath(target);
     assert.ok(decoded.endsWith("/src/gateway.ts"), `expected the gateway's path in: ${decoded}`);
-    assert.equal(readFileSync(decoded, "utf8"), GATEWAY, "the click opens the file the author named");
+    assert.equal(readHostFileTarget(target), GATEWAY, "the click opens the file the author named");
     assert.equal(resolved, "See [the gateway](" + target + ").", "nothing else moved");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -53,10 +45,8 @@ test("a declared line position travels in the Host contract's own form", () => {
     // The Host contract — Zed's `PathWithPosition::parse_str`, measured —
     // reads the position as a `:line` suffix on the decoded path.
     assert.ok(target.endsWith(":12"), `expected the declared position in: ${target}`);
-    const decoded = parseHostFileUrl(target, localHostPathStyle());
-    const file = decoded.slice(0, -":12".length);
     assert.equal(
-      readFileSync(file, "utf8").split("\n")[11],
+      readHostFileTarget(target).split("\n")[11],
       "export const gateway = \"hop\";",
       "the click opens the file at the declared line"
     );
@@ -101,7 +91,7 @@ test("a missing target is left as written and never replaced by another file", (
     // Exactly one link was resolved, and it opens the file that exists.
     const targets = hostFileTargets(resolved);
     assert.equal(targets.length, 1, `expected exactly one resolved target in:\n${resolved}`);
-    assert.equal(readFileSync(parseHostFileUrl(targets[0], localHostPathStyle()), "utf8"), GATEWAY);
+    assert.equal(readHostFileTarget(targets[0]), GATEWAY);
     assert.ok(!targets[0].includes("ghost"), "no target claims the missing file");
   } finally {
     rmSync(root, { recursive: true, force: true });

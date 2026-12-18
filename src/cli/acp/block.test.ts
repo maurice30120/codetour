@@ -7,8 +7,13 @@ import * as path from "node:path";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import { canonicalWorkspacePath } from "../../core/workspacePath";
 import type { CodeTour } from "../../store";
-import { GATEWAY } from "../../test/codeLinkTargets";
-import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
+import {
+  GATEWAY,
+  hostFileTargetPath,
+  linkTarget,
+  readHostFileTarget,
+  withoutHostFileTargets
+} from "../../test/codeLinkTargets";
 import { emptyWorkspaceBlock, stepBlock, stepBlockWithDiffLink } from "./block";
 import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
 
@@ -133,20 +138,16 @@ test("a Step Block reads as one heading carrying its position and title, its des
     // The code link is resolved before emission into the Host file URL of the
     // file it names, its declared position in the Host contract's own form,
     // read back the way the Host's open listener decodes it (ticket #448).
-    const open = block.indexOf("[the gateway](");
-    assert.ok(open >= 0, `Expected the code link in:\n${block}`);
-    const target = block.slice(open + "[the gateway](".length, block.indexOf(")", open));
+    const target = linkTarget(block, "the gateway");
     assert.ok(target.startsWith("zed://file"), `Expected a Host file URL in:\n${block}`);
     assert.ok(target.endsWith(":12"), `Expected the declared position in: ${target}`);
-    const decoded = parseHostFileUrl(target, localHostPathStyle());
-    const gatewayFile = decoded.slice(0, -":12".length);
     assert.equal(
-      readFileSync(gatewayFile, "utf8"),
+      readHostFileTarget(target),
       GATEWAY,
       "the click opens the file the author named"
     );
     assert.equal(
-      readFileSync(gatewayFile, "utf8").split("\n")[11],
+      readHostFileTarget(target).split("\n")[11],
       "export const gateway = \"hop\";",
       "the click opens it at the declared line"
     );
@@ -160,7 +161,7 @@ test("a Step Block reads as one heading carrying its position and title, its des
     // Nothing of the moment or the reader enters the block; the workspace path
     // appears only inside the Host file URLs of the workspace's own files.
     assert.ok(
-      !block.replace(/zed:\/\/file[^)\s]*/g, "").includes(root),
+      !withoutHostFileTargets(block).includes(root),
       "the workspace path appears only inside resolved Host file URLs"
     );
     assert.equal(await stepBlock(root, ARCHITECTURE, 1), block, "the same Step reads the same block");
@@ -274,7 +275,7 @@ test("a Step that comments a change opens with a link naming the file and both c
     // the literal prefix stripped, the remainder percent-decoded, one leading
     // slash dropped before an absolute Windows path.
     const target = lines[0].slice(lines[0].indexOf("](") + 2, -1);
-    const arrivalPath = parseHostFileUrl(target, localHostPathStyle());
+    const arrivalPath = hostFileTargetPath(target);
     // The mirror this pair of commits derives, on its arrival side: a link
     // that opened another pair, or the base side, would hand the reader a
     // version of the file the Step never comments. The decoded path is in
@@ -514,7 +515,7 @@ test("a creation or a deletion names its empty side in the link", async () => {
     // path is in URL-path form on every platform.
     const creation = (await stepBlockWithDiffLink(root, tour, 0)).split("\n")[0];
     assert.match(creation, / — created in the arrival commit\]\(zed:\/\/file/);
-    const createdTarget = parseHostFileUrl(creation.slice(creation.indexOf("](") + 2, -1), localHostPathStyle());
+    const createdTarget = hostFileTargetPath(creation.slice(creation.indexOf("](") + 2, -1));
     assert.ok(createdTarget.endsWith("arrival/src/created.ts"));
     assert.equal(readFileSync(createdTarget, "utf8"), "export const created = true;\n");
     const createdBase = createdTarget.replace("/arrival/", "/base/");
@@ -524,7 +525,7 @@ test("a creation or a deletion names its empty side in the link", async () => {
     // base side — the last version that existed, never a substitute.
     const deletion = (await stepBlockWithDiffLink(root, tour, 1)).split("\n")[0];
     assert.match(deletion, / — absent from the arrival commit\]\(zed:\/\/file/);
-    const deletedTarget = parseHostFileUrl(deletion.slice(deletion.indexOf("](") + 2, -1), localHostPathStyle());
+    const deletedTarget = hostFileTargetPath(deletion.slice(deletion.indexOf("](") + 2, -1));
     assert.ok(deletedTarget.endsWith("base/src/added.ts"));
     assert.equal(readFileSync(deletedTarget, "utf8"), "const gone = 1;\n");
     const deletedArrival = deletedTarget.replace("/base/", "/arrival/");

@@ -14,8 +14,13 @@ import {
   optionsOf,
   workspace
 } from "../../test/acpHost";
-import { GATEWAY } from "../../test/codeLinkTargets";
-import { localHostPathStyle, parseHostFileUrl } from "../../test/hostFileUrl";
+import {
+  GATEWAY,
+  hostFileTargetPath,
+  hostFileTargets,
+  linkTarget,
+  readHostFileTarget
+} from "../../test/codeLinkTargets";
 
 /**
  * The ACP façade, asserted on the wire a Host sees.
@@ -413,16 +418,12 @@ test(
       // The code link is resolved to the Host file URL of the file it names,
       // with its declared position in the Host contract's own form, read back
       // the way the Host's open listener decodes it (ticket #448).
-      const open = block.indexOf("[the gateway](");
-      assert.ok(open >= 0, `Expected the code link in:\n${block}`);
-      const target = block.slice(open + "[the gateway](".length, block.indexOf(")", open));
+      const target = linkTarget(block, "the gateway");
       assert.ok(target.startsWith("zed://file"), `Expected a Host file URL in:\n${block}`);
       assert.ok(target.endsWith(":12"), `Expected the declared position in: ${target}`);
-      const decoded = parseHostFileUrl(target, localHostPathStyle());
-      const file = decoded.slice(0, -":12".length);
-      assert.equal(readFileSync(file, "utf8"), GATEWAY, "the click opens the file the author named");
+      assert.equal(readHostFileTarget(target), GATEWAY, "the click opens the file the author named");
       assert.equal(
-        readFileSync(file, "utf8").split("\n")[11],
+        readHostFileTarget(target).split("\n")[11],
         "export const gateway = \"hop\";",
         "the click opens it at the declared line"
       );
@@ -439,7 +440,7 @@ test(
         block.includes("[the ghost](src/ghost.ts)"),
         `Expected the missing target as written in:\n${block}`
       );
-      const targets = [ ...block.matchAll(/zed:\/\/file[^)\s]*/g) ];
+      const targets = hostFileTargets(block);
       assert.equal(targets.length, 1, `Expected exactly one resolved code link in:\n${block}`);
     } finally {
       host.connection.close();
@@ -842,7 +843,7 @@ test(
       // Its sides are the commits' snapshots, read back from the mirror
       // through the target the Host's open listener would decode (ticket #448).
       const target = first.slice(first.indexOf("](") + 2, -1);
-      const arrivalPath = parseHostFileUrl(target, localHostPathStyle());
+      const arrivalPath = hostFileTargetPath(target);
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
 
       // Closing the Tour deletes the two sides it materialised.
