@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, realpathSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -343,4 +343,50 @@ test("macOS CLI reports a failing browser launcher", {skip: process.platform !==
     assert.match(result.stderr, /Browser launcher failed: 42/);
     assert.doesNotMatch(result.stdout, /CodeTour: opened/);
   } finally { rmSync(root, {recursive:true, force:true}); }
+});
+
+test("a Tour titled acp is reachable through the prompt and the identity", () => {
+  const { root } = fixture();
+  try {
+    writeFileSync(path.join(root, ".tours", "reserved-acp.tour"), JSON.stringify({
+      title: "acp",
+      steps: [{ title: "Reserved token", description: "A Tour named like the ACP command." }]
+    }));
+    // `acp` names the subcommand a Host launches, so the title no longer opens
+    // it: the command answers for itself and writes no page.
+    const reservedOutput = path.join(root, "reserved.html");
+    const reserved = run(root, ["acp", "--renderer", "html"], reservedOutput);
+    assert.notEqual(reserved.status, 0, "the ACP command does not open a Tour");
+    assert.equal(existsSync(reservedOutput), false);
+
+    // The Tour is still discovered, and the two documented routes still reach
+    // it — the same contract `mcp` kept when its subcommand was retired.
+    const listed = JSON.parse(run(root, ["--internal-list-tours"]).stdout) as { id: string; title: string }[];
+    const selection = String(listed.findIndex(tour => tour.title === "acp") + 1);
+    const prompted = path.join(root, "prompted.html");
+    const chosen = run(root, ["--renderer", "html"], prompted, selection + "\n");
+    assert.equal(chosen.status, 0, chosen.stderr);
+    assert.match(readFileSync(prompted, "utf8"), /A Tour named like the ACP command/);
+    const identity = listed[Number(selection) - 1].id;
+    const identified = path.join(root, "identified.html");
+    const opened = run(root, ["--internal-tour-id", identity, "--renderer", "html"], identified);
+    assert.equal(opened.status, 0, opened.stderr);
+    assert.match(readFileSync(identified, "utf8"), /A Tour named like the ACP command/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the CLI help names the ACP command a Host launches", () => {
+  const { root } = fixture();
+  try {
+    const help = run(root, ["--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /acp\s+speak the Agent Client Protocol/);
+    const acpHelp = run(root, ["acp", "--help"]);
+    assert.equal(acpHelp.status, 0, acpHelp.stderr);
+    assert.match(acpHelp.stdout, /serve\s+serve an agent session on stdin and stdout/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

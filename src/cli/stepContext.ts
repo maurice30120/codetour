@@ -112,7 +112,12 @@ function gitPath(root: string, file: string): string {
   return path.relative(root, worktreePath(root, file)).replace(/\\/g, "/");
 }
 
-function regularFileAtCommit(root: string, ref: string, file: string): boolean {
+/**
+ * Whether a commit holds `file` as a regular file — Git's own answer, which
+ * the display, the diff and the Step Diff Link's snapshot all read, so a
+ * missing path is never confused with a missing commit.
+ */
+export function regularFileAtCommit(root: string, ref: string, file: string): boolean {
   // git ls-tree is authoritative for whether the snapshot exists and is a
   // regular file. A missing path must not be confused with a missing commit.
   const rows = git(root, ["--literal-pathspecs", "ls-tree", ref, "--", file]);
@@ -140,12 +145,71 @@ export function freezeReadonlyTourRefs(root: string, tour: CodeTour): FrozenTour
 /**
  * The comparison a diff step declares, or undefined for a step that displays
  * no pending comparison of its own (embedded content, a URI, no file).
+ *
+ * The Step Diff Link asks this too, so a Step that displays a comparison and a
+ * Step that offers a link to it can never disagree about which one it is.
  */
-function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | undefined {
+export function declaredStepComparison(
+  tour: CodeTour,
+  step: CodeTourStep
+): ComparisonIdentity | undefined {
   if (step.display !== "diff" || !step.file || step.uri || step.contents !== undefined) {
     return undefined;
   }
   return declaredComparison(tour, { file: step.file, baseFile: step.baseFile });
+}
+
+/**
+ * What a Step's declared comparison amounts to once the Tour's refs are frozen:
+ * nothing to compare, a comparison whose commit cannot be read, or the pair
+ * about to be compared.
+ */
+export type StepComparison =
+  | { readonly kind: "none" }
+  | {
+      /** The comparison the Tour declares, which is the one the sentence names. */
+      readonly comparison: ComparisonIdentity;
+      readonly kind: "unavailable";
+      /** Which commit could not be read, and never a substituted version. */
+      readonly message: string;
+    }
+  | { readonly kind: "ready"; readonly comparison: ComparisonIdentity };
+
+/**
+ * Reads a Step's comparison the one way every surface reads it.
+ *
+ * The Step Diff Link that heads a block, the command that opens the native
+ * diff, and a diff Step's own context all decide the same two things from the
+ * same facts: whether the Step compares anything at all, and — the Tour's refs
+ * being frozen — whether both commits could be read. ADR 0048 requires the
+ * block and the command to agree about the pair compared, so the sequence lives
+ * here once and each caller keeps only its own way of saying what it found: the
+ * block states it at the head of the Step, the command throws.
+ *
+ * The refs are asked for only by a Step that compares something, so a Step that
+ * declares no comparison costs no Git call and no file read.
+ */
+export function resolveStepComparison(
+  tour: CodeTour,
+  step: CodeTourStep,
+  /** The frozen refs to read the comparison at, when it declares one. */
+  frozenRefs: () => FrozenTourRefs
+): StepComparison {
+  const declared = declaredStepComparison(tour, step);
+  if (!declared) return { kind: "none" };
+  const refs = frozenRefs();
+  const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
+  if (inaccessible) {
+    return {
+      kind: "unavailable",
+      comparison: declared,
+      message: "Invalid persisted Git commit " + inaccessible + "."
+    };
+  }
+  return {
+    kind: "ready",
+    comparison: { ...declared, baseRef: refs.baseRef ?? "", ref: refs.ref ?? "" }
+  };
 }
 
 /**
@@ -156,14 +220,14 @@ function comparisonOf(tour: CodeTour, step: CodeTourStep): ComparisonIdentity | 
  * version of the code is never substituted (ADR 0043).
  */
 function resolveDiff(root: string, tour: CodeTour, step: CodeTourStep, refs: FrozenTourRefs): ReadonlyStepContext | undefined {
-  const comparison = comparisonOf(tour, step);
-  if (!comparison) return undefined;
+  const read = resolveStepComparison(tour, step, () => refs);
+  if (read.kind === "none") return undefined;
+  const comparison = read.comparison;
   try {
     if (!comparison.baseRef || !comparison.ref) {
       throw new Error("the tour declares no base and arrival commit.");
     }
-    const inaccessible = refs.unavailableBaseRef || refs.unavailableRef;
-    if (inaccessible) throw new Error("Invalid persisted Git commit " + inaccessible + ".");
+    if (read.kind === "unavailable") throw new Error(read.message);
     const head = gitPath(root, comparison.file);
     const base = gitPath(root, comparison.baseFile);
     // ls-tree answers for the tree it walked: a missing path is an absence,
@@ -312,7 +376,13 @@ export function resolveReadonlyStepContext(
   };
 }
 
-function snapshotContent(root: string, ref: string, file: string): StepContextTargetContent {
+/**
+ * One file as a commit holds it, byte for byte.
+ *
+ * The bytes are read with no encoding applied: a binary side has to survive,
+ * which is why a file mirror takes this rather than `sideAt`'s decoded text.
+ */
+export function snapshotContent(root: string, ref: string, file: string): StepContextTargetContent {
   if (!COMMIT_SHA.test(ref) || !file || file === ".." || file.startsWith("../") ||
       path.isAbsolute(file) || !regularFileAtCommit(root, ref, file)) {
     throw new Error("File missing from referenced Git snapshot");

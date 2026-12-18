@@ -46,8 +46,29 @@ export function describeDisplayedStep(
   const target = step.file || step.uri || step.directory || step.view || "";
   const line = context.anchorLine ?? step.line;
   return {
-    target: target ? target + (line ? ":" + line : "") : "",
-    title: step.title || "Step " + (index + 1),
+    target: stepTarget(target, line),
+    title: stepTitle(step, index),
     note: context.kind === "code" ? context.diagnostic : context.note
   };
+}
+
+/**
+ * The readable Tour Anchor: a target with its 1-based line, when it has one.
+ *
+ * Every surface that names the place a Step points at spells it this way — the
+ * terminal reader and the web server in the facts above, and the location a
+ * Host's editor is walked to on a change of Step (ticket #437). It is decided
+ * once, beside the title, so no surface invents a second spelling of it.
+ */
+export function stepTarget(target: string, line: number | undefined): string {
+  return target ? target + (line ? ":" + line : "") : "";
+}
+
+/**
+ * The title a reader heads a Step with: the Step's own, or the number it falls
+ * back to. A surface that lists Steps without displaying them — the Host's Step
+ * selector — labels them with this and nothing else.
+ */
+export function stepTitle(step: CodeTourStep, index: number): string {
+  return step.title || "Step " + (index + 1);
 }

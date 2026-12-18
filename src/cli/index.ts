@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "crypto";
-import { execFileSync, spawn } from "child_process";
+import { spawn } from "child_process";
 import { promises as fs } from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -9,9 +9,9 @@ import { Command, CommanderError } from "commander";
 import { messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../store";
 import { loadTour } from "../store/tourSchema";
-import { discoverToursFromRoot, visibleTours } from "../core/tourDiscovery";
 import { runCreateTourCommand } from "./createTour";
 import { runReviseTourCommand } from "./reviseTour";
+import { runAcpServe } from "./acp/serve";
 import { createStandaloneTourHtml } from "./html";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
@@ -19,12 +19,14 @@ import { installerManagedDirectory, removeInstallerInstallation } from "./instal
 import { renderStepDescriptionMarkdown } from "./stepDescription";
 import { resolveReadonlyStepContext } from "./stepContext";
 import { runTerminalTour } from "./terminal";
+import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
 import { runInternalOpenVsCode } from "./internalOpenVscode";
 import { runInternalValidateTour } from "./internalValidateTour";
 import { openTourInVsCode } from "./openInVscode";
 import { defaultTerminalSession, handOffTtyToTourReader, HANDOFF_FLAG } from "./ttyHandoff";
 import { resolveTourSelection } from "./tourResolution";
 import { runWebTour } from "./web/runWebTour";
+import { discoverWorkspaceTours, repositoryRoot } from "./workspaceTours";
 
 const USAGE = "Usage: codetour [tour] [--renderer terminal|html|vscode|web]";
 
@@ -58,6 +60,7 @@ interface Options {
   internalTour?: string[];
   internalValidateTour?: string[];
   internalOpenVscode?: string[];
+  internalOpenStepDiff?: string[];
   experimentalTtyHandoff?: string[]; }
 
 function buildProgram(): Command {
@@ -88,6 +91,11 @@ function buildProgram(): Command {
     .option("--internal-tour <args...>", "internal: run the terminal reader on a Tour file")
     .option("--internal-validate-tour <args...>", "internal: validate a Tour against its workspace")
     .option("--internal-open-vscode <args...>", "internal: open a Tour file in VS Code at the active step")
+    .option(
+      "--internal-open-step-diff <args...>",
+      "internal: open the native diff of a Tour Step's comparison (Tour file, Step number, optional " +
+        "workspace; the Tour file's Git worktree root when it is omitted)"
+    )
     .option(
       HANDOFF_OPTION,
       "experimental: hand this terminal's control to the Tour reader, " +
@@ -130,6 +138,18 @@ function buildProgram(): Command {
     .action(async (args: string[]) => {
       process.exitCode = await runReviseTourCommand(args);
     });
+  // The ACP agent a Host drives. Like the creation commands it parses its own
+  // (empty) command line and owns its exit code, and `acp` is a reserved token:
+  // a Tour whose title is `acp` reaches the reader through the numbered prompt
+  // or --internal-tour-id, never by name.
+  command
+    .command("acp")
+    .description("speak the Agent Client Protocol, for a Host that runs CodeTour as an external agent")
+    .command("serve")
+    .description("serve an agent session on stdin and stdout")
+    .action(async () => {
+      process.exitCode = await runAcpServe();
+    });
   return command;
 }
 
@@ -153,44 +173,6 @@ function toCliError(error: CommanderError): Error {
     return new Error(`Only one Tour name is allowed. ${USAGE}`);
   }
   return new Error(message);
-}
-
-function repositoryRoot(cwd: string): string {
-  try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd, encoding: "utf8", stdio: [ "ignore", "pipe", "ignore" ]
-    }).trim();
-  } catch {
-    throw new Error("Not inside a Git worktree. Run codetour from a Git repository.");
-  }
-}
-
-async function discover(root: string): Promise<CodeTour[]> {
-  let customDirectory: string | undefined;
-  try {
-    const settings = JSON.parse(await fs.readFile(path.join(root, ".vscode", "settings.json"), "utf8"));
-    if (typeof settings["codetour.customTourDirectory"] === "string") {
-      customDirectory = settings["codetour.customTourDirectory"];
-    }
-  } catch {
-    // A VS Code user setting is unavailable to the autonomous reader.
-  }
-
-  const tours = await discoverToursFromRoot(root, {
-    join: path.join,
-    read: uri => fs.readFile(uri, "utf8"),
-    list: async uri => (await fs.readdir(uri, { withFileTypes: true })).map(entry => ({
-      name: entry.name,
-      isDirectory: entry.isDirectory()
-    })),
-    id: uri => pathToFileURL(uri).toString()
-  }, customDirectory);
-  return visibleTours(tours, {
-    isLinux: process.platform === "linux",
-    isMac: process.platform === "darwin",
-    isWindows: process.platform === "win32",
-    isWeb: false
-  });
 }
 
 async function pickTour(tours: CodeTour[], requested?: string): Promise<CodeTour> {
@@ -352,6 +334,11 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
     return;
   }
 
+  if (options.internalOpenStepDiff) {
+    await runInternalOpenStepDiff(options.internalOpenStepDiff);
+    return;
+  }
+
   // The renderer is validated before Git worktree detection, exactly as the
   // previous hand-rolled parser did: a bad renderer fails anywhere.
   const renderer = options.renderer ?? "terminal";
@@ -361,7 +348,7 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
   }
 
   const root = repositoryRoot(process.cwd());
-  const tours = await discover(root);
+  const tours = await discoverWorkspaceTours(root);
   if (options.internalListTours) {
     console.log(JSON.stringify(tours.map(tour => ({id: tour.id, title: tour.title}))));
     return;

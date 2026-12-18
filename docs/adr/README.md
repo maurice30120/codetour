@@ -51,6 +51,13 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0042 | — | [Open one ACP session per Tour Step and reinject its history only when the session opens](0042-open-one-acp-session-per-tour-step-and-reinject-history-only-on-open.md) |
 | 0043 | — | [Build one Step Context for every reader, without ever substituting another version of the code](0043-build-one-step-context-for-every-reader-without-substituting-versions.md) |
 | 0044 | — | [Serve the web reader from the standalone CLI on loopback](0044-serve-the-web-reader-from-the-standalone-cli-on-loopback.md) |
+| 0045 | — | [Leave the author's Mermaid fence to a Host that draws its own diagrams](0045-leave-the-mermaid-fence-to-a-host-that-draws-its-own-diagrams.md) |
+| 0046 | — | [Select the Tour and the Step with two session configuration options](0046-select-the-tour-and-the-step-with-two-session-configuration-options.md) |
+| 0047 | — | [Write a Step Block as one agent message, not a thread of its own](0047-write-a-step-block-as-one-agent-message.md) |
+| 0048 | — | [Materialise a Step's comparison under the workspace's Git directory, and open it with the one launch a reader can reach](0048-materialise-a-steps-comparison-under-the-git-directory-and-open-it-with-a-command.md) |
+| 0049 | — | [Keep one conversation per Tour Step inside a Host Session that holds none](0049-keep-one-conversation-per-tour-step-inside-a-host-session-that-holds-none.md) |
+| 0050 | — | [Follow a change of Step with one location the Host's editor can open](0050-follow-a-step-change-with-one-location-the-host-can-open.md) |
+| 0051 | — | [Let the Host choose the Agent Profile that answers, as the façade's third option](0051-let-the-host-choose-the-agent-that-answers.md) |
 
 ## Retired former numbers
 
