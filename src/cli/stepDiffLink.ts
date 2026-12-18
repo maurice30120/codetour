@@ -17,6 +17,12 @@
  * — the CLI's own command — is stated beside it. ADR 0048 records both the
  * measurement and why this is the honest shape rather than a handler that
  * pretends.
+ *
+ * The target itself is produced by the one conversion from an absolute path to
+ * a Host file URL (`hostFileUrl`), which emits the URL-path form of the path —
+ * drive letters, UNC paths, separators, spaces, Unicode and reserved characters
+ * included — on every platform, instead of concatenating the prefix with a
+ * native path.
  */
 import * as path from "path";
 import { fileURLToPath } from "url";
@@ -24,6 +30,7 @@ import { comparisonUnavailable } from "../core/stepContextDiff";
 import type { CodeTour } from "../store";
 import { freezeReadonlyTourRefs, resolveStepComparison } from "./stepContext";
 import { relativeTourPath } from "./openInVscode";
+import { hostFileUrl } from "./hostFileUrl";
 import { materialiseStepDiff } from "./stepDiffSnapshots";
 
 /** The name the spec gives the entry, used verbatim in the block. */
@@ -94,9 +101,12 @@ export async function stepDiffLinkSection(
   const label = STEP_DIFF_LINK + " — " + comparison.file +
     ": base `" + baseCommit + "` → arrival `" + arrivalCommit + "`" + absence;
   // The arrival side is what the Step comments, so it is what the link opens;
-  // a file the arrival commit does not hold leaves the base side to open.
-  const target = "zed://file" +
-    (materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath);
+  // a file the arrival commit does not hold leaves the base side to open. The
+  // target is the one multi-platform conversion of that absolute path, never a
+  // prefix concatenated with a native path (ticket #448).
+  const target = hostFileUrl(
+    materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath
+  );
   // Two arguments and no workspace, because that is what a reader can run: they
   // stand at the workspace root the Tour file's path is relative to, and the
   // command resolves the workspace itself — the worktree root of the Tour file's

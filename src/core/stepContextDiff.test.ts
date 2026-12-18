@@ -107,6 +107,27 @@ test("a rename carries both declared paths and the change between them", () => {
     "src/old.ts → src/new.ts");
 });
 
+test("a spelling variant of one declared path is not a rename", () => {
+  // A Windows-authored Tour spells separators as backslashes and may prefix
+  // "./"; Git paths are POSIX-separated on every platform, so both spellings
+  // name the one path the Step comments — not a rename (ticket #448).
+  for (const baseFile of ["src\\player.ts", "./src/player.ts"]) {
+    const diff = stepContextUnifiedDiff(
+      comparison({ baseFile, file: "src/player.ts" }),
+      { present: true, text: source(["const kept = 1;"]) },
+      { present: true, text: source(["const kept = 1;", "const fresh = 2;"]) }
+    );
+    assert.ok(
+      !diff.split("\n").some(row => row.startsWith("rename ")),
+      `Expected no rename lines for ${baseFile} in:\n${diff}`
+    );
+    assert.equal(
+      comparisonPaths({ baseFile, file: "src/player.ts", baseRef: BASE_REF, ref: HEAD_REF }),
+      "src/player.ts"
+    );
+  }
+});
+
 test("a side without a trailing newline says so, exactly as Git does", () => {
   const diff = stepContextUnifiedDiff(
     comparison(),
