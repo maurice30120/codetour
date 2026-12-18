@@ -447,3 +447,65 @@ test("a Step that comments no change opens with no link at all", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/**
+ * A side Git confirms absent from its commit is a creation or a deletion, and
+ * the link says which one it is rather than opening another version in its
+ * place (spec #446, ADR 0043): the empty side is named in the link's label,
+ * and the click opens the side that exists — the arrival side of a creation,
+ * the base side of a deletion.
+ */
+test("a creation or a deletion names its empty side in the link", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-step-link-absent-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "added.ts"), "const gone = 1;\n");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    const baseRef = git("rev-parse", "HEAD");
+    writeFileSync(path.join(root, "src", "created.ts"), "export const created = true;\n");
+    rmSync(path.join(root, "src", "added.ts"));
+    git("add", "-A");
+    git("commit", "-qm", "arrival");
+    const ref = git("rev-parse", "HEAD");
+    const tour: CodeTour = {
+      id: "file:///" + path.join(root, ".tours", "changes.tour"),
+      title: "Changes",
+      baseRef,
+      ref,
+      steps: [
+        { title: "The creation", description: "A file appears.", file: "src/created.ts", display: "diff" },
+        { title: "The deletion", description: "A file leaves.", file: "src/added.ts", display: "diff" }
+      ]
+    };
+
+    // A creation: the base side is empty and named, and the click opens the
+    // arrival side — the file the Step comments. The target is read back the
+    // way the Host's open listener decodes it (ticket #448), so the decoded
+    // path is in URL-path form on every platform.
+    const creation = (await stepBlockWithDiffLink(root, tour, 0)).split("\n")[0];
+    assert.match(creation, / — created in the arrival commit\]\(zed:\/\/file/);
+    const createdTarget = parseHostFileUrl(creation.slice(creation.indexOf("](") + 2, -1), localHostPathStyle());
+    assert.ok(createdTarget.endsWith("arrival/src/created.ts"));
+    assert.equal(readFileSync(createdTarget, "utf8"), "export const created = true;\n");
+    const createdBase = createdTarget.replace("/arrival/", "/base/");
+    assert.equal(readFileSync(createdBase, "utf8"), "", "the absent base side is an empty document");
+
+    // A deletion: the arrival side is empty and named, and the click opens the
+    // base side — the last version that existed, never a substitute.
+    const deletion = (await stepBlockWithDiffLink(root, tour, 1)).split("\n")[0];
+    assert.match(deletion, / — absent from the arrival commit\]\(zed:\/\/file/);
+    const deletedTarget = parseHostFileUrl(deletion.slice(deletion.indexOf("](") + 2, -1), localHostPathStyle());
+    assert.ok(deletedTarget.endsWith("base/src/added.ts"));
+    assert.equal(readFileSync(deletedTarget, "utf8"), "const gone = 1;\n");
+    const deletedArrival = deletedTarget.replace("/base/", "/arrival/");
+    assert.equal(readFileSync(deletedArrival, "utf8"), "", "the absent arrival side is an empty document");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

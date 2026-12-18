@@ -99,7 +99,11 @@ test("the command opens the native diff on the Tour's two commits, at the Step's
       ),
       `Expected the snapshot under the Git directory in: ${basePath}`
     );
-    assert.equal(statSync(arrivalPath).mode & 0o777, 0o444, "the reader cannot save over a capture");
+    assert.equal(
+      statSync(arrivalPath).mode & 0o777,
+      0o444,
+      "read-only is re-applied as an extra protection, not the guarantee itself"
+    );
     assert.equal(path.basename(basePath), path.basename(arrivalPath), "one file name on both sides");
 
     // Stable from one click to the next: the same two paths, not a new copy.
