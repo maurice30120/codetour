@@ -1,7 +1,7 @@
 /**
  * The Step Diff Link section: what a Step Block carries under its numbered
  * title for the change the Step comments (spec #428, ticket #433; reordered by
- * spec #439, ticket #443 — ADR 0052).
+ * spec #439, ticket #443 — ADR 0053).
  *
  * The two sides are snapshots of the Tour's own base and arrival commits,
  * materialised under the workspace's Git directory, so a modified worktree
@@ -16,7 +16,7 @@
  * opens the side the Tour declares, and the one action that opens the native
  * diff — the `/diff` command the façade handles locally — is stated beside it
  * as its own line, so a reader knows what each one opens. The internal command
- * no longer appears in the visible text (ADR 0052); a deletion identifies the
+ * no longer appears in the visible text (ADR 0053); a deletion identifies the
  * starting version its link opens. ADR 0048 records the measurement, and ADR
  * 0052 the evolution this section carries.
  */

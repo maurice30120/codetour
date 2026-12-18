@@ -66,7 +66,7 @@ export function emptyWorkspaceBlock(): string {
  * The heading leads the block (spec #439): the numbered title comes before the
  * file and the line a comparison names. The comparison section — the Step Diff
  * Link and the « Native diff — /diff » action — follows the heading and precedes
- * the description (ADR 0052, evolving the diff-link-first order ADR 0047
+ * the description (ADR 0053, evolving the diff-link-first order ADR 0047
  * recorded); a Step that compares nothing contributes no section, and its block
  * is byte for byte what it was.
  *
@@ -94,7 +94,7 @@ export async function stepBlock(
     // The numbered title heads the block (spec #439): position and title in one
     // heading, before the file and the line a comparison names.
     "## " + (stepIndex + 1) + " / " + tour.steps.length + " — " + stepTitle(step, stepIndex),
-    // The comparison section follows the heading (ADR 0052); a Step that
+    // The comparison section follows the heading (ADR 0053); a Step that
     // compares nothing contributes none.
     diffLink ?? "",
     await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" }),

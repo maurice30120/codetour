@@ -58,7 +58,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0049 | — | [Keep one conversation per Tour Step inside a Host Session that holds none](0049-keep-one-conversation-per-tour-step-inside-a-host-session-that-holds-none.md) |
 | 0050 | — | [Follow a change of Step with one location the Host's editor can open](0050-follow-a-step-change-with-one-location-the-host-can-open.md) |
 | 0051 | — | [Let the Host choose the Agent Profile that answers, as the façade's third option](0051-let-the-host-choose-the-agent-that-answers.md) |
-| 0052 | — | [Open the current Step's native diff with /diff, and lead every block with its numbered title](0052-open-the-current-steps-native-diff-with-diff.md) |
+| 0053 | — | [Open the current Step's native diff with /diff, and lead every block with its numbered title](0053-open-the-current-steps-native-diff-with-diff.md) |
 
 ## Retired former numbers
 
