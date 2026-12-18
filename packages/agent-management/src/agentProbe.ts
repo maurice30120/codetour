@@ -1,5 +1,6 @@
 import * as acp from "@agentclientprotocol/sdk";
 import { spawnAcpAgent, type AcpAgentEntry } from "./acpAgentProcess";
+import { messageOf } from "./messageOf";
 import {
   commandExists,
   type AgentAvailability,
@@ -203,7 +204,7 @@ function classifyProbeFailure(error: unknown): AgentAvailability {
   }
   return {
     state: "connection-error",
-    reason: error instanceof Error ? error.message : String(error)
+    reason: messageOf(error)
   };
 }
 

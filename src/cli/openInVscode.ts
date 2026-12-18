@@ -2,6 +2,7 @@ import { execFile, spawn } from "child_process";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { promisify } from "util";
+import { messageOf } from "codetour-agent-management";
 import { canonicalWorkspacePath } from "../core/workspacePath";
 
 export { canonicalWorkspacePath };
@@ -132,8 +133,7 @@ export async function executeOpenInVsCodePlan(
       const failure = error as Error & { code?: string };
       if (failure.code === "ENOENT") throw new Error(VS_CODE_UNAVAILABLE_MESSAGE);
       throw new Error(
-        "The VS Code opening failed: " +
-          (failure instanceof Error ? failure.message : String(failure))
+        "The VS Code opening failed: " + messageOf(failure)
       );
     }
   }

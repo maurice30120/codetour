@@ -5,12 +5,18 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AGENT_CATALOGUE, commandExists } from "./agentCatalogue";
-import { probeAgentProfile } from "./agentProbe";
-import { clientCapabilities, signInPlan } from "./agentAuth";
-import { spawnAcpAgent, type AcpAgentProcess } from "./acpAgentProcess";
-import { openAskSession, type AskSession } from "./acpSession";
-import { piAcpEntry } from "./piReadonlyLauncher";
+import {
+  AGENT_CATALOGUE,
+  clientCapabilities,
+  commandExists,
+  openAskSession,
+  piAcpEntry,
+  probeAgentProfile,
+  signInPlan,
+  spawnAcpAgent,
+  type AcpAgentProcess,
+  type AskSession
+} from "codetour-agent-management";
 
 /**
  * The manual Pi smoke test of ADR 0034: the only check that runs a real Pi

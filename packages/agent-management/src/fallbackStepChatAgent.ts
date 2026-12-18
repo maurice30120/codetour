@@ -3,6 +3,7 @@ import {
   catalogueProfiles,
   type AcpAgentProfile
 } from "./agentCatalogue";
+import { messageOf } from "./messageOf";
 import {
   createAcpStepChatResponder,
   type AcpStepChatModelMemory,
@@ -141,7 +142,7 @@ export function createFallbackStepChatResponder(
             if (attempt !== generation) throw error;
             // A visible answer belongs to one agent; never splice another into it.
             if (streamed) throw error;
-            const reason = error instanceof Error ? error.message : String(error);
+            const reason = messageOf(error);
             failed.push(`${profile.name} : ${reason}`);
             active = undefined;
             await current.dispose?.();

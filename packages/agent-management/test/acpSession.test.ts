@@ -6,9 +6,9 @@ import * as path from "node:path";
 
 import * as acp from "@agentclientprotocol/sdk";
 
-import type { AcpAgentEntry } from "./acpAgentProcess";
-import { spawnAcpAgent } from "./acpAgentProcess";
-import { openAskSession } from "./acpSession";
+import type { AcpAgentEntry } from "../src/acpAgentProcess";
+import { spawnAcpAgent } from "../src/acpAgentProcess";
+import { openAskSession } from "../src/acpSession";
 
 /**
  * Session-layer tests drive a deterministic fake ACP agent at the real
@@ -26,7 +26,7 @@ interface FakeAgentLogRecord {
   content?: string;
 }
 
-const fakeAgentScript = path.join(__dirname, "fakeAcpAgent.js");
+const fakeAgentScript = path.join(__dirname, "..", "src", "fakeAcpAgent.js");
 
 function fakeAgentEntry(logPath: string, behavior?: string): AcpAgentEntry {
   return {
@@ -381,6 +381,56 @@ test("read-only tool use is granted once, served inside the workspace only, and 
   }
 });
 
+test("a prompt's captured reference serves its own version to fs/read_text_file", async () => {
+  const workspace = createWorkspace();
+  const logPath = path.join(workspace.workspace, "agent.log");
+  const agent = spawnAcpAgent(fakeAgentEntry(logPath, "permission-read"));
+  try {
+    const session = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: agent,
+      cwd: workspace.workspace
+    });
+    try {
+      const requested: string[] = [];
+      const outcome = await session.prompt("Read question", {
+        filePath: "anchor.js",
+        description: "The snapshot is displayed.",
+        code: "const frozen = 1;",
+        provenance: "Snapshot bbbbbbb",
+        // The reader captured this version when the conversation opened:
+        // the agent's file view must serve it, not the disk.
+        readFile: async target => {
+          requested.push(target);
+          return "const frozen = 1;";
+        }
+      });
+
+      assert.equal(outcome.stopReason, "end_turn");
+      const records = await waitForLog(logPath, found =>
+        found.some(
+          record =>
+            record.method === "fs/read_text_file" &&
+            record.params?.path === "anchor.js"
+        )
+      );
+      const insideRead = records.find(
+        record =>
+          record.method === "fs/read_text_file" &&
+          record.params?.path === "anchor.js"
+      );
+      assert.equal(insideRead!.outcome, "allowed");
+      assert.equal(insideRead!.content, "const frozen = 1;");
+      assert.deepEqual(requested, [path.join(workspace.workspace, "anchor.js")]);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await agent.dispose();
+    workspace.cleanup();
+  }
+});
+
 test("cancelling interrupts an in-flight answer and frees the session for the next question", async () => {
   const workspace = createWorkspace();
   const logPath = path.join(workspace.workspace, "agent.log");
@@ -469,13 +519,13 @@ test("a prompt carries the tour step context and receives the complete answer", 
       const blocks = (prompt.params as { prompt: { type: string; text: string }[] })
         .prompt;
       assert.equal(blocks.length, 2);
+      // The Step Context comes first, the question last, as a distinct
+      // demand (ADR 0042).
       assert.equal(blocks[0].type, "text");
-      assert.match(blocks[0].text, /second constant/);
-
-      const contextBlock = blocks[1].text;
-      assert.match(contextBlock, /src\/anchor\.js/);
-      assert.match(contextBlock, /Two constants/);
-      assert.match(contextBlock, /const second = 2;/);
+      assert.match(blocks[0].text, /src\/anchor\.js/);
+      assert.match(blocks[0].text, /Two constants/);
+      assert.match(blocks[0].text, /const second = 2;/);
+      assert.match(blocks[1].text, /second constant/);
 
       // Ask must still be selected and verified before the first prompt.
       assert.ok(
@@ -895,5 +945,57 @@ test("a model change the agent reports by itself is followed", async () => {
   } finally {
     await agent.dispose();
     workspace.cleanup();
+  }
+});
+
+test("a closed session sends session/close only to an agent that negotiated it", async () => {
+  const negotiated = createWorkspace();
+  const plain = createWorkspace();
+  const negotiatedAgent = spawnAcpAgent(
+    fakeAgentEntry(path.join(negotiated.workspace, "agent.log"), "session-close")
+  );
+  const plainAgent = spawnAcpAgent(
+    fakeAgentEntry(path.join(plain.workspace, "agent.log"))
+  );
+  try {
+    // The agent's handshake advertised `session/close`: the client sends it,
+    // then still releases the child process.
+    const negotiatedSession = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: negotiatedAgent,
+      cwd: negotiated.workspace
+    });
+    await negotiatedSession.close();
+    const negotiatedLog = readLog(path.join(negotiated.workspace, "agent.log"));
+    assert.ok(
+      negotiatedLog.some(record => record.method === "session/close"),
+      "the negotiated close was sent"
+    );
+    assert.deepEqual(
+      negotiatedLog.filter(record =>
+        record.method === "session/load" || record.method === "session/resume"
+      ),
+      [],
+      "no session is ever loaded or resumed"
+    );
+
+    // An agent that never advertised it is closed by releasing its process
+    // alone: the optional method is never sent blind.
+    const plainSession = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: plainAgent,
+      cwd: plain.workspace
+    });
+    await plainSession.close();
+    assert.deepEqual(
+      readLog(path.join(plain.workspace, "agent.log"))
+        .filter(record => record.method === "session/close"),
+      []
+    );
+  } finally {
+    await negotiatedAgent.dispose();
+    await plainAgent.dispose();
+    negotiated.cleanup();
+    plain.cleanup();
   }
 });

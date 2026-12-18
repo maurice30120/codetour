@@ -27,6 +27,12 @@ const config = {
     extensions: [".ts", ".js", ".json"],
     alias: {
       "codetour-workspace-identity": path.resolve(__dirname, "packages/workspace-identity/index.js"),
+      // The ACP agent stack is shared by the extension and the CLI, so both
+      // bundles resolve it from the package's own build output.
+      "codetour-agent-management": path.resolve(
+        __dirname,
+        "packages/agent-management/dist/src/index.js"
+      ),
       "codetour-description-renderer": path.resolve(
         __dirname,
         "packages/description-renderer/dist/src/index.js"

@@ -4,6 +4,7 @@ import type { AskSession, TourStepContext } from "./acpSession";
 import { openAskSession } from "./acpSession";
 import type { AcpAgentProfile } from "./agentCatalogue";
 import type { AcpModelSelector, AcpModelValue } from "./acpModelOptions";
+import { messageOf } from "./messageOf";
 import {
   StepChatAgentUnavailableError,
   type StepChatAgentIdentity,
@@ -255,7 +256,7 @@ export function createAcpStepChatResponder(
           outcome = await Promise.race([
             current.prompt(
               request.question,
-              toTourStepContext(request.context),
+              request.context ? { ...toTourStepContext(request.context), provenance: request.reference?.provenance, readFile: request.reference?.readFile } : undefined,
               // Every streamed chunk of the agent's answer is handed to the
               // chat as it arrives, so the reader never waits for the whole
               // generation to finish.
@@ -347,9 +348,6 @@ export function createAcpStepChatResponder(
   };
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Maps the resolver-captured step context onto the prompt context. An
@@ -358,22 +356,18 @@ function messageOf(error: unknown): string {
  */
 function toTourStepContext(context: StepChatContext): TourStepContext {
   if (context.available) {
-    // A diff step shows two snapshots: both sides are transmitted, each
-    // identified with its own path and Git commit, so the agent discusses
-    // the comparison the reader actually sees.
+    // A diff step displays a comparison: its complete unified diff travels,
+    // under the commits and paths it compares, so the agent discusses the
+    // comparison the reader actually sees (ADR 0043).
     if ("diff" in context) {
-      const { original, modified } = context.diff;
+      const { text, baseFile, baseRef, file, ref } = context.diff;
       return {
         filePath: context.path,
         description: context.description,
         code: [
-          `Original (${original.ref}) ${original.path}:`,
-          "```",
-          original.code,
-          "```",
-          `Modified (${modified.ref}) ${modified.path}:`,
-          "```",
-          modified.code,
+          `Comparison of ${baseFile} (${baseRef}) with ${file} (${ref}):`,
+          "```diff",
+          text,
           "```"
         ].join("\n")
       };
@@ -381,13 +375,18 @@ function toTourStepContext(context: StepChatContext): TourStepContext {
     return {
       filePath: context.path ?? "",
       description: context.description,
-      code: context.code
+      code: context.code,
+      codeNotice: context.diagnostic
     };
   }
   return {
     filePath: context.path ?? "",
     description: context.description,
     code: "",
-    codeUnavailable: true
+    codeUnavailable: true,
+    // A target that cannot be displayed still says why — a missing
+    // comparison and its commits included: the agent reads the same
+    // diagnostic the reader shows instead of guessing.
+    codeNotice: context.diagnostic
   };
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert";
 import { runInNewContext } from "node:vm";
-import { createTourWebviewHtml } from "./markdown";
+import { contextNoticeHtml, createTourWebviewHtml } from "./markdown";
 
 function baseModel() {
   return {
@@ -1501,4 +1501,32 @@ test("the Model control stores the reader's choice and follows the agent's confi
   assert.ok(modelSelect.innerHTML.includes(
     '<option value="" selected>Agent-managed model</option>'
   ));
+});
+
+test("createTourWebviewHtml shows the diagnostic of a degraded Step Context", () => {
+  const notice = contextNoticeHtml("The anchor was not found; the whole file is sent.");
+  const html = createTourWebviewHtml({
+    ...baseModel(),
+    chatExchanges: [{
+      question: "Où est l'ancre ?",
+      answerHtml: "<p>Réponse</p>",
+      contextNoticeHtml: notice
+    }]
+  }, "test-nonce");
+
+  // The reader reads what the agent was told about the code it received:
+  // the question's context was degraded, and the whole file travelled. The
+  // block is the shared render's, placed as it comes.
+  assert.ok(html.includes(notice), "the webview places the shared notice");
+});
+
+test("createTourWebviewHtml shows the displayed Step's own notice in the same block", () => {
+  const html = createTourWebviewHtml({
+    ...baseModel(),
+    sourceDiagnostic: "binary file not displayable"
+  }, "test-nonce");
+
+  // One render for the three places the notice appears: the Step's own
+  // diagnostic is the same paragraph as a question's.
+  assert.ok(html.includes(contextNoticeHtml("binary file not displayable", { status: true })));
 });

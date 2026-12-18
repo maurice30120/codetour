@@ -43,6 +43,9 @@ jobs:
       - name: Compiled tests
         if: matrix.suite == 'compiled'
         run: npx tsc -p tsconfig.test.json && node scripts/run-compiled-tests.js dist/test
+      - name: Agent management tests
+        if: matrix.suite == 'compiled'
+        run: npm test --prefix packages/agent-management
       - name: Renderer tests
         if: matrix.suite == 'renderer'
         run: npm test --prefix packages/description-renderer
@@ -84,6 +87,8 @@ jobs:
         run: node scripts/sync-renderer-dep.js
       - name: Compiled tests
         run: npx tsc -p tsconfig.test.json && node scripts/run-compiled-tests.js dist/test
+      - name: Agent management tests
+        run: npm test --prefix packages/agent-management
       - name: Renderer tests
         run: npm test --prefix packages/description-renderer
       - name: Script tests

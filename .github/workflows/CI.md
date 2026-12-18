@@ -13,6 +13,8 @@ GitHub's 15-minute acquisition limit, which cancelled the job, while the Intel
 image runs the same Darwin code paths. These builds verify the VSIX but do not
 retain it as an Actions artifact.
 
+The compiled test job also runs the agent-management package tests on each OS.
+
 To download an installable VSIX, publish a GitHub release. The Release workflow
 checks out its tag and, on five runners (`darwin-arm64`, `darwin-x64`,
 `linux-x64`, `linux-arm64`, `win32-x64`), packages the platform VSIX and the

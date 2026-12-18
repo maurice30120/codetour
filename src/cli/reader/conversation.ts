@@ -1,16 +1,17 @@
 import type { CodeTour } from "../../store";
 import { StepConversations, type StepConversationExchange } from "../../agent/stepConversations";
-import type { AcpModelSelector } from "../../agent/acpModelOptions";
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type {
+  AcpModelSelector,
+  StepChatAgentIdentity
+} from "codetour-agent-management";
 import { buildStepChatContext } from "../stepChatSupport";
-import type { CommitFileReader, ConversationResponder, StepContextResolver } from "./collaborators";
+import type { ConversationResponder, StepContextResolver } from "./collaborators";
 
 export interface TourStepConversationOptions {
   tour: CodeTour;
   root: string;
   responder: ConversationResponder | undefined;
   resolveStepContext: StepContextResolver;
-  readCommitFile: CommitFileReader;
   /** Notified after every exchange update, so the adapter repaints the panel. */
   onChange?: () => void;
 }
@@ -30,13 +31,34 @@ export class TourStepConversation {
   private readonly store = new StepConversations();
 
   constructor(private readonly options: TourStepConversationOptions) {
-    if (options.responder) {
-      this.store.setResponder(options.responder);
+    const responder = options.responder;
+    if (responder) {
+      // The reader's port provides the agent stack; the engine owns the one
+      // ACP session, opened at the first question of a Step (ADR 0042).
+      this.store.setAgents({
+        openSession: () => responder.openSession(),
+        selectModel: value => responder.selectModel?.(value)
+      });
     }
   }
 
+  /**
+   * Whether an Agent Profile can answer questions. A wired responder whose
+   * probe settled with nothing installed leaves the reader without one: the
+   * panel then explains itself instead of offering a conversation nobody
+   * serves (spec #93).
+   */
   get hasResponder(): boolean {
-    return this.options.responder !== undefined;
+    return this.options.responder !== undefined && !this.options.responder.unavailable?.();
+  }
+
+  /**
+   * The connection the reader must run itself, with the exact command to
+   * copy: the plan a terminal method declared, or the failure of the reader's
+   * own request. Undefined when there is nothing to do.
+   */
+  get connectionNotice(): string | undefined {
+    return this.options.responder?.notice?.();
   }
 
   /**
@@ -45,38 +67,82 @@ export class TourStepConversation {
    * the preselection before that.
    */
   get agentIdentity(): StepChatAgentIdentity | undefined {
-    return this.store.identity();
+    // The open conversation's session names the agent its handshake proved
+    // effective; before any question, the reader's agent stack names the
+    // preselection.
+    return this.store.identity() ?? this.options.responder?.identity?.();
   }
 
   /**
    * The model selector the answering agent announces right now, with the model
-   * it confirms: undefined until a session announces one, so the model picker
-   * never lists values no agent offered (ADR 0033, ticket #266). It travels
-   * through the store, the conversation's owner, exactly like the identity.
+   * it confirms: undefined until the answering Agent Profile announces one, so
+   * the model picker never lists values no agent offered (ADR 0033, ticket
+   * #266). It travels through the store, the conversation's owner, exactly
+   * like the identity.
    */
   get announcedModel(): AcpModelSelector | undefined {
-    return this.store.model();
+    // The open conversation's session announces the models the answering
+    // agent holds; before any question, the agent stack's own view answers.
+    const models = this.store.models();
+    if (!models?.model && !models?.options.length) {
+      return this.options.responder?.model?.();
+    }
+    const port = this.options.responder?.model?.();
+    return {
+      optionId: port?.optionId ?? "model",
+      value: models.model ?? "",
+      values: [...models.options]
+    };
   }
 
   /** Whether the responder accepts a model change at all (ticket #266). */
   get canSelectModel(): boolean {
-    return this.store.canSelectModel;
+    return this.options.responder?.selectModel !== undefined;
   }
 
   get agentNames(): readonly string[] {
     return this.options.responder?.agentNames ?? [];
   }
 
-  get hasAnswerInFlight(): boolean {
-    return this.store.hasAnswerInFlight();
+  get canRefreshAgents(): boolean {
+    return this.options.responder?.refreshAgents !== undefined;
+  }
+
+  refreshAgents(): Promise<void> | undefined {
+    return this.options.responder?.refreshAgents?.();
+  }
+
+  /** True once any conversation of the reader holds an exchange. */
+  get hasConversations(): boolean {
+    return this.store.hasConversations();
+  }
+
+  /**
+   * Clears every conversation of the reader through the engine, which also
+   * releases the active ACP session and its child process (spec #383, ADR 0042).
+   * The next question opens a session with a complete Step Context and no
+   * history.
+   */
+  clear(): void {
+    this.store.clear();
+    this.options.onChange?.();
   }
 
   selectAgent(name: string): Promise<void> | undefined {
-    return this.options.responder?.selectAgent?.(name);
+    const selected = this.options.responder?.selectAgent?.(name);
+    // The reader's choice replaces the agent that answers: the conversation's
+    // session is released and its history stays (ADR 0042).
+    this.store.agentChanged();
+    return selected;
   }
 
-  prepareModels(): Promise<void> | undefined {
-    return this.options.responder?.prepareModels?.();
+  /**
+   * Settles the agent state the pickers list: the profiles' availability and
+   * the models the answering one announces. Undefined when the responder has
+   * nothing to settle (an injected fake).
+   */
+  settle(): Promise<void> | undefined {
+    return this.options.responder?.settle?.();
   }
 
   /**
@@ -92,9 +158,22 @@ export class TourStepConversation {
     return this.store.view(String(step)).exchanges;
   }
 
+  capturedProvenance(step: number): string | undefined {
+    return this.store.view(String(step)).capturedProvenance;
+  }
+
   /** True while the Step's previous answer is still streaming. */
   isResponding(step: number): boolean {
     return this.store.view(String(step)).responding;
+  }
+
+  /**
+   * Binds the conversation to the Step the reader displays: navigating to the
+   * Step that is already active creates nothing, another Step releases the
+   * session and its child (ADR 0042).
+   */
+  activate(step: number): void {
+    this.store.activate(String(step));
   }
 
   /**
@@ -105,7 +184,7 @@ export class TourStepConversation {
    * happens for a missing Step.
    */
   ask(step: number, question: string): Promise<void> {
-    const { tour, root, resolveStepContext, readCommitFile, onChange } = this.options;
+    const { tour, root, resolveStepContext, onChange } = this.options;
     const stepData = tour.steps[step];
     if (!stepData) return Promise.resolve();
     // The grounding context is built once, at question time, from the Step
@@ -114,8 +193,13 @@ export class TourStepConversation {
       String(step),
       question,
       {
-        context: () => buildStepChatContext(tour, stepData,
-          resolveStepContext(root, tour, stepData), readCommitFile),
+        context: () => {
+          const displayed = resolveStepContext(root, tour, stepData);
+          const context = buildStepChatContext(stepData, displayed);
+          return displayed.provenance && displayed.readFile
+            ? { context, reference: { provenance: displayed.provenance, readFile: displayed.readFile } }
+            : context;
+        },
         workspaceRoot: root
       },
       onChange
@@ -137,7 +221,10 @@ export class TourStepConversation {
    * Release the responder's agent resources through the store; the session
    * is over, and the promise settles once those resources are released.
    */
-  dispose(): Promise<void> {
-    return this.store.dispose();
+  async dispose(): Promise<void> {
+    // The engine closes the conversation's session and waits for its child to
+    // be released; the port then releases the agent stack itself.
+    await this.store.dispose();
+    await this.options.responder?.dispose?.();
   }
 }

@@ -1,10 +1,12 @@
 import { randomBytes } from "crypto";
 import * as vscode from "vscode";
-import { ActiveTour, CodeTourStep, store } from "../store";
+import { ActiveTour, store } from "../store";
 import { getTourTitle } from "../utils";
 import { renderPreviewDescription } from "./description";
 import { createTourWebviewHtml } from "./markdown";
+import { getStepAnchorLabel, getStepTitle } from "./stepLabel";
 import {
+  activateStepChatStep,
   askTourStepQuestion,
   chooseStepChatAgent,
   chooseStepChatModel,
@@ -187,15 +189,20 @@ export async function renderTourStep(): Promise<void> {
 
   const token = randomBytes(16).toString("base64");
   current.rendered = { active, step: stepNumber, token };
+  // The conversation is bound to the step the reader displays: another step
+  // or Tour releases the previous session and its child (ADR 0042).
+  activateStepChatStep(tour.id, stepNumber);
   const chat = getStepChatConversationView(tour.id, stepNumber);
   current.panel.title = `CodeTour — ${getTourTitle(tour)}`;
   current.panel.webview.html = createTourWebviewHtml({
-    tourTitle: getTourTitle(tour), tourId: tour.id, stepNumber,
-    stepCount: tour.steps.length, stepTitle: step.title || `Step ${stepNumber + 1}`,
+    tourTitle: getTourTitle(tour), codeProvenance: active.codeProvenance, tourId: tour.id, stepNumber,
+    stepCount: tour.steps.length, stepTitle: getStepTitle(step, stepNumber),
     anchorLabel: getStepAnchorLabel(step), description,
+    sourceDiagnostic: active.renderedSource?.step === stepNumber ? active.renderedSource.diagnostic : undefined,
     questions: step.questions,
     canEdit: store.canEditTour,
     chatExchanges: chat.exchanges,
+    chatProvenance: chat.capturedProvenance,
     chatResponding: chat.responding,
     chatAgent: chat.agent,
     chatAgents: chat.agents,
@@ -233,13 +240,6 @@ export function disposeTourWebview(): void {
   view = undefined;
   previous?.panel.dispose();
   store.isExpandedViewOpen = false;
-}
-
-function getStepAnchorLabel(step: CodeTourStep): string {
-  const file = step.file || step.uri;
-  if (!file) return step.directory || step.view || "Presentation";
-  return file + (step.line ? ` : ${step.line}` : "") +
-    (step.display === "diff" ? " · Diff" : "");
 }
 
 const ALLOWED_COMMANDS = /^(codetourIA\.|vscode\.open$)/;

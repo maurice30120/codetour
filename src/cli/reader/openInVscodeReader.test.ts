@@ -173,7 +173,13 @@ test("a failing opening never lands between the voice warning and the Agent Prof
   const collaborator = new ScriptedOpenInVsCode();
   const responder: ConversationResponder = {
     identity: () => ({ agent: "Fake", effective: false }),
-    answer: async () => "Fake answer"
+    openSession: () => ({
+      identity: () => ({ agent: "Fake", effective: false }),
+      models: () => undefined,
+      prompt: async () => "Fake answer",
+      cancel: () => undefined,
+      close: async () => undefined
+    })
   };
   const reader = harness(collaborator.invoker, responder);
   await reader.open();
@@ -196,7 +202,13 @@ test("the `o` shortcut is not taken in ask mode", async () => {
   // never enters ask mode and the test would prove nothing.
   const responder: ConversationResponder = {
     identity: () => ({ agent: "Fake", effective: false }),
-    answer: async () => "Fake answer"
+    openSession: () => ({
+      identity: () => ({ agent: "Fake", effective: false }),
+      models: () => undefined,
+      prompt: async () => "Fake answer",
+      cancel: () => undefined,
+      close: async () => undefined
+    })
   };
   const reader = harness(collaborator.invoker, responder);
   await reader.open();

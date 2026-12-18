@@ -29,10 +29,13 @@ const host = createVscodeHost({
       },
       [`${HEAD_REF}:/workspace/src/player.ts`]: {
         content: [
-          "const state = 0;",
-          "const fresh = 1;",
-          "const anchor = 2;",
-          "const more = 3;"
+          'import { store } from "./store";',
+          "",
+          "startPlayer();",
+          "// anchor line",
+          "// step 6",
+          "// step 6 end",
+          "const rule = playbackRule();"
         ].join("\n")
       }
     }

@@ -310,7 +310,8 @@ test("the CLI help documents the terminal renderer as the default", () => {
   try {
     const result = run(root, ["--help"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /--renderer <type>\s+open the Tour as terminal \(default\), html, or vscode/);
+    assert.match(result.stdout, /--renderer <type>\s+open the Tour as terminal \(default\), html, vscode, or web/);
+    assert.match(result.stdout, /--no-open\s+with --renderer web/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

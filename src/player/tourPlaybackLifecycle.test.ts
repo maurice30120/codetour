@@ -221,7 +221,7 @@ test("the finish action starts the next tour of a series without an extra counte
   await host.vscode.commands.executeCommand("codetourIA.finishTour", "2 - Beta Tour");
   await host.waitFor(() => host.panelHtml().includes("Beta entry"));
   assert.equal(store.activeTour.tour.title, "2 - Beta Tour");
-  assert.match(host.panelHtml(), /<small>Beta Tour<\/small>/);
+  assert.match(host.panelHtml(), /<small>Beta Tour · Current code<\/small>/);
   assert.match(host.panelHtml(), /1 \/ 1/);
   assert.equal(host.liveThreads().length, 0);
 
@@ -256,9 +256,11 @@ test("rapid navigation settles on the last requested step", async () => {
   await sleep(150);
 
   assert.match(host.panelHtml(), /<h1>Alpha entry<\/h1>/);
-  assert.deepEqual(anchorRanges(SMALL_ICON_URL), [
-    { uri: "file:/workspace/src/alpha.ts", line: 1 }
-  ]);
+  // The Tour declares an explicit SHA equal to HEAD: the entry step reads
+  // and marks that snapshot, never the worktree file.
+  assert.deepEqual(anchorRanges(SMALL_ICON_URL).map(({ uri, line }) => ({
+    snapshot: uri.includes(HEAD_REF), line
+  })), [{ snapshot: true, line: 1 }]);
   assert.equal(
     host.executedCommands.filter(([id]) => id === "vscode.diff").length,
     diffCallsBefore,

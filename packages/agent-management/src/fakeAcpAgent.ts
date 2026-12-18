@@ -3,6 +3,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { messageOf } from "./messageOf";
 
 /**
  * A deterministic fake ACP agent used by the session-layer tests. It runs as
@@ -237,9 +238,21 @@ agent.onRequest(acp.methods.agent.initialize, context => {
   const authMethods = announcedAuthMethods(context.params.clientCapabilities);
   return {
     protocolVersion: acp.PROTOCOL_VERSION,
-    agentCapabilities: {},
+    // Only an agent whose handshake advertises `session/close` may be sent
+    // one: the fake agent announces it on request so a client test can prove
+    // the negotiation (ADR 0042).
+    agentCapabilities:
+      behavior === "session-close" ? { sessionCapabilities: { close: {} } } : {},
     ...(authMethods ? { authMethods } : {})
   };
+});
+
+agent.onRequest(acp.methods.agent.session.close, context => {
+  log({
+    method: "session/close",
+    params: context.params as unknown as Record<string, unknown>
+  });
+  return {};
 });
 
 /**
@@ -660,7 +673,7 @@ function toRefusal(error: unknown): { code: number; message: string } {
   }
   return {
     code: -1,
-    message: error instanceof Error ? error.message : String(error)
+    message: messageOf(error)
   };
 }
 

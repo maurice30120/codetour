@@ -96,6 +96,12 @@ from the composition root (`runTerminalTour` in `src/cli/terminal.ts`):
 or superseded render changes nothing here)
 
 - `tourTitle` — untruncated; the adapter fits it to `layout.titleWidth`.
+- `codeProvenance` — the Code Provenance label the adapter paints next to
+  the title (ADR 0043, ticket #390): `Current code`, `Snapshot <sha>`,
+  `Comparison <base> → <sha>`, `Embedded content`, `Local changes` or
+  `Code unavailable (<ref> inaccessible)`. One derivation for every reader
+  lives in `src/core/codeProvenance.ts`; the adapter joins it to the fitted
+  title and never re-spells it.
 - `stepCount` — the reading position as numbers: the displayed Step's
   `index` (0-based) and the Tour's `count`. The adapter formats the
   `"step n/N"` counter — `"step 0/0"` for a Tour without steps.
@@ -119,7 +125,11 @@ base/head parenthetical already stripped, the `tag` (`"n/a"` when
 unavailable), and the raw unwrapped `lines`. Wrapping and diff row coloring
 are painting.
 
-**Tour Step Conversation** (`conversation`) — the panel title, its `meta`
+**Tour Step Conversation** (`conversation`) — the panel title, the
+`capturedProvenance` captured when the conversation opened (`"Context:
+Snapshot abc1234, captured at 10:42"`, absent until the first question
+captures it; like `meta`, a preformatted display fragment the panel head
+paints verbatim and never recomputes), its `meta`
 (`"no agent"`, `"ready"` or `"n exchanges"` — a display fragment the panel
 head paints verbatim; restructuring it would churn the paint layer
 disproportionately, a stated decision), `hasResponder`, `agent` — the agent
@@ -192,6 +202,10 @@ the previous view model, then prints the message after the restore
 while an answer streams, `"READ"` otherwise; ask mode wins the chip.
 `status.hints` is the exact key-hint string — ask mode replaces it with
 `" enter send · esc cancel"` — with the compact variant below 120 columns.
+The `c clear` hint appears while the reader holds at least one exchange, and
+the `m model`/`h agent` hints yield while an answer streams: the key map, not
+the engine, decides what the reading surface offers, and the engine alone
+decides that a change asked mid-answer is ignored.
 
 `status.rightSegments` is ordered by fixed precedence; index 0 always
 survives truncation:
@@ -235,6 +249,11 @@ deletes. In reading mode:
 - `a` enters ask mode when an agent is installed and no answer streams;
 - `m` opens the model picker when the responder accepts a model change and no
   answer streams — see below;
+- `c` clears every conversation of the reader, exactly like the web reader's
+  **Clear** button: the histories are forgotten and the ACP session that
+  answers is released, so the next question opens a fresh one with the whole
+  Step Context and no history. Only the unmodified key is the command, and it
+  stays terminal-owned while the reader holds no conversation;
 - digits `1`-`9` ask the matching suggested question of the active Step,
   ignored while an answer streams;
 - `q` (or `Escape`) interrupts the Step's answer in flight while one

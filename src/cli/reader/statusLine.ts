@@ -1,4 +1,4 @@
-import type { StepChatAgentIdentity } from "../../agent/stepChatContract";
+import type { StepChatAgentIdentity } from "codetour-agent-management";
 import type { ConversationState, ReaderStatusLine } from "./viewModel";
 
 /**
@@ -41,6 +41,8 @@ export interface StatusLineInput {
   /** Whether the responder accepts a model change; owns the `m model` hint (ticket #266). */
   canSelectModel: boolean;
   canSelectAgent?: boolean;
+  /** Whether the reader holds conversations, which owns the `c clear` hint. */
+  canClearConversations?: boolean;
   /** The latest nonblocking Open-in-VS Code failure, cleared by a later success. */
   openWarning: string | undefined;
   /**
@@ -70,6 +72,7 @@ export function statusLine(input: StatusLineInput): ReaderStatusLine {
     } else if (input.canSelectModel && !responding) {
       keys.push("m model");
     }
+    if (input.canClearConversations) keys.push("c clear");
     if (input.canOpenInVsCode) keys.push("o VS Code");
     // While an answer streams, quitting would lose it: the same key first
     // interrupts the answer in flight (ADR 0027).

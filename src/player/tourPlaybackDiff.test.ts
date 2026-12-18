@@ -138,7 +138,7 @@ test("a diff step opens the persisted Git comparison and marks only the modified
   }
 });
 
-test("an unavailable diff follows the existing fallbacks and keeps the tour readable", async () => {
+test("an unavailable comparison keeps the tour readable and opens no substitute", async () => {
   await host.vscode.commands.executeCommand("codetourIA.endTour");
   await host.waitFor(() => store.activeTour === null);
 
@@ -166,7 +166,7 @@ test("an unavailable diff follows the existing fallbacks and keeps the tour read
 
   await host.waitFor(() =>
     host.messages.some(message =>
-      message.includes("file unavailable: src/gone.ts")
+      message.includes("comparison unavailable: src/gone.ts")
     )
   );
   await host.vscode.commands.executeCommand("codetourIA.showStepDescription");

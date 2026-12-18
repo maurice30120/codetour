@@ -167,9 +167,11 @@ When you record a tour, you'll be asked which git "ref" to associate it with. Th
 You can choose to associate with the tour with the following ref types:
 
 - `None` - The tour isn't associated with any ref. The benefit of this option is that it enables the code to be edited as part of the tour, since the tour will walk the user through whichever branch/commit they have checked out (e.g. interactive tutorials).
-- `Current Branch` - The tour is restricted to the current branch. This can have the same resiliency challenges as `None`, but, it allows you to maintain a special branch for your tours that can be versioned seperately. If the end-user has the associated branch checked out, then the tour will enable them to make edits to files as its taken. Otherwise, the tour will replay with read-only files.
-- `Current Commit` - The tour is restricted to the current commit, and therefore, will never get out of sync. If the end-user's `HEAD` points at the specified commit, then the tour will enable them to make edits to files as its taken. Otherwise, the tour will replay with read-only files.
-- Tags - The tour is restricted to the selected tag, and therefore, will never get out of sync. The repo's entire list of tags will be displayed, which allows you to easily select one.
+- `Current Branch` - The tour is restricted to the current branch. This can have the same resiliency challenges as `None`, but, it allows you to maintain a special branch for your tours that can be versioned seperately. The branch is resolved to its commit when the tour opens, and the reader displays that snapshot for the whole reading session.
+- `Current Commit` - The tour is restricted to the current commit, and therefore, will never get out of sync. The reader always displays that commit, even when it is the checkout's `HEAD`: a modified worktree never changes what the tour reads.
+- Tags - The tour is restricted to the selected tag, and therefore, will never get out of sync. The repo's entire list of tags will be displayed, which allows you to easily select one. Like a branch, the tag is resolved to its commit when the tour opens.
+
+Whatever the ref, the code a tour displays is read-only, and the reader always names it next to the tour title: `Current code`, `Snapshot <sha>`, `Comparison <base> → <sha>`, `Embedded content`, `Local changes`, or `Code unavailable (<ref> inaccessible)`. The label names the version the reader displays, derived from the tour's refs and the state of the workspace: a worktree with uncommitted changes reads `Local changes`, a clean one `Current code`, and a tour that declares a ref keeps its snapshot or comparison whatever the description says. The Tour Step Conversation captures that same Code Provenance when its session opens, and its agent reads the same version through ACP, never the worktree.
 
 At any time, you can edit the tour's ref by right-clicking it in the `CodeTour` tree and selecting `Change Git Ref`. This let's you "rebase" a tour to a tag/commit as you change/update your code and/or codebase.
 
@@ -205,7 +207,7 @@ Within the `.tours` (or `.vscode/tours`) directory, you can organize your tour f
 - `steps` _(Required)_ - An array of tour steps
   - `description` _(Required)_ - The text which explains the current file/line number, and can include plain text and markdown syntax
   - `file` - The file path (relative to the workspace root) that this step is associated with
-  - `display` - Set to `"diff"` to compare the file at `baseRef` and `ref`. The reader uses immutable Git snapshots, including when `ref` is the current HEAD. Unavailable comparisons fall back to the current file.
+  - `display` - Set to `"diff"` to compare the file at `baseRef` and `ref`. The reader uses immutable Git snapshots, including when `ref` is the current HEAD. An unavailable comparison stays unavailable: the description and the conversation remain, and no other version of the code is substituted.
   - `baseFile` - The file path at `baseRef` for a renamed file; `file` is its path at `ref`. Added files have an empty left side.
   - `directory` - The path of a directory (relative to the workspace root) that this step is associated with. _Note: This property takes precedence over the `file` property, and so will "win" if both are present._
   - `uri` - An absolute URI that this step is associated with. Note that `uri` and `file` are mutually exclusive, so only set one per step
@@ -433,3 +435,36 @@ if (codeTourExtension) {
 Use Edit in the CodeTour tree or comment toolbar. The extension opens an untitled Markdown draft document and restores inline comments if the expanded view was open. Typing updates the session draft. **CodeTour IA: Save Step** writes it to the `.tour` file; **Cancel Step Editing** discards it. The document's normal Save action does not save the tour. New-tour recording continues to use native comments. Navigation, reordering, ending the tour and opening expanded reading ask whether to save, discard or cancel when the active step has an unsaved draft.
 
 
+
+## Local web reader
+
+From a workspace containing Tours, run `codetour --renderer web` to open the
+interactive reader in your browser. Specify a Tour title after `codetour` to
+open that Tour directly: `codetour "Tour title" --renderer web`. The CLI prints
+the local URL; use `--no-open` to copy it into a browser yourself. Quit from the
+page or press Ctrl+C in the terminal that launched it. Every tab reads the same
+session, so a refreshed tab lands on the Tour step you had reached. The
+standalone CLI includes the web assets and Mermaid renderer, so the reader
+itself does not need an external network connection.
+
+Next to the Tour title, the reader names the Code Provenance of the code it
+displays — `Current code`, `Snapshot <sha>`, `Comparison <base> → <sha>`,
+`Embedded content`, `Local changes`, or `Code unavailable (<ref> inaccessible)`
+— exactly as the terminal reader and VS Code name it for the same step (see
+[Versioning Tours](#versioning-tours)). A conversation captures the Step
+Context when its agent session opens; edits made afterward are not automatically
+resynchronized during that session. An agent's own native tools are outside this
+context guarantee and can access other data.
+
+In **Conversation**, select an available Agent Profile and, when offered, a
+model. Type a question and choose **Send**; **Stop** interrupts an answer and
+**Clear** forgets the step conversations. Each answer names the Agent Profile
+that produced it with the model it confirmed, and a question whose Step Context
+had to degrade — an anchor that matched nothing, a line out of bounds — shows
+the same diagnostic VS Code and the terminal reader display. **Retry** refreshes agent availability;
+**Connect** starts the selected agent's supported sign-in flow when it needs
+authentication. The reader probes your agents when it starts and again on
+**Retry**, not when you open the selector, so looking at the list starts no
+agent process. Install and sign in to a compatible ACP agent separately; its
+model service may require network access. The conversation remains available
+only while the reader is open.

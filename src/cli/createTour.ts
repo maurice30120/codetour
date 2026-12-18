@@ -1,5 +1,6 @@
 import { createChangesTour, createProjectTour } from "codetour-tour-generation";
 import type { CreationFailure, CreationResult, TourKind } from "codetour-tour-generation";
+import { messageOf } from "codetour-agent-management";
 import {
   CONSOLE_IO,
   EXIT_OK,
@@ -122,7 +123,7 @@ export async function runCreateTourCommand(
     const failure: CreationFailure = {
       ok: false,
       code: "INTERNAL_ERROR",
-      message: error instanceof Error ? error.message : String(error),
+      message: messageOf(error),
     };
     io.out(JSON.stringify(failureDocument(failure)));
     io.err(`CodeTour: internal error: ${failure.message}`);

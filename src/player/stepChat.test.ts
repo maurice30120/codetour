@@ -24,7 +24,11 @@ const originalLoad = (nodeModule as unknown as { _load: unknown })._load as (
 };
 
 const { registerPlayerModule } = require("../player");
-const { setStepChatAgentSelection, setStepChatResponder } = require("./stepChat");
+const {
+  setStepChatAgentController,
+  setStepChatResponder
+} = require("./stepChat");
+const { createAgentController } = require("codetour-agent-management");
 
 const tour = {
   id: "file:///workspace/.tours/chat.tour",
@@ -153,17 +157,17 @@ test("each step keeps its own conversation, feeding follow-ups and surviving ref
       lastChatUpdate().exchanges.length === 1
   );
 
-  // A follow-up on the same step carries the previous exchange, raw answer
-  // included, and its answer lands under the whole conversation.
+  // A follow-up on the same step is a bare message on the session the first
+  // question opened: neither the Step Context nor the previous exchange is
+  // sent again, and its answer lands under the whole conversation (ADR 0042).
   chatPanel().receive({ type: "askQuestion", question: "Et ensuite ?" });
   await host.waitFor(
     () =>
       lastChatUpdate().responding === false &&
       lastChatUpdate().exchanges.length === 2
   );
-  assert.deepEqual(received[1].history, [
-    { question: "Première question ?", answer: "Réponse 1." }
-  ]);
+  assert.equal(received[1].context, undefined, "a follow-up carries no Step Context");
+  assert.deepEqual(received[1].history, [], "a follow-up reinjects no exchange");
   assert.equal(lastChatUpdate().exchanges[1].question, "Et ensuite ?");
 
   // Another step starts an isolated conversation with its own target.
@@ -192,6 +196,21 @@ test("each step keeps its own conversation, feeding follow-ups and surviving ref
   assert.ok(html.indexOf("Première question ?") < html.indexOf("Réponse 1."));
   assert.ok(html.indexOf("Et ensuite ?") < html.indexOf("Réponse 2."));
   assert.ok(!html.includes("Autre fichier ?"));
+
+  // Coming back released the session the other step had opened: the next
+  // question reopens one on this step, grounded in the Step Context and in
+  // the exchanges that completed — the interrupted or failed ones never are.
+  chatPanel().receive({ type: "askQuestion", question: "On reprend ?" });
+  await host.waitFor(
+    () =>
+      lastChatUpdate().responding === false &&
+      lastChatUpdate().exchanges.length === 3
+  );
+  assert.equal(received[3].context?.path, "src/player.ts");
+  assert.deepEqual(received[3].history, [
+    { question: "Première question ?", answer: "Réponse 1." },
+    { question: "Et ensuite ?", answer: "Réponse 2." }
+  ]);
 
   setStepChatResponder(undefined);
   // Closing the reading webview ends the conversations.
@@ -247,7 +266,13 @@ test("a question sends the displayed buffer, path and description to the respond
   assert.deepEqual(request.context, {
     available: true,
     path: "src/player.ts",
-    code: 'import { store } from "./store";\n\n// lecture modifiée\nstartPlayer();',
+    // The buffer is shorter than the shared Context Window, so it is sent
+    // whole — numbered under its header, never the file on disk.
+    code: 'src/player.ts:1-4 (total 4 lines)\n' +
+      '    1  import { store } from "./store";\n' +
+      '    2  \n' +
+      '    3  // lecture modifiée\n' +
+      '    4  startPlayer();',
     description: "Le lecteur démarre ici.\n\nBienvenue dans le lecteur."
   });
   assert.deepEqual(request.history, []);
@@ -358,14 +383,14 @@ test("errors of the responder land in the chat without disturbing the reading", 
 });
 
 test("a panel whose probed catalogue has no usable agent explains it and disables the composer", async () => {
-  const { AGENT_CATALOGUE, AgentSelection } = require("../agent/agentCatalogue");
+  const { AGENT_CATALOGUE, AgentSelection } = require("codetour-agent-management");
   resetChatState();
   // Every Agent Profile is installed but refuses: the initial probe settles
   // with nothing usable, which no machine-dependent test could guarantee.
   const selection = new AgentSelection({
     probe: async () => ({ availability: { state: "not-installed" } })
   });
-  setStepChatAgentSelection(() => selection);
+  setStepChatAgentController(() => createAgentController({ selection }));
   try {
     registerPlayerModule(host.extensionContext);
     await startTour();
@@ -411,7 +436,7 @@ test("a panel whose probed catalogue has no usable agent explains it and disable
     assert.match(update.exchanges[0].answerHtml, /No ACP agent available/);
     assert.equal(update.unavailable, true);
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -662,12 +687,10 @@ test("the answer streams into the chat with a visible in-progress state and bloc
       )
   );
   assert.equal(received.length, 2);
-  assert.deepEqual(received[1].history, [
-    {
-      question: "Question en flux ?",
-      answer: "Premier morceau et le second <script>alert(1)</script>."
-    }
-  ]);
+  // The completed answer feeds no reinjection: the same session already holds
+  // it, so the follow-up is a bare question (ADR 0042).
+  assert.deepEqual(received[1].history, []);
+  assert.equal(received[1].question, "Maintenant ?");
 
   setStepChatResponder(undefined);
   chatPanel().dispose();
@@ -850,7 +873,7 @@ function announcedModel(currentValue: string, values: string[]) {
 }
 
 function unlaunchableCatalogue(workspaceRoot: string, configOptions: unknown[] = []) {
-  const { AgentSelection } = require("../agent/agentCatalogue");
+  const { AgentSelection } = require("codetour-agent-management");
   const calls: string[] = [];
   const profile = (name: string, rank: number) => ({
     name,
@@ -873,7 +896,7 @@ function unlaunchableCatalogue(workspaceRoot: string, configOptions: unknown[] =
 
 function registerUnlaunchableAgents(workspaceRoot: string, configOptions: unknown[] = []) {
   const agents = unlaunchableCatalogue(workspaceRoot, configOptions);
-  setStepChatAgentSelection(() => agents.selection);
+  setStepChatAgentController(() => createAgentController({ selection: agents.selection }));
   return agents;
 }
 
@@ -904,7 +927,7 @@ function signInCatalogue(
   authMethods: unknown[],
   options: { staysWaiting?: boolean } = {}
 ) {
-  const { AgentSelection } = require("../agent/agentCatalogue");
+  const { AgentSelection } = require("codetour-agent-management");
   const calls: string[] = [];
   const entry = (cwd: string) => ({
     command: process.execPath,
@@ -931,7 +954,7 @@ function signInCatalogue(
         : { availability: { state: "auth-required" as const, authMethods }, authMethods };
     }
   });
-  setStepChatAgentSelection(() => selection);
+  setStepChatAgentController(() => createAgentController({ selection }));
   return { selection, calls };
 }
 
@@ -961,7 +984,7 @@ test("choosing an agent repaints the panel and changes who answers without askin
     assert.deepEqual(chosen.exchanges, [], "the choice asks nothing");
     assert.deepEqual(agents.calls, ["Copilot"], "the choice probes nothing");
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1005,7 +1028,7 @@ test("the panel re-probes on request and probes only the unverified profiles whe
       "the refresh re-establishes the catalogue from the probe"
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1079,7 +1102,7 @@ test("signing in runs the command the agent declares and re-probes only that pro
     assert.deepEqual(after.exchanges, before.exchanges);
     assert.equal(after.agent?.agent, "Copilot");
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1109,7 +1132,7 @@ test("a profile with no usable authentication method connects nothing", async ()
     assert.equal(host.terminals().length, terminalsOpened);
     assert.deepEqual(agents.calls, ["Copilot", "Vibe"]);
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1145,7 +1168,7 @@ test("the ACP fallback of a sign in opens no terminal, reports its failure and r
       "a failed connection leaves the real state on display"
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1198,7 +1221,7 @@ test("a failed exchange offers Retry and Change agent, and retrying keeps the sa
       [["Copilot", false], ["Vibe", true]]
     );
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });
@@ -1234,7 +1257,7 @@ test("choosing a model remembers it per agent, repaints the panel and asks nothi
     assert.equal(agents.selection.modelFor("Vibe"), undefined);
     assert.equal(lastChatUpdate().model, undefined);
   } finally {
-    setStepChatAgentSelection(undefined);
+    setStepChatAgentController(undefined);
     chatPanel().dispose();
   }
 });

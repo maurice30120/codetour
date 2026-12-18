@@ -1,6 +1,6 @@
 # Standalone CodeTour distribution
 
-The standalone distribution is a single artifact with one launcher and one product: `codetour` reads existing Tours (HTML or terminal) and creates new ones from a JSON proposal (`codetour create-project-tour`, `codetour create-changes-tour`). It includes the CodeTour CLI bundle, the embedded agent-integration files it installs, the TermDOM and punycode dependency closures, the platform-specific Mermaid rasterizer, and the official Node.js 24.18.0 runtime. End users do not need to install Node.js, a VS Code extension, or have administrator privileges. Git must be available on PATH because CodeTour discovers the current Git worktree and reads historical snapshots through Git; Project Tours also work before a workspace is a Git repository, but Changes Tours and historical snapshots always require Git.
+The standalone distribution is a single artifact with one launcher and one product: `codetour` reads existing Tours (web, HTML or terminal) and creates new ones from a JSON proposal (`codetour create-project-tour`, `codetour create-changes-tour`). It includes the CodeTour CLI bundle, the embedded agent-integration files it installs, the TermDOM and punycode dependency closures, the platform-specific Mermaid rasterizer, and the official Node.js 24.18.0 runtime. End users do not need to install Node.js, a VS Code extension, or have administrator privileges. Git must be available on PATH because CodeTour discovers the current Git worktree and reads historical snapshots through Git; Project Tours also work before a workspace is a Git repository, but Changes Tours and historical snapshots always require Git.
 
 ## Build
 
@@ -44,7 +44,7 @@ From any directory inside a Git worktree, run the packaged `codetour` launcher (
 /path/to/codetour-distribution/codetour "Tour title" --renderer terminal
 ```
 
-The default renderer is the terminal: it opens a separate terminal window. `--renderer html` opens the HTML reader in a browser page. Neither depends on a globally installed Node runtime. The distribution uses the current OS terminal application and Git; it does not install an application or alter system configuration.
+The default renderer is the terminal: it opens a separate terminal window. `--renderer html` opens the HTML reader in a browser page. To use the local interactive web reader, run `codetour "Tour title" --renderer web` from the workspace. It prints a loopback URL and opens it in your browser; add `--no-open` to print the URL without opening a browser. Quit from the page or press Ctrl+C in the launching terminal. Every tab of that page reads the same session, so a refreshed tab lands on the Tour Step the reader had reached. Next to the Tour title the page shows the Code Provenance of what it displays — `Current code`, `Snapshot <sha>`, `Comparison <base> → <sha>`, `Embedded content`, `Local changes`, or `Code unavailable (<ref> inaccessible)` — the same label the terminal reader and VS Code show for the same Step. The web assets and Mermaid renderer travel with the distribution, so rendering does not require an external network connection. None of the readers depends on a globally installed Node runtime. The distribution uses the current OS terminal application and Git; it does not install an application or alter system configuration.
 
 ### Create Tours with the packaged launcher
 
@@ -73,6 +73,21 @@ The retired `mcp` token is now an ordinary word: a Tour titled `mcp` opens like
 any other title. No MCP server ships with this artifact (ADR 0038), and
 `npm run test:standalone` asserts that the artifact carries neither a server
 bundle nor a server declaration.
+
+### Ask an agent in the web reader
+
+The web reader's Conversation panel lists Agent Profiles and their availability.
+Select an available profile and a model when the agent offers one, enter a
+question, and choose Send. Stop interrupts an answer; Clear forgets the step
+conversations. Retry refreshes availability, and Connect starts a supported
+sign-in flow for the selected profile when authentication is required. The
+reader runs the Agent Probe once when it starts and again on Retry, not when
+the selector is opened, so looking at the list starts no agent process.
+Install and authenticate a compatible ACP agent separately: its model service
+can need a network connection even though the reader assets and diagram
+rendering are offline. The Step Context is captured when the agent session
+opens and is not automatically resynchronized after a file changes; the
+agent's own native tools are outside that context guarantee.
 
 ### Install agent integrations with `codetour --install`
 
@@ -123,7 +138,7 @@ Execution can be blocked by macOS Gatekeeper, Windows security controls, or an e
 
 ## Validation status
 
-`npm run test:standalone` builds an artifact for the running host and tests Tour discovery and HTML output with the packaged runtime, with a PATH that exposes no global Node executable on macOS. It also creates four Tours through the packaged launcher — a Project Tour, a neutral Changes Tour and two critical Changes Tours — in a workspace with and without Git, reads each of them back with the HTML renderer and the terminal reader, and checks that the creation wrote the Tour and its journal record and nothing else. It asserts that the artifact carries no server bundle and no `Usage: codetour-mcp` marker, that the critical-review pack travels inside the bundle, and that the launcher, the licenses and the executable bits are preserved. The packager still rejects an artifact whose CLI bundle exceeds the measured size budget.
+`npm run test:standalone` builds an artifact for the running host and tests Tour discovery and HTML output with the packaged runtime, with a PATH that exposes no global Node executable on macOS. It also starts the packaged web reader on its loopback URL, checks that the archive carries the reader's stylesheet and client inside the bundle and no separate asset file, reads the document the reader serves and a Mermaid diagram in its state stream, and records every outgoing TCP connection the process opens: the recorder reports its own load, so the log staying at that load marker is what proves the page needs no network. It also creates four Tours through the packaged launcher — a Project Tour, a neutral Changes Tour and two critical Changes Tours — in a workspace with and without Git, reads each of them back with the HTML renderer and the terminal reader, and checks that the creation wrote the Tour and its journal record and nothing else. It asserts that the artifact carries no server bundle and no `Usage: codetour-mcp` marker, that the critical-review pack travels inside the bundle, and that the launcher, the licenses and the executable bits are preserved. The packager still rejects an artifact whose CLI bundle exceeds the measured size budget.
 
 On macOS it also runs the packaged terminal reader in a pseudo-terminal and checks that a Tour Step appears and the reader exits. This does not prove the graphical terminal window works, validate Copilot, or replace testing on a fresh machine without a global runtime and without admin access. Windows and both macOS architectures each need their own actual artifact and graphical smoke test before the POC packaging acceptance criterion is complete.
 

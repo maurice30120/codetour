@@ -3,6 +3,7 @@
 
 import { observable } from "mobx";
 import { CommentThread, Uri } from "vscode";
+import type { FrozenTourRefs } from "../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "./tourSchema";
 
 // The tour file format's types derive from the zod schemas: the single source
@@ -23,6 +24,9 @@ export {
 export interface ActiveTour {
   tour: CodeTour;
   step: number;
+  frozenRefs?: FrozenTourRefs | Promise<FrozenTourRefs>;
+  codeProvenance?: string;
+  renderedSource?: { step: number; uri?: Uri; diagnostic?: string };
 
   // While recording, the tour can be active before its first comment is
   // placed in the editor.

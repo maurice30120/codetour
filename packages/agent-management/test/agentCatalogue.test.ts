@@ -11,10 +11,10 @@ import {
   type AgentAvailability,
   type AgentProfile,
   type AgentProfileView
-} from "./agentCatalogue";
-import { createFallbackStepChatResponder } from "./fallbackStepChatAgent";
-import { piAcpEntry } from "./piReadonlyLauncher";
-import { StepChatAgentUnavailableError } from "./stepChatContract";
+} from "../src/agentCatalogue";
+import { createFallbackStepChatResponder } from "../src/fallbackStepChatAgent";
+import { piAcpEntry } from "../src/piReadonlyLauncher";
+import { StepChatAgentUnavailableError } from "../src/stepChatContract";
 
 /**
  * The catalogue's rules are tested in-process: the Agent Probe is injected,
