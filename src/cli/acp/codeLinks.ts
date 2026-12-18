@@ -54,10 +54,12 @@ const INLINE_LINK_PATTERN = /(!?)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(([^)]+)\)/g;
 const FENCE_PATTERN = /^\s*```/;
 
 /**
- * The Host file URL a link's inner resolves to — destination, position and
- * title — or `undefined` when the link stays exactly as written.
+ * The Host file URL one code link resolves to — its destination, declared
+ * position and title — or `undefined` when the link stays exactly as
+ * written. `inner` is the link's parenthesised inner: the destination plus
+ * an optional title.
  */
-function resolvedInner(workspace: string, inner: string): string | undefined {
+function resolveCodeLink(workspace: string, inner: string): string | undefined {
   // A title may follow the destination; any other whitespace remainder is not
   // a link shape this module rewrites.
   const whitespace = inner.search(/\s/);
@@ -135,14 +137,14 @@ export function resolveWorkspaceCodeLinks(workspace: string, markdown: string): 
         // An image, not a code link.
         continue;
       }
-      const inner = resolvedInner(workspace, match[3]);
-      if (inner === undefined) {
+      const resolved = resolveCodeLink(workspace, match[3]);
+      if (resolved === undefined) {
         continue;
       }
       replacements.push({
         start: offsets[index] + match.index!,
         end: offsets[index] + match.index! + match[0].length,
-        text: "[" + match[2] + "](" + inner + ")"
+        text: "[" + match[2] + "](" + resolved + ")"
       });
     }
   });
