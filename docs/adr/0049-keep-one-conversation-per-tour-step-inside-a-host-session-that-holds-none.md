@@ -1,6 +1,6 @@
 # Keep one conversation per Tour Step inside a Host Session that holds none
 
-Status: accepted (spec #428)
+Status: accepted (spec #428) · Amended by: spec #446, ticket #449 (a change of Tour or Step invalidates the answer in flight: the prompt answers `cancelled`, and nothing late is written behind the new Step's block)
 
 The ACP session a Host opens is not a conversation. It holds what the reader is reading — the workspace the Host named, the Tour, the Step — and it survives every change of Step, so moving through a Tour never renegotiates anything. What holds exchanges is the Tour Step: each Step has its own conversation, opened as its own ACP Session at that Step's first question and released when the reader moves on, exactly as ADR 0042 describes for every other surface. A reader who returns to a visited Step finds the exchanges of that Step and continues them, and two Steps' exchanges are never mixed, because they were never the same session.
 
@@ -16,6 +16,8 @@ The ACP session a Host opens is not a conversation. It holds what the reader is 
 
 **Cancellation reaches one conversation.** `session/cancel` is a notification, so it cannot be refused: it is forwarded to the conversation of the Step the ACP session is reading and released with it, while the Tour and the Step keep their selection and the Host Session stays open. The turn answers `cancelled`, and what had streamed is not displayed as the answer to the question — a stopped answer is not an answer. The next question on that Step opens a fresh session and replays the Step Context and the Step's completed exchanges; the other Steps' conversations were never touched.
 
+**A change invalidates the answer in flight.** Each prompt captures the Host Session's selection identity, and a change of Tour or Step bumps it before the Step left behind is released. Whatever that prompt settles afterwards — a result, a streamed fragment, an error — is ignored by the façade: it is never written behind the new Step's block and its follow location, and the prompt answers `cancelled` rather than presenting an old answer as a finished turn. The identity belongs to the Host Session, so a change in one panel never cancels another panel's answer, and re-selecting the Step already selected bumps nothing. Returning to a Step finds only its completed exchanges: the interrupted one keeps its interrupted state and is never replayed as a finished answer.
+
 **What is guaranteed, and what is best effort.** The release is the guarantee: a stopped or abandoned Step holds no agent process, and the whole reading releases its agents when the Host closes the channel — the shipped command cannot exit otherwise, which is what its test observes. The inner `session/cancel` notification is best effort: the shared engine cancels and releases in one step, so the notification races the close of that session's transport and, measured against the repository's fake agent, does not reach it. Nothing a reader or a Host relies on depends on that notification — the answer stops, the process goes, the selection stays — but this record does not claim the agent was told politely before it was let go.
 
 **What is not verified.** That a Host's panel groups these messages and turns as a reader expects is the spec's measured claim about a pinned editor, checked by hand; this record does not measure it. Nor does it measure whether a Host's stop is sent before or after it closes the prompt turn: both orders end the same way here, because the notification only sets a flag and releases a session.
@@ -25,7 +27,7 @@ The ACP session a Host opens is not a conversation. It holds what the reader is 
 ```mermaid
 flowchart TD
     Host[Host Session: workspace, Tour, Step] -->|first question| Open[Open the Step's ACP Session]
-    Host -->|change of Step| Release[Release the Step left behind]
+    Host -->|change of Step: invalidate, then release| Release[Release the Step left behind]
     Host -->|session/cancel| Stop[Stop that Step's answer]
     Open --> Context[Step Context on open: description and window]
     Open -->|next question| Ask[The reader's words alone]

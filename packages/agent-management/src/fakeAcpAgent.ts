@@ -403,11 +403,16 @@ agent.onRequest(acp.methods.agent.session.prompt, async context => {
       sessionId: params.sessionId,
       update
     });
-  const chunk = (text: string) =>
-    notify({
+  const chunk = (text: string) => {
+    // The journal records what the agent emitted as well as what it received,
+    // so a test can observe a fragment already in flight before it drives the
+    // client. The method name deliberately contains no other record's marker.
+    log({ method: "agent_message_chunk", content: text });
+    return notify({
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text }
     });
+  };
 
   if (behavior === "model-notification") {
     // The agent changes model by itself, in the middle of a turn, and reports
@@ -495,6 +500,30 @@ agent.onRequest(acp.methods.agent.session.prompt, async context => {
       return {
         stopReason: abort.signal.aborted ? "cancelled" : "end_turn"
       } as acp.PromptResponse;
+    case "slow-once": {
+      // The first prompt this journal records — counted across launches, so
+      // the probe's own process never consumes it — streams one fragment and
+      // then waits; every later prompt answers at once. A test drives a
+      // change of selection while that first answer is still in flight.
+      const prompts = readFileSync(logPath, "utf8").split("\n")
+        .filter(line => line.includes('"session/prompt"')).length;
+      if (prompts > 1) {
+        await chunk("Tour answer, ");
+        await chunk("part two.");
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
+      await chunk("Working");
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 15_000);
+        abort.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      return {
+        stopReason: abort.signal.aborted ? "cancelled" : "end_turn"
+      } as acp.PromptResponse;
+    }
     case "rogue":
       return rogueTurn(context as PromptContext, notify, chunk);
     case "permission-read":

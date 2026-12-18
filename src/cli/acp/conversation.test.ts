@@ -10,6 +10,7 @@ import {
   connect,
   currentValueOf,
   openSession,
+  optionsOf,
   workspace,
   type Host
 } from "../../test/acpHost";
@@ -63,6 +64,13 @@ function sessionsOpened(log: string): number {
   return recordsOf(log).filter(record => record.method === "session/new").length;
 }
 
+/** The fragments the fake agent emitted, oldest first, as its journal records them. */
+function chunksOf(log: string): string[] {
+  return recordsOf(log)
+    .filter(record => record.method === "agent_message_chunk")
+    .map(record => record.content as string);
+}
+
 /** The process ids the fake agent announced, oldest first — one per launch. */
 function launches(log: string): number[] {
   return recordsOf(log)
@@ -110,6 +118,19 @@ const ARCHITECTURE = {
   ]
 };
 
+/** A second Tour of the same workspace, for the tests that change Tour. */
+const GUIDE = {
+  title: "Guide",
+  steps: [
+    {
+      title: "Start",
+      description: "A second tour of the same file.",
+      file: "src/pipeline.ts",
+      line: 10
+    }
+  ]
+};
+
 /** A workspace holding one Tour and the file it comments on. */
 function fixture(): string {
   const root = workspace({ "architecture.tour": ARCHITECTURE });
@@ -129,6 +150,8 @@ interface Reading {
   options: acp.SessionConfigOption[];
   /** Selects a Step the way a Host does in the panel. */
   select(step: string): Promise<acp.SetSessionConfigOptionResponse>;
+  /** Selects a Tour the way a Host does in the panel, by its announced value. */
+  selectTour(tour: string): Promise<acp.SetSessionConfigOptionResponse>;
   /** Asks one question, as the panel's input field does. */
   ask(text: string): Promise<acp.PromptResponse>;
   close(): Promise<void>;
@@ -164,6 +187,12 @@ async function reading(options: {
         sessionId: session.sessionId,
         configId: "step",
         value: step
+      }),
+    selectTour: tour =>
+      host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: session.sessionId,
+        configId: "tour",
+        value: tour
       }),
     ask: text => ask(host, session.sessionId, text),
     close: async () => {
@@ -532,6 +561,279 @@ test("two Host Sessions on one workspace keep their exchanges to themselves", { 
     assert.ok(!prompts[1].includes("Previous exchanges"), "and carries no history of the other panel");
     assert.ok(!prompts[1].includes("left panel"), "the other panel's exchange never grounds this question");
     assert.ok(prompts[1].includes("Description: " + DESCRIPTION), "and the Step still grounds it");
+  } finally {
+    first.connection.close();
+    second.connection.close();
+    await conversation.dispose();
+    await waitUntil(
+      () => !launches(log).some(pid => processAlive(pid)),
+      "ending the reading left an agent process behind"
+    );
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
+/** A workspace holding two Tours and the file they comment on. */
+function twoTourFixture(): string {
+  const root = workspace({ "architecture.tour": ARCHITECTURE, "guide.tour": GUIDE });
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "pipeline.ts"), SOURCE);
+  return root;
+}
+
+test("a Step change during an answer cancels the prompt and writes nothing of the Step left behind", { timeout: 60_000 }, async () => {
+  // The fake agent streams one fragment and then keeps its first answer in
+  // flight, so the change of Step below arrives while it is still running.
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    // Let the fragment travel to the conversation before the reader moves.
+    await session.host.settle();
+    const leftAgent = launches(session.log)[1];
+    assert.ok(leftAgent !== undefined, "the question started an agent");
+
+    // The reader moves on before the answer settles.
+    const moved = await session.select("1");
+    assert.equal(currentValueOf(moved.configOptions[1]), "1", "the new Step stays selected");
+    assert.ok(
+      currentValueOf(moved.configOptions[0]).includes("architecture.tour"),
+      "the Tour is unchanged"
+    );
+
+    // The prompt in flight ends as cancelled, not as a finished turn.
+    const stopped = await asking;
+    assert.equal(stopped.stopReason, "cancelled", "the interrupted prompt answers cancelled");
+
+    // The Step left behind releases its agent, and the transcript holds the
+    // Step the reader moved to — its block, then its follow location — with
+    // nothing of the Step left behind behind them: no fragment, no error.
+    await waitUntil(() => !processAlive(leftAgent), "the Step left behind kept its agent process");
+    await session.host.waitForBlocks(2);
+    await session.host.waitForFollows(1);
+    await session.host.settle();
+    assert.equal(session.host.blocks.length, 2, "no late block of the Step left behind");
+    assert.equal(session.host.blocks[0], OPENING);
+    assert.ok(
+      session.host.blocks[1].startsWith("## 2 / 2 — Writing\n\n"),
+      `Expected the new Step's block in:\n${session.host.blocks[1]}`
+    );
+    assert.deepEqual(
+      session.host.order,
+      [ "block", "block", "follow" ],
+      "the new Step's block and its follow location keep their order"
+    );
+    assert.ok(
+      !session.host.blocks.some(block => block.includes("Working")),
+      "the fragment of the Step left behind is never displayed"
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+test("a Tour change during an answer applies the same invalidation", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once", root: twoTourFixture() });
+  try {
+    const guide = optionsOf(session.options[0]).find(option => option.name === "Guide");
+    assert.ok(guide !== undefined, "the second Tour is announced");
+
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await session.host.settle();
+
+    // The reader changes Tour while the answer is in flight: the new Tour
+    // opens on its first Step, and the prompt of the Tour left behind ends
+    // cancelled.
+    const moved = await session.selectTour(guide.value);
+    assert.equal(currentValueOf(moved.configOptions[0]), guide.value, "the new Tour stays selected");
+    assert.equal(currentValueOf(moved.configOptions[1]), "0", "it opens on its first Step");
+    assert.equal((await asking).stopReason, "cancelled");
+
+    await session.host.waitForBlocks(2);
+    await session.host.settle();
+    assert.equal(session.host.blocks.length, 2, "no late block of the Tour left behind");
+    assert.ok(
+      session.host.blocks[1].startsWith("## 1 / 1 — Start\n\n"),
+      `Expected the new Tour's first Step block in:\n${session.host.blocks[1]}`
+    );
+    assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+
+    // The reading continues on the new Tour, grounded in its own Step.
+    const answered = await session.ask("What does the new Tour say?");
+    assert.equal(answered.stopReason, "end_turn");
+    await session.host.waitForBlocks(3);
+    assert.equal(session.host.blocks[2], "Tour answer, part two.");
+    const prompts = promptsOf(session.log);
+    assert.equal(prompts.length, 2, "one question per Tour");
+    assert.ok(
+      prompts[1].includes("Description: A second tour of the same file."),
+      `Expected the new Tour's Step in:\n${prompts[1]}`
+    );
+    assert.ok(!prompts[1].includes(DESCRIPTION), "the Tour left behind never grounds the new question");
+  } finally {
+    await session.close();
+  }
+});
+
+test("several rapid changes of Step keep the latest selection and cancel the answer in flight", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await session.host.settle();
+
+    // The reader changes Step several times while the answer is in flight.
+    await session.select("1");
+    await session.select("0");
+    const moved = await session.select("1");
+    assert.equal((await asking).stopReason, "cancelled");
+
+    // The latest selection is the one the session still announces: no late
+    // result restored an earlier one. Re-selecting the current Step changes
+    // nothing and simply reads the selection back.
+    assert.equal(currentValueOf(moved.configOptions[1]), "1");
+    const still = await session.select("1");
+    assert.equal(currentValueOf(still.configOptions[1]), "1", "the latest Step is still selected");
+
+    // Every change wrote its own block in order, and nothing late behind them.
+    await session.host.waitForBlocks(4);
+    await session.host.waitForFollows(3);
+    await session.host.settle();
+    assert.equal(session.host.blocks.length, 4, "one block per change, and no late answer");
+    assert.equal(session.host.blocks[0], OPENING);
+    assert.ok(session.host.blocks[1].startsWith("## 2 / 2 — Writing\n\n"));
+    assert.equal(session.host.blocks[2], OPENING, "the way back wrote the first Step's block again");
+    assert.ok(session.host.blocks[3].startsWith("## 2 / 2 — Writing\n\n"));
+    assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+  } finally {
+    await session.close();
+  }
+});
+
+test("returning to a Step feeds only its completed exchanges to the Step Context", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    // A first answer on the first Step is interrupted by a change of Step.
+    const asking = session.ask("First question on the first Step?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await session.host.settle();
+    await session.select("1");
+    assert.equal((await asking).stopReason, "cancelled");
+
+    // The reader comes back: the interrupted exchange is not replayed as a
+    // finished one, so the reopened conversation carries no history at all.
+    await session.select("0");
+    const answered = await session.ask("Second question on the first Step?");
+    assert.equal(answered.stopReason, "end_turn");
+    const prompts = promptsOf(session.log);
+    assert.equal(prompts.length, 2, "the interrupted question is never asked again");
+    const reopened = prompts[1];
+    assert.ok(reopened.includes("Description: " + DESCRIPTION), "the Step is grounded again");
+    assert.ok(
+      !reopened.includes("Previous exchanges"),
+      "the interrupted exchange never enters the history"
+    );
+    assert.ok(!reopened.includes("Working"), "its fragment is never replayed as an answer");
+    assert.ok(
+      !reopened.includes("First question on the first Step?"),
+      "its question is not re-injected either"
+    );
+
+    // Once an exchange completes, a later boundary re-injects it — and only it.
+    await session.select("1");
+    await session.select("0");
+    await session.ask("Third question on the first Step?");
+    const third = promptsOf(session.log)[2];
+    assert.ok(
+      third.includes("Previous exchanges of this tour step conversation, oldest first:"),
+      `Expected the completed exchange in:\n${third}`
+    );
+    assert.ok(third.includes("Reader: Second question on the first Step?"), "the completed question travels back");
+    assert.ok(third.includes("Agent: Tour answer, part two."), "with the answer it was given");
+    assert.ok(!third.includes("First question on the first Step?"), "the interrupted exchange stays out");
+    assert.ok(!third.includes("Working"), "and its fragment with it");
+
+    // Nothing of the interrupted answer reached the panel at any point.
+    await session.host.settle();
+    assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+  } finally {
+    await session.close();
+  }
+});
+
+test("a change in one Host Session leaves the other Host Session's reading alone", { timeout: 60_000 }, async () => {
+  // One project open in two panels, one conversation serving both: a change
+  // in one panel must not cancel, move or paint over the other panel.
+  const root = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const conversation = createAcpStepConversation({ profiles: [ fakeProfile(log, "slow-once") ] });
+  const first = connect({ conversation });
+  const second = connect({ conversation });
+  try {
+    const left = await openSession(first, root);
+    const right = await openSession(second, root);
+
+    // The right panel asks: its answer streams a fragment and stays in flight.
+    let rightSettled = false;
+    const rightAsking = ask(second, right.sessionId, "Asked in the right panel?").then(response => {
+      rightSettled = true;
+      return response;
+    });
+    await waitUntil(
+      () => chunksOf(log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await second.settle();
+
+    // The left panel asks and is answered while the right one is in flight.
+    const leftAnswered = await ask(first, left.sessionId, "Asked in the left panel?");
+    assert.equal(leftAnswered.stopReason, "end_turn");
+    await first.waitForBlocks(2);
+
+    // The left panel changes Step: its own reading moves, and the right
+    // panel's answer in flight is not cancelled by it.
+    await first.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId: left.sessionId,
+      configId: "step",
+      value: "1"
+    });
+    await first.waitForBlocks(3);
+    await second.settle();
+    assert.equal(rightSettled, false, "the other panel's change cancelled the answer in flight");
+
+    // The right panel stops its own answer explicitly, as ADR 0049 describes:
+    // cancelled, not displayed, and its Step stays selected.
+    await second.connection.agent.notify(acp.methods.agent.session.cancel, {
+      sessionId: right.sessionId
+    });
+    assert.equal((await rightAsking).stopReason, "cancelled");
+    await second.settle();
+    assert.deepEqual(second.blocks, [ OPENING ], "a stopped answer is not displayed");
+    const stillRight = await second.connection.agent.request(
+      acp.methods.agent.session.setConfigOption,
+      { sessionId: right.sessionId, configId: "step", value: "0" }
+    );
+    assert.equal(currentValueOf(stillRight.configOptions[1]), "0", "the right panel keeps its own Step");
+
+    // Nothing crossed over: each panel's transcript is its own.
+    assert.equal(first.blocks.length, 3);
+    assert.ok(!first.blocks.some(block => block.includes("Working")));
+    assert.ok(!second.blocks.some(block => block.includes("Working")));
   } finally {
     first.connection.close();
     second.connection.close();
