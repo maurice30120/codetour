@@ -45,6 +45,7 @@ import {
   TOUR_CONFIG_ID,
   agentChoices,
   emitConfigOptionsUpdate,
+  markStepVisited,
   sessionConfigOptions,
   tourSession,
   type TourSelection,
@@ -258,9 +259,7 @@ export function createCodeTourAcpAgent(
       // because opening a session moves no editor (ticket #437).
       const opening = session.selection;
       if (opening && opening.tour.steps[opening.stepIndex]) {
-        void queueBlock(session.id, () =>
-          emitStepBlock(context.client, session.id, session.workspace, opening)
-        );
+        void queueBlock(session.id, () => emitStepBlock(context.client, session, opening));
       }
       return { sessionId: session.id, configOptions };
     })
@@ -298,9 +297,7 @@ export function createCodeTourAcpAgent(
           tour: after.tour,
           stepIndex: after.stepIndex
         });
-        void queueBlock(session.id, () =>
-          emitStepChange(context.client, session.id, session.workspace, after)
-        );
+        void queueBlock(session.id, () => emitStepChange(context.client, session, after));
       }
       return { configOptions };
     })
@@ -422,23 +419,29 @@ function isStepChange(before: TourSelection | undefined, after: TourSelection): 
 }
 
 /**
- * Writes the block of the Step a session moved to.
+ * Writes the block of the Step a session moved to, and marks the Step read.
  *
  * The title, the position and the description all come from the Step itself, so
  * writing a block reads the Tour and the workspace and consults nothing else:
  * no agent is asked, no session is opened, and no process starts.
+ *
+ * The mark is set here — inside the queued write, after the emission resolved —
+ * and not after `queueBlock` returns: the queue reports a failed write to
+ * stderr and moves on, so only a Block that actually left counts as read
+ * (spec #439, ticket #441). The answer to an asked question leaves through
+ * `emitBlock` alone and never reaches this mark: only a Step Block reads a Step.
  */
 async function emitStepBlock(
   client: acp.AgentContext,
-  sessionId: acp.SessionId,
-  workspace: string,
+  session: TourSession,
   selection: TourSelection
 ): Promise<void> {
   await emitBlock(
     client,
-    sessionId,
-    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex)
+    session.id,
+    await stepBlockWithDiffLink(session.workspace, selection.tour, selection.stepIndex)
   );
+  markStepVisited(session, selection.tour.id, selection.stepIndex);
 }
 
 /**
@@ -455,14 +458,13 @@ async function emitStepBlock(
  */
 async function emitStepChange(
   client: acp.AgentContext,
-  sessionId: acp.SessionId,
-  workspace: string,
+  session: TourSession,
   selection: TourSelection
 ): Promise<void> {
-  await emitStepBlock(client, sessionId, workspace, selection);
-  const location = followLocationOf(workspace, selection.tour, selection.stepIndex);
+  await emitStepBlock(client, session, selection);
+  const location = followLocationOf(session.workspace, selection.tour, selection.stepIndex);
   if (location) {
-    await emitFollowLocation(client, sessionId, location);
+    await emitFollowLocation(client, session.id, location);
   }
 }
 
@@ -522,7 +524,7 @@ async function runLocalCommand(
   });
   await queueBlock(session.id, async () => {
     await emitConfigOptionsUpdate(client, session.id, configOptions);
-    await emitStepChange(client, session.id, session.workspace, after);
+    await emitStepChange(client, session, after);
   });
 }
 

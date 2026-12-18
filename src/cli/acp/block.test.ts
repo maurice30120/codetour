@@ -449,7 +449,7 @@ test("a command at the first Step explains there is no previous Step, and moves 
   assert.equal(
     tourBoundaryBlock("prev", ARCHITECTURE, 0),
     "## First Step of the Tour\n\n" +
-      "Already at the first Step (1/3 — Introduction): there is no previous Step, " +
+      "Already at the first Step (▶ 1/3 — Introduction): there is no previous Step, " +
       "and the selection has not moved. /next moves forward; the Step selector jumps to any Step."
   );
 });
@@ -458,7 +458,7 @@ test("a command at the last Step explains there is no next Step, and names the S
   assert.equal(
     tourBoundaryBlock("next", ARCHITECTURE, 2),
     "## Last Step of the Tour\n\n" +
-      "Already at the last Step (3/3 — Step 3): there is no next Step, " +
+      "Already at the last Step (▶ 3/3 — Step 3): there is no next Step, " +
       "and the selection has not moved. /prev moves back; the Step selector jumps to any Step."
   );
 });

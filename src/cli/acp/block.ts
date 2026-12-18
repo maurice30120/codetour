@@ -125,8 +125,9 @@ export async function stepBlockWithDiffLink(
  * where the reader is and what does move, instead of wrapping to the other
  * end — and never duplicates: this is one explanation, not a second writing of
  * the Step's own block. The Step is named with the selector's own label
- * spelling, so the panel never shows two names for one Step, and the text
- * carries nothing of the machine: the same boundary always reads the same.
+ * spelling, mark included — a boundary is always the Step being read, so its
+ * mark is ▶ (#441) — so the panel never shows two names for one Step, and the
+ * text carries nothing of the machine: the same boundary always reads the same.
  */
 export function tourBoundaryBlock(
   command: LocalCommand,
@@ -138,7 +139,7 @@ export function tourBoundaryBlock(
     first ? "## First Step of the Tour" : "## Last Step of the Tour",
     "",
     "Already at the " + (first ? "first" : "last") + " Step (" +
-      stepLabel(tour.steps[stepIndex], stepIndex, tour.steps.length) + "): there is no " +
+      stepLabel(tour.steps[stepIndex], stepIndex, tour.steps.length, "▶") + "): there is no " +
       (first ? "previous" : "next") + " Step, and the selection has not moved. " +
       (first ? "/next moves forward" : "/prev moves back") +
       "; the Step selector jumps to any Step."
