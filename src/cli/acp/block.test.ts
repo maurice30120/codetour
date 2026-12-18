@@ -188,7 +188,7 @@ test("a Step with no title carries its number in the heading, and no description
  * The block leads with the heading that carries the position and the title —
  * the shape spec #439 asks for, which reverses the diff-link-first order
  * ADR 0047 recorded; the evolution and the conflict are documented in ADR
- * 0052. Under the heading the comparison names the file and its known line,
+ * 0053. Under the heading the comparison names the file and its known line,
  * then the two commits the Tour compares. The link to the available version
  * and the « Native diff — /diff » action are lines of their own, so a reader
  * knows what each one opens, and the internal command no longer appears in
