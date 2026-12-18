@@ -1,6 +1,6 @@
 # Write a Step Block as one agent message, not a thread of its own
 
-Status: accepted (spec #428)
+Status: accepted (spec #428) · Amended by: ADR 0053 (the numbered title leads the block; the comparison section follows it)
 
 Selecting a Tour Step must show that Step in the Host's agent panel — its title, its position, its description and the diagrams the Host draws — with nothing typed, no slash command, no permission prompt and no model call, and a walk through a Tour must read as one continuous transcript. The protocol offers an agent two ways of putting text in front of a person: open a session and converse in it, or write a `session/update` into a session the client already opened. Only the second is the shape of this content. Opening a session per Step would move the façade onto the conversation's side of the line ADR 0042 draws — the façade orchestrates and never converses, and the ACP Session that answers a Step's questions belongs to that Step's exchanges — and it would put a thread boundary where the spec asks for continuity: an agent cannot create a thread in the panel, and a session is what a reader sees as one.
 
