@@ -114,9 +114,9 @@ export async function stepDiffLinkSection(
   // The printed form is the tested form (block and command tests both), so a
   // reader never has to know an argument the line does not say. A Tour filed
   // outside the workspace cannot be named that way at all, and the line says so
-  // rather than printing a bare file name that would resolve somewhere else — an
-  // absolute path is the block's one exception to ADR 0047, and it is the
-  // mirror's, not a second one.
+  // rather than printing a bare file name that would resolve somewhere else — the
+  // block's only absolute paths are Host file URLs of the workspace's own files
+  // (ADR 0047, as amended), and this command line prints none.
   const command = tourFileInsideWorkspace(tour.id, workspace)
     ? "Native diff: `codetour " + OPEN_STEP_DIFF_FLAG + " " +
       relativeTourPath(tour.id, workspace) + " " + (stepIndex + 1) + "`"
