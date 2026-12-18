@@ -85,7 +85,7 @@ function linkLabel(arrivalAbsent: boolean): string {
  * the block's text build, so the text of a Step stays a function of the Step:
  * this is the only part of the block that touches Git or the disk.
  */
-export async function stepDiffLinkSection(
+export async function stepComparisonSection(
   workspace: string,
   tour: CodeTour,
   stepIndex: number

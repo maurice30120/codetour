@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery";
 import type { CodeTour } from "../../store";
-import { emptyWorkspaceBlock, noTourNavigationBlock, stepBlock, stepBlockWithDiffLink, tourBoundaryBlock } from "./block";
+import { emptyWorkspaceBlock, noTourNavigationBlock, stepBlock, stepBlockWithComparison, tourBoundaryBlock } from "./block";
 import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
 
 const TINY_PNG = Buffer.from(
@@ -249,7 +249,7 @@ test("a Step that comments a change heads its block with the numbered title, the
         line: 3
       }
     ]);
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
     const lines = block.split("\n");
 
     // The numbered title leads: the position and the title in one heading,
@@ -308,7 +308,7 @@ test("a Step that comments a change heads its block with the numbered title, the
       `Expected the description then the rule at the tail in:\n${block}`
     );
     assert.equal(
-      await stepBlockWithDiffLink(root, tour, 0),
+      await stepBlockWithComparison(root, tour, 0),
       block,
       "the same Step reads the same block"
     );
@@ -337,7 +337,7 @@ test("the Step Diff Link targets its snapshot through a file URL, not the reject
         line: 3
       }
     ]);
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
     const link = block.split("\n")[3];
     const target = link.slice(link.indexOf("](") + 2, -1);
 
@@ -379,7 +379,7 @@ test("a Step whose file the arrival commit deleted identifies the starting versi
         line: 2
       }
     ]);
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
     const lines = block.split("\n");
 
     assert.equal(lines[0], "## 1 / 1 — The rule", `Expected the heading first in:\n${block}`);
@@ -430,7 +430,7 @@ test("a Step whose file the base commit lacked names the creation, and opens the
         display: "diff"
       }
     ]);
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
     const lines = block.split("\n");
 
     assert.equal(lines[0], "## 1 / 1 — The new module", `Expected the heading first in:\n${block}`);
@@ -482,7 +482,7 @@ test("a Step that comments a rename names the arrival file and opens its version
         line: 2
       }
     ]);
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
     const lines = block.split("\n");
 
     assert.equal(lines[0], "## 1 / 1 — The rename", `Expected the heading first in:\n${block}`);
@@ -526,7 +526,7 @@ test("a comparison that cannot be resolved says so under the heading, and shows 
       ref,
       [{ title: "The rule", description: "A change.", file: "src/example.ts", display: "diff" }]
     );
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
     const lines = block.split("\n");
 
     assert.equal(lines[0], "## 1 / 1 — The rule", `Expected the heading first in:\n${block}`);
@@ -601,7 +601,7 @@ test("a Tour filed outside the workspace keeps its link and the /diff action, an
         line: 3
       }
     ]);
-    const block = await stepBlockWithDiffLink(root, tour, 0);
+    const block = await stepBlockWithComparison(root, tour, 0);
 
     assert.ok(
       block.includes("[Step Diff Link — available version](file://"),
@@ -622,7 +622,7 @@ test("a Tour filed outside the workspace keeps its link and the /diff action, an
 test("a Step that comments no change carries no comparison section at all", async () => {
   const root = workspace();
   try {
-    const block = await stepBlockWithDiffLink(root, ARCHITECTURE, 1);
+    const block = await stepBlockWithComparison(root, ARCHITECTURE, 1);
     assert.equal(
       block.split("\n")[0],
       "## 2 / 3 — The reader",

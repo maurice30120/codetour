@@ -35,7 +35,7 @@ import {
   emitBlock,
   emptyWorkspaceBlock,
   noTourNavigationBlock,
-  stepBlockWithDiffLink,
+  stepBlockWithComparison,
   tourBoundaryBlock
 } from "./block";
 import {
@@ -477,7 +477,7 @@ async function emitStepBlock(
   await emitBlock(
     client,
     session.id,
-    await stepBlockWithDiffLink(session.workspace, selection.tour, selection.stepIndex)
+    await stepBlockWithComparison(session.workspace, selection.tour, selection.stepIndex)
   );
   markStepVisited(session, selection.tour.id, selection.stepIndex);
 }
