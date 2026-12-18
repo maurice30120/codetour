@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadTour } from "../store/tourSchema";
+import { canonicalWorkspacePath } from "../core/workspacePath";
 import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
 import { stepDiffSnapshotDirectory } from "./stepDiffSnapshots";
 import { ZED_UNAVAILABLE_MESSAGE } from "./openStepDiff";
@@ -87,8 +88,15 @@ test("the command opens the native diff on the Tour's two commits, at the Step's
       readFileSync(arrivalPath, "utf8"),
       "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
     );
+    // Both sides in the one canonical form — the file system's own answer —
+    // because the launched path comes from the command's canonical workspace
+    // while this root is the temporary directory's own spelling: a symlinked
+    // temporary directory, a Windows short name or a case difference would
+    // otherwise fake a mismatch (ticket #448).
     assert.ok(
-      basePath.startsWith(realpathSync(stepDiffSnapshotDirectory(root)) + path.sep),
+      canonicalWorkspacePath(basePath).startsWith(
+        canonicalWorkspacePath(stepDiffSnapshotDirectory(root)) + path.sep
+      ),
       `Expected the snapshot under the Git directory in: ${basePath}`
     );
     assert.equal(statSync(arrivalPath).mode & 0o777, 0o444, "the reader cannot save over a capture");
@@ -143,7 +151,9 @@ test("the two-argument command the block prints opens the diff from the workspac
       "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
     );
     assert.ok(
-      basePath.startsWith(realpathSync(stepDiffSnapshotDirectory(root)) + path.sep),
+      canonicalWorkspacePath(basePath).startsWith(
+        canonicalWorkspacePath(stepDiffSnapshotDirectory(root)) + path.sep
+      ),
       `Expected the mirror under the workspace's Git directory in: ${basePath}`
     );
   } finally {
