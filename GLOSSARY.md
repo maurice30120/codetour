@@ -159,7 +159,7 @@ The session a Host opens with CodeTour and keeps for the whole reading: it holds
 _Avoid_: ACP Session, panel session, chat session
 
 **Step Diff Link**:
-The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised read-only under the workspace's Git directory in a mirror of the relative path, and a click opens the arrival side through the editor's `zed://file` URL because no click can launch a native diff (ADR 0048).
+The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised under the workspace's own Git directory in a mirror of the relative path — every opening compares the bytes on disk to the commit's and restores them if they changed, the read-only permission being an extra protection rather than a claim that a buffer cannot be modified — and a click opens the arrival side through the editor's `zed://file` URL because no click can launch a native diff (ADR 0048).
 _Avoid_: PR link, diff button, GitHub link, compare link
 
 ### Distribution
