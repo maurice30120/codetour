@@ -338,6 +338,149 @@ test("returning to a visited Step finds its exchanges and continues them", { tim
   }
 });
 
+/**
+ * Ticket #444 (spec #439), applied to the POC's recorded result (ADR 0052):
+ * Focus is not validated, so no View option is announced and History — the
+ * append-only transcript of ADR 0047 — remains the only view. What the ticket
+ * still requires is demonstrated here through the Host ACP seam, inside one
+ * Host Session: a round-trip between two Steps restores only the selected
+ * Step's exchanges (AC 2), and the reading keeps its chronological History,
+ * its Agent Profile and its selection, with no model call for the moves
+ * (AC 3).
+ */
+test(
+  "a round-trip between two Steps restores only that Step's exchanges and changes nothing else",
+  { timeout: 60_000 },
+  async () => {
+    const session = await reading();
+    try {
+      // The session opens with the Tour, the Step and the Agent Profile that
+      // answers — and no View option: omitted entirely when only History works
+      // (ADR 0052, ticket #444 AC 1 and 3).
+      assert.deepEqual(
+        session.options.map(option => option.id),
+        [ "tour", "step", "agent" ],
+        "a served session announces no View option"
+      );
+      assert.equal(currentValueOf(session.options[2]), "Fake", "the Agent Profile that answers is named");
+
+      // The round-trip, in one Host Session: a question on each Step, then
+      // back to the first and a question there again.
+      await session.ask("What is on the first Step?");
+      await session.host.waitForBlocks(2);
+      const toSecond = await session.select("1");
+      await session.host.waitForBlocks(3);
+      await session.ask("What is on the second Step?");
+      await session.host.waitForBlocks(4);
+      const backToFirst = await session.select("0");
+      await session.host.waitForBlocks(5);
+      await session.ask("Back on the first Step?");
+      await session.host.waitForBlocks(6);
+      await session.host.settle();
+
+      // AC 3 — no move changes the Agent Profile, and no reply grows a View
+      // option: the option set stays exactly the three selectors the session
+      // opened with, and the Step confirms only the moves the reader made.
+      for (const reply of [ toSecond, backToFirst ]) {
+        assert.deepEqual(
+          reply.configOptions.map(option => option.id),
+          [ "tour", "step", "agent" ],
+          "no reply announces a View option"
+        );
+        assert.equal(currentValueOf(reply.configOptions[2]), "Fake", "no move changes the Agent Profile");
+      }
+      assert.equal(currentValueOf(toSecond.configOptions[1]), "1");
+      assert.equal(currentValueOf(backToFirst.configOptions[1]), "0");
+
+      // AC 3 — History keeps the whole walk, chronologically and append-only:
+      // the opening block, each answer where it was asked, and one new block
+      // per actual move — returning to the first Step writes its block again
+      // rather than replacing anything (ADR 0047).
+      assert.deepEqual(session.host.blocks, [
+        OPENING,
+        "Tour answer, part two.",
+        "## 2 / 2 — Writing\n\nThe other half.\n\n---",
+        "Tour answer, part two.",
+        OPENING,
+        "Tour answer, part two."
+      ]);
+
+      // AC 2 — the return restores only the first Step's exchanges: the
+      // reopened conversation is grounded in that Step again and carries its
+      // own completed exchanges, oldest first, and none of the second Step's
+      // (ADR 0049). Three questions reached the agent and no move did:
+      // navigation calls no model (AC 3).
+      const prompts = promptsOf(session.log);
+      assert.equal(prompts.length, 3, "the two moves called no model");
+      assert.ok(prompts[1].includes("Description: The other half."), "the second Step grounds its own question");
+      assert.ok(
+        !prompts[1].includes("What is on the first Step?"),
+        "the first Step's exchanges never ground the second"
+      );
+      const reopened = prompts[2];
+      assert.ok(reopened.includes("Description: " + DESCRIPTION), "the visited Step is grounded again");
+      assert.ok(
+        reopened.includes("Previous exchanges of this tour step conversation, oldest first:"),
+        `Expected the Step's own history in:\n${reopened}`
+      );
+      assert.ok(reopened.includes("Reader: What is on the first Step?"), "the earlier question travels back");
+      assert.ok(reopened.includes("Agent: Tour answer, part two."), "with the answer it was given");
+      assert.ok(!reopened.includes("What is on the second Step?"), "the other Step's exchanges never travel");
+      assert.equal(
+        sessionsOpened(session.log),
+        4,
+        "one Host Session holding one conversation per Step visit (ADR 0049)"
+      );
+
+      // AC 3 — a Host that asks for a view anyway is refused, and the refusal
+      // changes nothing: re-choosing the Step being read still writes no
+      // block, which is only true if the selection never moved.
+      await assert.rejects(
+        session.host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId: "view",
+          value: "history"
+        }),
+        (error: acp.RequestError) => error.code === -32602,
+        "View is omitted, so selecting one is an invalid parameter"
+      );
+      const reselected = await session.select("0");
+      assert.equal(currentValueOf(reselected.configOptions[1]), "0", "the refusal moved nothing");
+      assert.equal(currentValueOf(reselected.configOptions[2]), "Fake", "and changed no Agent Profile");
+      await session.host.settle();
+      assert.equal(session.host.blocks.length, 6, "the refusal wrote nothing");
+      assert.equal(promptsOf(session.log).length, 3, "and called no model");
+
+      // AC 3 on the command path (#442): a /next move pushes the same three
+      // selectors with the same Agent Profile, appends the Step's block to
+      // History, and calls no model.
+      const commanded = await session.host.connection.agent.request(acp.methods.agent.session.prompt, {
+        sessionId: session.sessionId,
+        prompt: [{ type: "text", text: "/next" }]
+      });
+      assert.equal(commanded.stopReason, "end_turn");
+      await session.host.waitForConfigUpdates(1);
+      assert.deepEqual(
+        session.host.configUpdates[0].map(option => option.id),
+        [ "tour", "step", "agent" ],
+        "a command's push announces no View option either"
+      );
+      assert.equal(currentValueOf(session.host.configUpdates[0][1]), "1", "the push confirms the Step moved to");
+      assert.equal(currentValueOf(session.host.configUpdates[0][2]), "Fake", "the push keeps the Agent Profile");
+      await session.host.waitForBlocks(7);
+      assert.equal(
+        session.host.blocks[6],
+        "## 2 / 2 — Writing\n\nThe other half.\n\n---",
+        "History continues, append-only"
+      );
+      assert.equal(promptsOf(session.log).length, 3, "the command called no model");
+      assert.deepEqual(session.host.asked, [], "none of this asked the Host for anything");
+    } finally {
+      await session.close();
+    }
+  }
+);
+
 test("a stop reaches only the Step's conversation, and the Tour and the Step stay selected", { timeout: 60_000 }, async () => {
   // An agent that never finishes its first answer on its own, so the stop is
   // the only thing that can end it.
