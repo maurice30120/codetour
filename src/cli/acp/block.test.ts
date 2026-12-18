@@ -9,6 +9,7 @@ import { MAIN_TOUR_FILES, SUB_TOUR_DIRECTORIES } from "../../core/tourDiscovery"
 import type { CodeTour } from "../../store";
 import { emptyWorkspaceBlock, noTourNavigationBlock, stepBlock, stepBlockWithComparison, tourBoundaryBlock } from "./block";
 import { runInternalOpenStepDiff } from "../internalOpenStepDiff";
+import { changesWorkspace } from "../../test/changesWorkspace";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
@@ -196,36 +197,12 @@ test("a Step with no title carries its number in the heading, and no description
  * cannot change what the reader is shown (ADR 0018, ADR 0043).
  */
 
-/** A real repository with a base commit, and an arrival commit `arrive` makes. */
-function changedWorkspace(arrive: (root: string) => void) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-step-link-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.invalid");
-  mkdirSync(path.join(root, "src"));
-  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 2;\n");
-  git("add", "-A");
-  git("commit", "-qm", "base");
-  const baseRef = git("rev-parse", "HEAD");
-  arrive(root);
-  git("add", "-A");
-  git("commit", "-qm", "arrival");
-  const ref = git("rev-parse", "HEAD");
-  mkdirSync(path.join(root, ".tours"), { recursive: true });
-  return { root, baseRef, ref };
-}
-
-/** The modify case the other fixtures here start from. */
-function changesWorkspace() {
-  return changedWorkspace(root => {
-    writeFileSync(
-      path.join(root, "src", "example.ts"),
-      "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
-    );
-  });
-}
+/** The modify case the comparison tests here start from. */
+const modifyArrival = (root: string) =>
+  writeFileSync(
+    path.join(root, "src", "example.ts"),
+    "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n"
+  );
 
 /** The Tour a block is built from, with the Steps a test declares. */
 function changesTour(
@@ -238,7 +215,7 @@ function changesTour(
 }
 
 test("a Step that comments a change heads its block with the numbered title, then names the file, the line and both commits", async () => {
-  const { root, baseRef, ref } = changesWorkspace();
+  const { root, baseRef, ref } = changesWorkspace(modifyArrival);
   try {
     const tour = changesTour(path.join(root, ".tours", "changes.tour"), baseRef, ref, [
       {
@@ -326,7 +303,7 @@ test("a Step that comments a change heads its block with the numbered title, the
  * own encoder so that any workspace path round-trips byte for byte.
  */
 test("the Step Diff Link targets its snapshot through a file URL, not the rejected zed://file shape", async () => {
-  const { root, baseRef, ref } = changesWorkspace();
+  const { root, baseRef, ref } = changesWorkspace(modifyArrival);
   try {
     const tour = changesTour(path.join(root, ".tours", "changes.tour"), baseRef, ref, [
       {
@@ -366,7 +343,7 @@ test("the Step Diff Link targets its snapshot through a file URL, not the reject
 });
 
 test("a Step whose file the arrival commit deleted identifies the starting version", async () => {
-  const { root, baseRef, ref } = changedWorkspace(root => {
+  const { root, baseRef, ref } = changesWorkspace(root => {
     execFileSync("git", [ "rm", "-q", "src/example.ts" ], { cwd: root });
   });
   try {
@@ -418,7 +395,7 @@ test("a Step whose file the arrival commit deleted identifies the starting versi
 });
 
 test("a Step whose file the base commit lacked names the creation, and opens the arrival version", async () => {
-  const { root, baseRef, ref } = changedWorkspace(root => {
+  const { root, baseRef, ref } = changesWorkspace(root => {
     writeFileSync(path.join(root, "src", "created.ts"), "export const created = true;\n");
   });
   try {
@@ -467,7 +444,7 @@ test("a Step whose file the base commit lacked names the creation, and opens the
 });
 
 test("a Step that comments a rename names the arrival file and opens its version", async () => {
-  const { root, baseRef, ref } = changedWorkspace(root => {
+  const { root, baseRef, ref } = changesWorkspace(root => {
     execFileSync("git", [ "mv", "src/example.ts", "src/renamed.ts" ], { cwd: root });
     writeFileSync(path.join(root, "src", "renamed.ts"), "const alpha = 1;\nconst beta = 22;\n");
   });
@@ -518,7 +495,7 @@ test("a Step that comments a rename names the arrival file and opens its version
 });
 
 test("a comparison that cannot be resolved says so under the heading, and shows no path and no action", async () => {
-  const { root, ref } = changesWorkspace();
+  const { root, ref } = changesWorkspace(modifyArrival);
   try {
     const tour = changesTour(
       path.join(root, ".tours", "changes.tour"),
@@ -589,7 +566,7 @@ test("a comparison that cannot be resolved says so under the heading, and shows 
  * nothing about what the reader sees.
  */
 test("a Tour filed outside the workspace keeps its link and the /diff action, and prints no command", async () => {
-  const { root, baseRef, ref } = changesWorkspace();
+  const { root, baseRef, ref } = changesWorkspace(modifyArrival);
   const outside = mkdtempSync(path.join(os.tmpdir(), "codetour-step-link-outside-"));
   try {
     const tour = changesTour(path.join(outside, ".tours", "changes.tour"), baseRef, ref, [
