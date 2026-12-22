@@ -16,10 +16,9 @@
  *   external; a pure anchor (`#section`) and an absolute path name no
  *   workspace file. All three pass through untouched, and so does an image
  *   (`![alt](…)`), which the renderer has already inlined into a `data:` URI.
- * - A `#L12` fragment is a line position, and it travels in the Host
- *   contract's own form: the `:line` suffix `PathWithPosition::parse_str`
- *   parses out of every path the Host opens (Zed `crates/util/src/paths.rs`,
- *   measured — `test_file.rs:1` opens at row 1). Any other fragment — a
+ * - A `#L12` fragment is a line position, and it travels in the agent panel's
+ *   own form: the same `#L12` fragment its `file` arm reads (Zed
+ *   `crates/acp_thread/src/mention.rs`, measured). Any other fragment — a
  *   section anchor, a line range — stays as written rather than dropping an
  *   anchor or claiming a position the contract cannot express.
  * - A destination is resolved only when it names an existing file inside the
@@ -84,7 +83,7 @@ function resolveCodeLink(workspace: string, inner: string): string | undefined {
       // left as written rather than dropped or misclaimed.
       return undefined;
     }
-    position = ":" + line[1];
+    position = "#L" + line[1];
   }
   if (target === "" || path.isAbsolute(target)) {
     return undefined;

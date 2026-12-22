@@ -185,7 +185,7 @@ test(
       }
       assert.deepEqual(
         blocks,
-        [ "## 1 / 2 — Introduction\n\nWelcome.\n\n---", "Tour answer, part two." ],
+        [ "## 1 / 2 — Introduction\n\nFirst visit.\n\nWelcome.\n\n---", "Tour answer, part two." ],
         "the Step the session opened on and the answer both reach the panel"
       );
 

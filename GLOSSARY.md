@@ -80,6 +80,10 @@ _Avoid_: Workspace image, user image
 
 ### Reading
 
+**Reading**:
+One continuous walk through a Tour in a Host Session: selections, Step Blocks and Follow Agent rows share one panel thread, while conversations remain with their Tour Step Conversations.
+_Avoid_: thread per Step, session per Step
+
 **Playback Surface**:
 A user-visible place where a Tour or Tour Step description is presented while reading a Tour.
 _Avoid_: Component, container
@@ -158,13 +162,17 @@ _Avoid_: Chat session, Step Chat session, ACP connection
 The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named and the Tour and Tour Step currently selected, it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042).
 _Avoid_: ACP Session, panel session, chat session
 
+**Step Visit**:
+The reading-dependent line under a Step Block's heading: `First visit.` when no question has reached that Step in this Host Session; otherwise a `Back on this Step — …` line stating `no completed exchange`, `1 completed exchange`, or `N completed exchanges`. The count includes only exchanges the next Step Context would replay — not pending, failed or interrupted — and the line never reprints the discussion (ADR 0053).
+_Avoid_: active block, restored thread, replayed answer
+
 **Step Diff Link**:
-The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised under the workspace's own Git directory in a mirror of the relative path — every opening compares the bytes on disk to the commit's and restores them if they changed, the read-only permission being an extra protection rather than a claim that a buffer cannot be modified — and a click opens the arrival side through the editor's `zed://file` URL because no click can launch a native diff (ADR 0048).
+The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised under the workspace's own Git directory in a mirror of the relative path — every opening compares the bytes on disk to the commit's and restores them if they changed, the read-only permission being an extra protection rather than a claim that a buffer cannot be modified — and a click opens the arrival side through the agent panel's `file://` URL because the panel rejects the OS-level `zed://file` shape and no click can launch a native diff (ADR 0048).
 _Avoid_: PR link, diff button, GitHub link, compare link
 
 **Host file URL**:
-The target a click opens a workspace file with on a Host: the literal `zed://file` prefix the Host's open listener strips, then the absolute path in URL-path form, percent-encoded segment by segment, with a declared line position travelling as the `:line` suffix the Host contract parses out of every path it opens — built by the one conversion of `src/cli/hostFileUrl.ts` (measured against Zed's `open_listener.rs` and `paths.rs`) for the Step Diff Link's snapshot target and the ACP Playback Surface's resolved code links alike, and decoded independently by the test simulator `src/test/hostFileUrl.ts` (ADR 0045, ADR 0048).
-_Avoid_: file URL, zed link, deep link
+The target a click opens a workspace file with on a Host: a `file://` URL accepted by the agent panel's file handler, with the absolute path in URL-path form percent-encoded segment by segment, a UNC server as the URL authority, and a declared line position travelling as the `#L<line>` fragment the panel parses — built by the one conversion of `src/cli/hostFileUrl.ts` (measured against Zed's `mention.rs` and `thread_view.rs`) for the Step Diff Link's snapshot target and the ACP Playback Surface's resolved code links alike, and decoded independently by the test simulator `src/test/hostFileUrl.ts` (ADR 0045, ADR 0048).
+_Avoid_: zed://file, OS-listener URL, deep link
 
 ### Distribution
 

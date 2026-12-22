@@ -136,11 +136,11 @@ test("a Step Block reads as one heading carrying its position and title, its des
     assert.ok(!block.includes("data:image/svg+xml"), "the Host draws the diagram itself");
 
     // The code link is resolved before emission into the Host file URL of the
-    // file it names, its declared position in the Host contract's own form,
-    // read back the way the Host's open listener decodes it (ticket #448).
+    // file it names, its declared position in the agent panel's `#L…` form,
+    // read back the way the panel's file handler decodes it (ticket #448).
     const target = linkTarget(block, "the gateway");
-    assert.ok(target.startsWith("zed://file"), `Expected a Host file URL in:\n${block}`);
-    assert.ok(target.endsWith(":12"), `Expected the declared position in: ${target}`);
+    assert.ok(target.startsWith("file://"), `Expected a Host file URL in:\n${block}`);
+    assert.ok(target.endsWith("#L12"), `Expected the declared position in: ${target}`);
     assert.equal(
       readHostFileTarget(target),
       GATEWAY,
@@ -197,10 +197,70 @@ test("a Step with no title carries its number in the heading, and no description
     const bare = await stepBlock(root, undescribed, 0);
     assert.equal(
       bare,
-      "## 1 / 1 — Nothing to say\n\n---",
+      "## 1 / 1 — Nothing to say\n\nFirst visit.\n\n---",
       "an empty description adds no section, but never withholds the rule"
     );
     assert.ok(!bare.includes("\n\n\n"), `Expected no empty line under the heading in:\n${bare}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A return to a Step says so under its heading, and a first visit says so too.
+ *
+ * A Host holds one thread, so the block of a return is the only place the panel
+ * can state that a Step visited earlier still holds its exchanges, and how many
+ * a reopened Step would replay (ADR 0053). The line is the block's one part that
+ * depends on the reading rather than on the Tour: everything after it stays the
+ * author's, unchanged.
+ */
+test("a block says whether it is a first visit, and what a return would find", async () => {
+  const root = workspace();
+  try {
+    const first = await stepBlock(root, ARCHITECTURE, 1);
+    assert.ok(
+      first.includes("## 2 / 3 — The reader\n\nFirst visit.\n\n"),
+      `Expected a first visit stated under the heading in:\n${first}`
+    );
+
+    const returnee = await stepBlock(root, ARCHITECTURE, 1, undefined, {
+      visited: true,
+      completed: 1
+    });
+    assert.ok(
+      returnee.includes("## 2 / 3 — The reader\n\nBack on this Step — 1 completed exchange.\n\n"),
+      `Expected the return and its one exchange in:\n${returnee}`
+    );
+
+    const three = await stepBlock(root, ARCHITECTURE, 1, undefined, {
+      visited: true,
+      completed: 3
+    });
+    assert.ok(
+      three.includes("Back on this Step — 3 completed exchanges."),
+      `Expected the plural in:\n${three}`
+    );
+
+    const interrupted = await stepBlock(root, ARCHITECTURE, 1, undefined, {
+      visited: true,
+      completed: 0
+    });
+    assert.ok(
+      interrupted.includes("Back on this Step — no completed exchange."),
+      `Expected a visited Step with nothing settled to say so in:\n${interrupted}`
+    );
+
+    // The visit line is the only difference: the heading, the description and
+    // the rule are the Tour's, whatever the reading did.
+    const withoutVisit = (block: string): string =>
+      block.replace(/^(## [^\n]+\n\n)[^\n]+\n\n/, "$1");
+    assert.equal(
+      withoutVisit(returnee),
+      withoutVisit(first),
+      "the reading changes the visit line and nothing else"
+    );
+    assert.ok(!returnee.includes("Welcome."), "a block never reprints an exchange");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -271,9 +331,9 @@ test("a Step that comments a change opens with a link naming the file and both c
     );
 
     // It is a real link, addressed at the arrival snapshot the Tour declares,
-    // read back the way the Host's open listener decodes it (ticket #448):
-    // the literal prefix stripped, the remainder percent-decoded, one leading
-    // slash dropped before an absolute Windows path.
+    // read back the way the agent panel's file handler decodes it (ticket #448):
+    // the file scheme removed, the remainder percent-decoded, and drive or UNC
+    // forms restored under the Host's path semantics.
     const target = lines[0].slice(lines[0].indexOf("](") + 2, -1);
     const arrivalPath = hostFileTargetPath(target);
     // The mirror this pair of commits derives, on its arrival side: a link
@@ -394,7 +454,7 @@ test("a comparison that cannot be resolved says so at the head, and shows no pat
     const first = block.split("\n")[0];
     assert.match(first, /^Step Diff Link — The comparison of src\/example\.ts between /);
     assert.match(first, /0123456789012345678901234567890123456789/);
-    assert.ok(!first.includes("zed://"), "an unavailable comparison opens nothing");
+    assert.ok(!first.includes("]("), "an unavailable comparison opens no Markdown link");
     assert.ok(!first.includes(root), "and shows no path of this machine");
 
     // And the command refuses the same comparison, with the sentence the block
@@ -511,10 +571,10 @@ test("a creation or a deletion names its empty side in the link", async () => {
 
     // A creation: the base side is empty and named, and the click opens the
     // arrival side — the file the Step comments. The target is read back the
-    // way the Host's open listener decodes it (ticket #448), so the decoded
+    // way the agent panel's file handler decodes it (ticket #448), so the decoded
     // path is in URL-path form on every platform.
     const creation = (await stepBlockWithDiffLink(root, tour, 0)).split("\n")[0];
-    assert.match(creation, / — created in the arrival commit\]\(zed:\/\/file/);
+    assert.match(creation, / — created in the arrival commit\]\(file:\/\//);
     const createdTarget = hostFileTargetPath(creation.slice(creation.indexOf("](") + 2, -1));
     assert.ok(createdTarget.endsWith("arrival/src/created.ts"));
     assert.equal(readFileSync(createdTarget, "utf8"), "export const created = true;\n");
@@ -524,7 +584,7 @@ test("a creation or a deletion names its empty side in the link", async () => {
     // A deletion: the arrival side is empty and named, and the click opens the
     // base side — the last version that existed, never a substitute.
     const deletion = (await stepBlockWithDiffLink(root, tour, 1)).split("\n")[0];
-    assert.match(deletion, / — absent from the arrival commit\]\(zed:\/\/file/);
+    assert.match(deletion, / — absent from the arrival commit\]\(file:\/\//);
     const deletedTarget = hostFileTargetPath(deletion.slice(deletion.indexOf("](") + 2, -1));
     assert.ok(deletedTarget.endsWith("base/src/added.ts"));
     assert.equal(readFileSync(deletedTarget, "utf8"), "const gone = 1;\n");

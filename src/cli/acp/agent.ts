@@ -9,11 +9,15 @@
  * ever offered (ADR 0042).
  *
  * Everything the panel shows is either chosen by the reader or already in the
- * Tour: a change of Step writes that Step's block, and the follow location that
- * walks the Host's editor to the Step's file, with no prompt in flight; and a
- * question is handed to the conversation engine plugged in below rather than
- * answered here. Walking a whole Tour therefore costs no model call, no ACP
- * Session and no process.
+ * Tour: a change of Step names the thread the reading lives in, writes that
+ * Step's block, and states the follow location that walks the Host's editor to
+ * the Step's file, with no prompt in flight; and a question is handed to the
+ * conversation engine plugged in below rather than answered here. Walking a
+ * whole Tour therefore costs no model call, no ACP Session and no process.
+ *
+ * The thread is one thread for the whole reading, because a Host opens it and no
+ * agent may open another: the name it carries is how a reader who walked twelve
+ * Steps knows which one they are looking at (ADR 0053).
  *
  * The façade also owns the two notifications that keep the conversations apart:
  * a change of Step tells the port which Step the reading moved to, and a Host's
@@ -36,13 +40,16 @@ import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
+  FIRST_VISIT,
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
   sessionConfigOptions,
   tourSession,
+  type StepVisit,
   type TourSelection,
   type TourSession
 } from "./session";
+import { emitReadingTitle, readingTitle } from "./title";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js); a
 // compiled test or an embedder runs without it.
@@ -133,6 +140,18 @@ export interface StepConversation {
    * fresh session.
    */
   cancel?(selection: StepSelection): void;
+  /**
+   * What a return to this Step would find, before the reader asks anything.
+   *
+   * It exists because the Host holds one thread (ADR 0053): the block of a
+   * return is the only place the panel can say that the exchanges of a Step
+   * visited earlier are still there, and it must say it without reopening a
+   * session, starting a process or reprinting the conversation. So this answers
+   * from what the engine already holds, and creating a reading is not its job:
+   * a Step nobody asked about — and a Host Session that never asked anything —
+   * answers with the first visit.
+   */
+  status?(selection: StepSelection): StepVisit;
 }
 
 /** What a Host needs served on the other side of the wire. */
@@ -199,12 +218,17 @@ export function createCodeTourAcpAgent(
       // reader sees the title, the position and the description of the Step
       // they are on without moving, typing or asking anything (spec #428, user
       // story 3). It leaves through the same queue and the same write as a
-      // change, Step Diff Link included — and it writes no follow location,
-      // because opening a session moves no editor (ticket #437).
+      // change, Step Diff Link included, and names the thread it lands in — and
+      // it writes no follow location, because opening a session moves no editor
+      // (ticket #437).
       const opening = session.selection;
       if (opening && opening.tour.steps[opening.stepIndex]) {
+        // What the panel opened on, read before the write is queued: a queued
+        // block must describe the moment the Host was answered, never a moment
+        // a question arrived in between (ADR 0047).
+        const visit = visitOf(options.conversation, session, opening);
         void queueBlock(session.id, () =>
-          emitStepBlock(context.client, session.id, session.workspace, opening)
+          emitStepBlock(context.client, session.id, session.workspace, opening, visit)
         );
       }
       return { sessionId: session.id, configOptions };
@@ -239,8 +263,12 @@ export function createCodeTourAcpAgent(
           tour: after.tour,
           stepIndex: after.stepIndex
         });
+        // What the return finds, read here and not when the write runs: a block
+        // queued behind the previous one must describe the selection that
+        // confirmed it, even if the reader asks something before it arrives.
+        const visit = visitOf(options.conversation, session, after);
         void queueBlock(session.id, () =>
-          emitStepChange(context.client, session.id, session.workspace, after)
+          emitStepChange(context.client, session.id, session.workspace, after, visit)
         );
       }
       return { configOptions };
@@ -372,44 +400,83 @@ function isStepChange(before: TourSelection | undefined, after: TourSelection): 
 }
 
 /**
- * Writes the block of the Step a session moved to.
+ * What a return to the Step the session just moved to would find.
+ *
+ * The conversation engine owns the exchanges, so it owns this answer too: the
+ * façade asks and never counts, and a conversation that keeps no record of a
+ * Step answers with the first visit. Nothing is opened, started or asked of the
+ * Host to know it — a Step change still costs no model call and no process.
+ */
+function visitOf(
+  conversation: StepConversation | undefined,
+  session: TourSession,
+  selection: TourSelection
+): StepVisit {
+  return (
+    conversation?.status?.({
+      hostSession: session.id,
+      workspace: session.workspace,
+      tour: selection.tour,
+      stepIndex: selection.stepIndex
+    }) ?? FIRST_VISIT
+  );
+}
+
+/**
+ * Writes the block of the Step a session moved to, under the name of the thread
+ * it lands in.
  *
  * The title, the position and the description all come from the Step itself, so
  * writing a block reads the Tour and the workspace and consults nothing else:
- * no agent is asked, no session is opened, and no process starts.
+ * no agent is asked, no session is opened, and no process starts. The thread is
+ * named first, because a Host holds one thread for the whole reading and the
+ * name is how a reader who scrolled away knows which Step the next block is
+ * about (ADR 0053); a name the Host refuses is reported and costs no block.
  */
 async function emitStepBlock(
   client: acp.AgentContext,
   sessionId: acp.SessionId,
   workspace: string,
-  selection: TourSelection
+  selection: TourSelection,
+  visit: StepVisit
 ): Promise<void> {
+  try {
+    await emitReadingTitle(
+      client,
+      sessionId,
+      readingTitle(selection.tour, selection.stepIndex)
+    );
+  } catch (error) {
+    console.error("CodeTour: " + messageOf(error));
+  }
   await emitBlock(
     client,
     sessionId,
-    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex)
+    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex, visit)
   );
 }
 
 /**
- * What a Host receives when the reading moves to a Step: the Step's block, then
- * the follow location that walks the Host's editor to the Step's file.
+ * What a Host receives when the reading moves to a Step: the thread's new name,
+ * the Step's block, then the follow location that walks the Host's editor to the
+ * Step's file.
  *
- * Both belong to the one change and leave in the order the reader reads them,
- * written by one queued write so the location can never overtake the block it
- * belongs to. A Step that names no file adds no location: its block is written
- * and no row is invented for it. What the Host does with the location — open
- * the file, scroll to it, or nothing, if its reader follows no agent — is the
- * Host's own business (ticket #437); this façade only says where the reading
- * went.
+ * All three belong to the one change and leave in the order the reader reads
+ * them, written by one queued write so the location can never overtake the block
+ * it belongs to and the name can never arrive after the content it names. A Step
+ * that names no file adds no location: its block is written and no row is
+ * invented for it. What the Host does with the location — open the file, scroll
+ * to it, or nothing, if its reader follows no agent — is the Host's own business
+ * (ticket #437); this façade only says where the reading went.
  */
 async function emitStepChange(
   client: acp.AgentContext,
   sessionId: acp.SessionId,
   workspace: string,
-  selection: TourSelection
+  selection: TourSelection,
+  visit: StepVisit
 ): Promise<void> {
-  await emitStepBlock(client, sessionId, workspace, selection);
+  await emitStepBlock(client, sessionId, workspace, selection, visit);
   const location = followLocationOf(workspace, selection.tour, selection.stepIndex);
   if (location) {
     await emitFollowLocation(client, sessionId, location);

@@ -25,8 +25,8 @@ test("a workspace-relative code link resolves to the Host file URL of the file i
   try {
     const resolved = resolveWorkspaceCodeLinks(root, "See [the gateway](src/gateway.ts).");
     const target = linkTarget(resolved, "the gateway");
-    assert.ok(target.startsWith("zed://file"), `expected a Host file URL in:\n${resolved}`);
-    // Read back the way the Host's open listener decodes it (ticket #448):
+    assert.ok(target.startsWith("file://"), `expected a Host file URL in:\n${resolved}`);
+    // Read back the way the agent panel's file handler decodes it (ticket #448):
     // the decoded target is the very file the author named, on every platform.
     const decoded = hostFileTargetPath(target);
     assert.ok(decoded.endsWith("/src/gateway.ts"), `expected the gateway's path in: ${decoded}`);
@@ -42,9 +42,9 @@ test("a declared line position travels in the Host contract's own form", () => {
   try {
     const resolved = resolveWorkspaceCodeLinks(root, "See [the gateway](src/gateway.ts#L12).");
     const target = linkTarget(resolved, "the gateway");
-    // The Host contract — Zed's `PathWithPosition::parse_str`, measured —
-    // reads the position as a `:line` suffix on the decoded path.
-    assert.ok(target.endsWith(":12"), `expected the declared position in: ${target}`);
+    // The agent panel's measured file arm reads the position from the `#L…`
+    // fragment, not from the OS listener's `:line` path suffix.
+    assert.ok(target.endsWith("#L12"), `expected the declared position in: ${target}`);
     assert.equal(
       readHostFileTarget(target).split("\n")[11],
       "export const gateway = \"hop\";",
@@ -144,7 +144,7 @@ test("an absolute destination and a line range stay as written, and a title surv
     const range = "See [the range](src/gateway.ts#L12-L15).";
     assert.equal(resolveWorkspaceCodeLinks(root, range), range);
     const titled = resolveWorkspaceCodeLinks(root, "See [the gateway](src/gateway.ts \"The gateway\").");
-    assert.ok(titled.includes("](zed://file"), `expected the destination resolved in:\n${titled}`);
+    assert.ok(titled.includes("](file://"), `expected the destination resolved in:\n${titled}`);
     assert.ok(
       titled.endsWith(" \"The gateway\")."),
       `expected the title preserved in:\n${titled}`

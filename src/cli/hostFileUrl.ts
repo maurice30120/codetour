@@ -1,31 +1,24 @@
 /**
  * The Host file URL of an absolute path: the one conversion that turns a
- * snapshot's absolute path into the target the Step Diff Link hands a click
- * (spec #446, ticket #448; ticket #451 reuses it for code links).
+ * snapshot's absolute path into the target the Step Diff Link hands a panel
+ * click (spec #446, ticket #448; ticket #451 reuses it for code links).
  *
- * The Host's open listener is measured, not assumed (Zed
- * `crates/zed/src/zed/open_listener.rs`): it does not parse the link as a
- * URL — it strips the literal `zed://file` prefix, percent-decodes the
- * remainder, and then applies `url_path_to_path` (`crates/util/src/paths.rs`),
- * which drops one leading `/` only when what follows is an absolute Windows
- * path. Zed's own tests pin `zed://file/C:/root/test.txt:10` →
- * `C:/root/test.txt:10` and `zed://file/C%3A/root/test.txt` →
- * `C:/root/test.txt`. The conversion therefore emits the **URL-path form** of
- * the absolute path, never a prefix concatenated with a native path — the
- * concatenation is what produced `zed://fileC:\...` on Windows, which no
- * listener can open.
+ * The agent panel's link handler is measured, not assumed (Zed
+ * `crates/acp_thread/src/mention.rs`, reached from
+ * `crates/agent_ui/src/conversation_view/thread_view.rs`): its `file` arm
+ * accepts `file://`, percent-decodes the path and reads a `#L…` fragment as a
+ * line position. The OS-level `zed://file` listener is a different entry point;
+ * the panel rejects that shape as `invalid zed url`, so this conversion never
+ * emits it.
  *
  * The URL-path form of each shape:
  *
- * - POSIX `/a/b c.ts` → `/a/b%20c.ts`; a backslash in a POSIX file name is a
- *   character, not a separator, and is escaped (`a\b.ts` → `a%5Cb.ts`).
- * - Windows drive `C:\a\b c.ts` → `/C:/a/b%20c.ts` — the leading `/` is what
- *   the listener drops before the drive letter.
- * - Windows UNC `\\server\share\a.ts` → `//server/share/a.ts` — the double
- *   leading slash survives the listener's single-slash rule and the OS opens
- *   it as a UNC path.
- * - Windows rooted `\a\b.ts` → `/a/b.ts`, which the listener leaves as the
- *   current drive's rooted path.
+ * - POSIX `/a/b c.ts` → `file:///a/b%20c.ts`; a backslash in a POSIX file name
+ *   is a character, not a separator, and is escaped (`a\b.ts` → `a%5Cb.ts`).
+ * - Windows drive `C:\a\b c.ts` → `file:///C:/a/b%20c.ts`.
+ * - Windows UNC `\\server\share\a.ts` → `file://server/share/a.ts`, with the
+ *   server as the URL authority.
+ * - Windows rooted `\a\b.ts` → `file:///a/b.ts`.
  *
  * Every segment is percent-encoded except the RFC 3986 unreserved characters
  * and the colon a drive letter or a POSIX file name carries, so the target
@@ -35,8 +28,8 @@
  * every platform and every CI job verifies every shape.
  */
 
-/** The literal prefix the Host's open listener strips before decoding. */
-const HOST_FILE_URL_PREFIX = "zed://file";
+/** The literal scheme the agent panel's file arm accepts. */
+const FILE_URL_PREFIX = "file://";
 
 /**
  * The characters a URL path segment carries literally: the RFC 3986
@@ -47,7 +40,7 @@ const HOST_FILE_URL_PREFIX = "zed://file";
 const LITERAL_SEGMENT_CHARACTERS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:";
 
-/** One path segment, percent-encoded as the Host's listener will decode it. */
+/** One path segment, percent-encoded as the panel will decode it. */
 function encodeSegment(segment: string): string {
   let encoded = "";
   for (const character of segment) {
@@ -89,18 +82,16 @@ function urlPathForm(absolutePath: string): string {
 }
 
 /**
- * The link target that opens `absolutePath` in the Host: the prefix the
- * listener strips, then the URL-path form of the path, segment by segment
- * encoded. A path that is not absolute is a programming error — the snapshot
- * paths this conversion serves are always absolute — and is refused rather
- * than silently resolved against the process's directory.
+ * The link target that opens `absolutePath` in the agent panel. A UNC path
+ * puts its server in the URL authority (`file://server/share`); every other
+ * absolute form follows `file://` with its leading slash (`file:///…`). A path
+ * that is not absolute is a programming error and is refused rather than
+ * silently resolved against the process's directory.
  */
 export function hostFileUrl(absolutePath: string): string {
-  return (
-    HOST_FILE_URL_PREFIX +
-    urlPathForm(absolutePath)
-      .split("/")
-      .map(encodeSegment)
-      .join("/")
-  );
+  const encodedPath = urlPathForm(absolutePath)
+    .split("/")
+    .map(encodeSegment)
+    .join("/");
+  return (/^[\\/]{2}/.test(absolutePath) ? "file:" : FILE_URL_PREFIX) + encodedPath;
 }

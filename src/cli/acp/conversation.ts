@@ -22,6 +22,7 @@ import type { FrozenTourRefs } from "../../core/codeProvenance";
 import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
 import { buildStepChatContext, createReaderAgentController } from "../stepChatSupport";
 import type { StepConversation, StepQuestion, StepSelection } from "./agent";
+import { FIRST_VISIT, type StepVisit } from "./session";
 
 /**
  * One workspace's reading: the Agent Controller that chooses and launches the
@@ -167,6 +168,24 @@ export function createAcpStepConversation(
       existingReader(selection.hostSession, selection.workspace)?.conversations.activate(
         keyOf(selection.tour, selection.stepIndex)
       );
+    },
+
+    status(selection: StepSelection): StepVisit {
+      // The engine already holds every exchange, so the answer is read and
+      // never counted twice: no session opens, no agent is probed, and a reader
+      // that asked nothing anywhere answers with the first visit. What counts
+      // as completed is the engine's own rule for what it replays when a Step
+      // reopens — not pending, not failed and not interrupted — so the line a
+      // return shows never promises an exchange the next question would not carry.
+      const reader = existingReader(selection.hostSession, selection.workspace);
+      if (!reader) return FIRST_VISIT;
+      const view = reader.conversations.view(keyOf(selection.tour, selection.stepIndex));
+      return {
+        visited: view.exchanges.length > 0,
+        completed: view.exchanges.filter(
+          exchange => !exchange.pending && !exchange.failed && !exchange.interrupted
+        ).length
+      };
     },
 
     cancel(selection: StepSelection): void {

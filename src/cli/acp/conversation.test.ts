@@ -108,7 +108,7 @@ const DESCRIPTION = "The pipeline reads one row at a time.";
  * The block the panel opens on: the first Step of the Tour the fixture holds,
  * written by `session/new` without a prompt (spec #428, user story 3).
  */
-const OPENING = "## 1 / 2 — Reading\n\n" + DESCRIPTION + "\n\n---";
+const OPENING = "## 1 / 2 — Reading\n\nFirst visit.\n\n" + DESCRIPTION + "\n\n---";
 
 const ARCHITECTURE = {
   title: "Architecture",
@@ -713,7 +713,15 @@ test("several rapid changes of Step keep the latest selection and cancel the ans
     assert.equal(session.host.blocks.length, 4, "one block per change, and no late answer");
     assert.equal(session.host.blocks[0], OPENING);
     assert.ok(session.host.blocks[1].startsWith("## 2 / 2 — Writing\n\n"));
-    assert.equal(session.host.blocks[2], OPENING, "the way back wrote the first Step's block again");
+    // The way back wrote the first Step's block again — and this time says
+    // where the reader is: the question asked there was interrupted, so the
+    // Step is a return with nothing completed to promise (ADR 0053).
+    assert.ok(
+      session.host.blocks[2].startsWith(
+        "## 1 / 2 — Reading\n\nBack on this Step — no completed exchange.\n\n"
+      ),
+      `Expected the way back to state its interrupted exchange in:\n${session.host.blocks[2]}`
+    );
     assert.ok(session.host.blocks[3].startsWith("## 2 / 2 — Writing\n\n"));
     assert.ok(!session.host.blocks.some(block => block.includes("Working")));
   } finally {
@@ -770,6 +778,65 @@ test("returning to a Step feeds only its completed exchanges to the Step Context
     // Nothing of the interrupted answer reached the panel at any point.
     await session.host.settle();
     assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+  } finally {
+    await session.close();
+  }
+});
+
+/**
+ * The number a return states is the number the engine will replay.
+ *
+ * A Host holds one thread, so the block of a return is where a reader learns
+ * that coming back to a Step still holds a discussion (ADR 0053). The count it
+ * states is read from the engine's own view of that Step — `StepConversations`
+ * — and what the engine replays on the next question is the check that the line
+ * is not a promise of its own: one exchange, then two, exactly as re-injected.
+ */
+test("a return states the exchanges the Step Context will replay", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What opens this Step?");
+    await session.host.waitForBlocks(2);
+
+    // The way back: one question was answered here, so one exchange is waiting.
+    await session.select("1");
+    await session.select("0");
+    await session.host.waitForBlocks(4);
+    assert.ok(
+      session.host.blocks[3].startsWith(
+        "## 1 / 2 — Reading\n\nBack on this Step — 1 completed exchange.\n\n"
+      ),
+      `Expected the way back to state its one exchange in:\n${session.host.blocks[3]}`
+    );
+
+    // The question that follows a return reopens the conversation on that one
+    // exchange: what the line stated is what the agent was sent.
+    await session.ask("And then?");
+    await session.host.waitForBlocks(5);
+    const reopened = promptsOf(session.log)[1];
+    assert.ok(
+      reopened.includes("Previous exchanges of this tour step conversation, oldest first:"),
+      `Expected the exchange the line stated in:\n${reopened}`
+    );
+    assert.ok(
+      reopened.includes("Reader: What opens this Step?"),
+      `Expected the question the line counted in:\n${reopened}`
+    );
+
+    // A second answered question makes it two, and the next reopen carries both:
+    // the line and the history never disagree.
+    await session.select("1");
+    await session.select("0");
+    await session.host.waitForBlocks(7);
+    assert.ok(
+      session.host.blocks[6].includes("Back on this Step — 2 completed exchanges."),
+      `Expected two exchanges on the second return in:\n${session.host.blocks[6]}`
+    );
+
+    await session.ask("And the third question?");
+    await session.host.waitForBlocks(8);
+    const third = promptsOf(session.log)[2];
+    assert.ok(third.includes("Reader: What opens this Step?") && third.includes("Reader: And then?"));
   } finally {
     await session.close();
   }

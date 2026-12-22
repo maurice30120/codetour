@@ -3,9 +3,9 @@
  * links a Step Block carries (spec #446, tickets #448 and #451): the
  * twelve-line file a code link names, the target of a Markdown link, every
  * Host file URL target a Markdown carries, and the path a click on a target
- * opens — read back the way the Host's open listener decodes it. The listener
- * itself is simulated independently in `hostFileUrl.ts`, on purpose: a decoder
- * that shared the encoder's logic could not disagree with it.
+ * opens — read back the way the agent panel's file handler decodes it. The
+ * handler itself is simulated independently in `hostFileUrl.ts`, on purpose: a
+ * decoder that shared the encoder's logic could not disagree with it.
  */
 import * as assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,7 +28,7 @@ export const GATEWAY = [
 ].join("\n");
 
 /** A Host file URL target, as the Markdown carries it. */
-const HOST_FILE_TARGET_PATTERN = /zed:\/\/file[^)\s]*/g;
+const HOST_FILE_TARGET_PATTERN = /file:\/\/[^)\s]*/g;
 
 /** The destination of the link `[text](…)`, as the Markdown carries it. */
 export function linkTarget(markdown: string, text: string): string {
@@ -49,17 +49,15 @@ export function withoutHostFileTargets(markdown: string): string {
 }
 
 /**
- * The path a click on `target` opens, read back the way the Host's open
- * listener decodes it (ticket #448): the simulated listener's decode, with
- * the Host contract's `:line` position suffix stripped — `PathWithPosition`
- * parses that suffix out of every path the Host opens, so a target that
- * carries none is returned unchanged.
+ * The path a click on `target` opens, read back the way the agent panel's
+ * file handler decodes it. A `#L…` fragment is position metadata and is not
+ * part of the path returned by the independent simulator.
  */
 export function hostFileTargetPath(target: string): string {
-  return parseHostFileUrl(target, localHostPathStyle()).replace(/:\d+$/, "");
+  return parseHostFileUrl(target, localHostPathStyle());
 }
 
-/** The bytes a click on `target` opens, read back through the simulated listener. */
+/** The bytes a click on `target` opens, read back through the simulated panel. */
 export function readHostFileTarget(target: string): string {
   return readFileSync(hostFileTargetPath(target), "utf8");
 }

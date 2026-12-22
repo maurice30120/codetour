@@ -22,6 +22,29 @@ export interface TourSelection {
   stepIndex: number;
 }
 
+/**
+ * What a return to a Step would find, as the panel states it before the reader
+ * asks anything.
+ *
+ * The Host Session is one thread, so a Step the reader goes back to keeps its
+ * exchanges somewhere the thread no longer shows: the block of the return is
+ * the one place the panel can say the conversation is still there, without
+ * reprinting it and without reopening it (ADR 0053). Both facts come from the
+ * conversation engine, never from the façade's own bookkeeping.
+ */
+export interface StepVisit {
+  /** Whether a question was ever asked on this Step, in this reading. */
+  visited: boolean;
+  /**
+   * The exchanges a reopened Step would replay: not pending, not failed and not
+   * interrupted — the same ones the Step Context is rebuilt from (ADR 0042, ADR 0049).
+   */
+  completed: number;
+}
+
+/** The visit a Step nobody asked about yet has: the one a first block states. */
+export const FIRST_VISIT: StepVisit = { visited: false, completed: 0 };
+
 /** One Host Session: the workspace it opened, and the Tour it reads there. */
 export interface TourSession {
   readonly id: acp.SessionId;

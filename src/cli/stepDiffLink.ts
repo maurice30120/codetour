@@ -9,14 +9,14 @@
  * of the comparison — not a state of the checkout — and it addresses the
  * arrival side, which is the version the Step comments.
  *
- * What a click can do on Zed 1.33.0 is measured, not assumed: the editor's open
- * listener handles `zed://file/<path>` and reports `unhandled url: zed://diff/…`
- * for anything diff-shaped, and the native diff exists only as
- * `zed --diff <path> <path>`, a process launch no click performs. So the link
- * opens the side the Tour declares, and the one action that opens the native diff
- * — the CLI's own command — is stated beside it. ADR 0048 records both the
- * measurement and why this is the honest shape rather than a handler that
- * pretends.
+ * What a click can do on Zed 1.33.0 is measured, not assumed: the agent panel's
+ * file handler accepts `file://` URLs and `#L…` position fragments, and rejects
+ * the OS-level `zed://file` shape as `invalid zed url`. The native diff exists
+ * only as `zed --diff <path> <path>`, a process launch no click performs. So the
+ * link opens the side the Tour declares through the panel-accepted file URL, and
+ * the one action that opens the native diff — the CLI's own command — is stated
+ * beside it. ADR 0048 records both measurements and why this is the honest shape
+ * rather than a handler that pretends.
  *
  * The target itself is produced by the one conversion from an absolute path to
  * a Host file URL (`hostFileUrl`), which emits the URL-path form of the path —
