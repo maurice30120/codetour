@@ -249,8 +249,11 @@ test(
       // workspace's own Git directory.
       assert.equal(readFileSync(basePath, "utf8"), "const alpha = 1;\nconst beta = 2;\n");
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
+      // Compare both paths in the file system's canonical form: Windows may
+      // answer the constructed root with a short name while the launched path
+      // keeps the long spelling, and a temporary directory may be symlinked.
       assert.ok(
-        basePath.startsWith(realpathSync(stepDiffSnapshotDirectory(root)) + path.sep),
+        realpathSync(basePath).startsWith(realpathSync(stepDiffSnapshotDirectory(root)) + path.sep),
         `Expected the mirror under the workspace's Git directory in: ${basePath}`
       );
       assert.equal(statSync(arrivalPath).mode & 0o777, 0o444, "the reader cannot save over a capture");
