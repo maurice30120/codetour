@@ -5,16 +5,23 @@ import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentProfileState } from "codetour-agent-management";
-import type { StepQuestion } from "./agent";
+import type { StepConversation, StepQuestion, StepSelection } from "./agent";
 import { emptyWorkspaceBlock } from "./block";
 import {
   connect,
   currentValueOf,
   openSession,
   optionsOf,
-  workspace
+  workspace,
+  type Host
 } from "../../test/acpHost";
+import {
+  GATEWAY,
+  hostFileTargetPath,
+  hostFileTargets,
+  linkTarget,
+  readHostFileTarget
+} from "../../test/codeLinkTargets";
 
 /**
  * The ACP façade, asserted on the wire a Host sees.
@@ -96,9 +103,8 @@ test("a session announces the workspace's Tours and one Step select", { timeout:
   try {
     const session = await openSession(host, root);
 
-    // Exactly two selectors: the Tour and the Step. No agent, because no
-    // conversation is plugged in to answer with one; no model, no effort, and no
-    // modes list — a mode list would be a third selector (ADR 0046, ADR 0051).
+    // Exactly two selectors: the Tour and the Step. No agent, no model, no
+    // effort, and no modes list — a mode list would be a third selector.
     assert.equal(session.configOptions?.length, 2, "the session announces two options");
     assert.equal(session.modes, undefined, "the session announces no mode list");
 
@@ -305,7 +311,7 @@ test(
       await host.waitForBlocks(1);
       assert.equal(
         host.blocks[0],
-        "## 1 / 3 — Introduction\n\nWelcome.\n\n---",
+        "## 1 / 3 — Introduction\n\nFirst visit.\n\nWelcome.\n\n---",
         "the panel opens on the Step the session selected"
       );
 
@@ -314,14 +320,14 @@ test(
       // and no slash command in sight.
       await select("step", "1");
       await host.waitForBlocks(2);
-      assert.equal(host.blocks[1], "## 2 / 3 — The reader\n\nThe reader loop.\n\n---");
+      assert.equal(host.blocks[1], "## 2 / 3 — The reader\n\nFirst visit.\n\nThe reader loop.\n\n---");
 
       // Choosing the Step already being read changes nothing, so it writes
       // nothing: the next block is the next Step's, never a repeat.
       await select("step", "1");
       await select("step", "2");
       await host.waitForBlocks(3);
-      assert.equal(host.blocks[2], "## 3 / 3 — Step 3\n\nA Step with no title.\n\n---");
+      assert.equal(host.blocks[2], "## 3 / 3 — Step 3\n\nFirst visit.\n\nA Step with no title.\n\n---");
 
       // Another Tour opens on its first Step, which is a change of Step: the
       // transcript continues with the new Tour's block, in order.
@@ -329,7 +335,7 @@ test(
       assert.ok(changes, "the Tour selector offers Changes");
       await select("tour", changes.value);
       await host.waitForBlocks(4);
-      assert.equal(host.blocks[3], "## 1 / 1 — The diff\n\nThe change.\n\n---");
+      assert.equal(host.blocks[3], "## 1 / 1 — The diff\n\nFirst visit.\n\nThe change.\n\n---");
 
       // One block for the Step the session opened on, one per change, and
       // nothing else: the open and three changes, four blocks.
@@ -344,12 +350,18 @@ test(
 );
 
 test(
-  "a Step Block reaches the panel as the author's Markdown, Mermaid fence and all",
+  "a Step Block resolves its code links on the wire and preserves what is not a workspace file",
   { timeout: 30_000 },
   async () => {
     // A Step that describes itself the way a real Tour does: a diagram the
-    // Host draws rather than CodeTour, and a code link the reader can follow.
+    // Host draws rather than CodeTour, a local image no Host could read for
+    // itself, and code links — one naming a file of the workspace with a
+    // declared position, one external, one anchor, one whose target is missing.
     const DIAGRAM = ["flowchart TD", "    Client --> Gateway"].join("\n");
+    const TINY_PNG = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=",
+      "base64"
+    );
     const root = workspace({
       "architecture.tour": {
         title: "Architecture",
@@ -364,12 +376,20 @@ test(
               DIAGRAM,
               "```",
               "",
-              "See [the gateway](src/gateway.ts#L12)."
+              "![Architecture](images/tiny.png)",
+              "",
+              "See [the gateway](src/gateway.ts#L12), [the docs](https://example.com/docs),",
+              "[the top](#top) and [the ghost](src/ghost.ts)."
             ].join("\n")
           }
         ]
       }
     });
+    // The file the code link names, and the image the description references.
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "gateway.ts"), GATEWAY);
+    mkdirSync(path.join(root, "images"));
+    writeFileSync(path.join(root, "images", "tiny.png"), TINY_PNG);
     const host = connect();
     try {
       const session = await openSession(host, root);
@@ -382,16 +402,47 @@ test(
 
       // The Step the session opened on came first; this is the change.
       const block = host.blocks[1];
-      assert.ok(block.startsWith("## 2 / 2 — Request lifecycle\n\n"), `Expected the heading in:\n${block}`);
+      assert.ok(block.startsWith("## 2 / 2 — Request lifecycle\n\nFirst visit.\n\n"), `Expected the heading in:\n${block}`);
+
+      // The Mermaid fence reaches the Host as the author wrote it, and the
+      // local image is still resolved against the workspace.
       assert.ok(
         block.includes("```mermaid\n" + DIAGRAM + "\n```"),
         `Expected the author's fenced source, for the Host to draw, in:\n${block}`
       );
       assert.ok(!block.includes("data:image/svg+xml"), "CodeTour draws nothing on this surface");
       assert.ok(
-        block.includes("[the gateway](src/gateway.ts#L12)"),
-        `Expected the author's code link as written, in:\n${block}`
+        block.includes("![Architecture](data:image/png;base64," + TINY_PNG.toString("base64") + ")"),
+        `Expected the local image resolved against the workspace in:\n${block}`
       );
+
+      // The code link is resolved to the Host file URL of the file it names,
+      // with its declared position in the agent panel's `#L…` form, read back
+      // the way the panel's file handler decodes it (ticket #448).
+      const target = linkTarget(block, "the gateway");
+      assert.ok(target.startsWith("file://"), `Expected a Host file URL in:\n${block}`);
+      assert.ok(target.endsWith("#L12"), `Expected the declared position in: ${target}`);
+      assert.equal(readHostFileTarget(target), GATEWAY, "the click opens the file the author named");
+      assert.equal(
+        readHostFileTarget(target).split("\n")[11],
+        "export const gateway = \"hop\";",
+        "the click opens it at the declared line"
+      );
+
+      // External links, anchors and a missing target reach the Host exactly as
+      // the author wrote them, and no target claims the missing file: the one
+      // Host file URL in the block is the gateway's.
+      assert.ok(
+        block.includes("[the docs](https://example.com/docs)"),
+        `Expected the external link as written in:\n${block}`
+      );
+      assert.ok(block.includes("[the top](#top)"), `Expected the anchor as written in:\n${block}`);
+      assert.ok(
+        block.includes("[the ghost](src/ghost.ts)"),
+        `Expected the missing target as written in:\n${block}`
+      );
+      const targets = hostFileTargets(block);
+      assert.equal(targets.length, 1, `Expected exactly one resolved code link in:\n${block}`);
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
@@ -444,11 +495,11 @@ test(
       // The Step the session opened on, then one block per change, in the order
       // they were read: the transcript a reader scrolls is the Tour they walked.
       assert.deepEqual(host.blocks, [
-        "## 1 / 3 — Introduction\n\nWelcome.\n\n---",
-        "## 2 / 3 — The reader\n\nThe reader loop.\n\n---",
-        "## 3 / 3 — Step 3\n\nA Step with no title.\n\n---",
-        "## 1 / 3 — Introduction\n\nWelcome.\n\n---",
-        "## 1 / 1 — The diff\n\nThe change.\n\n---"
+        "## 1 / 3 — Introduction\n\nFirst visit.\n\nWelcome.\n\n---",
+        "## 2 / 3 — The reader\n\nFirst visit.\n\nThe reader loop.\n\n---",
+        "## 3 / 3 — Step 3\n\nFirst visit.\n\nA Step with no title.\n\n---",
+        "## 1 / 3 — Introduction\n\nFirst visit.\n\nWelcome.\n\n---",
+        "## 1 / 1 — The diff\n\nFirst visit.\n\nThe change.\n\n---"
       ]);
 
       // No model was called: the seam #434 plugs the conversation responder
@@ -694,90 +745,15 @@ test(
 );
 
 test(
-  "the agent option is the conversation's, and the Host's choice is what it confirms",
+  "a conversation plugged in adds no selector: the session still announces exactly the Tour and the Step",
   { timeout: 30_000 },
   async () => {
-    // The port the real controller implements, held to what the façade owes a
-    // Host: the profiles that can answer, named with the state the Agent Probe
-    // established, and the choice handed over rather than decided here.
-    const chosen: string[] = [];
-    const profiles: AgentProfileState[] = [
-      { name: "Copilot", state: "available", selected: true, selectable: true, signIn: false },
-      {
-        name: "Vibe",
-        state: "unverified",
-        selected: false,
-        selectable: true,
-        signIn: true
-      }
-    ];
+    // The seam #434 plugs the responder into, held to one thing: a conversation
+    // that answers questions changes nothing a Host may choose. The Tour and
+    // the Step are the two selectors ADR 0046 defines, and no agent, no model
+    // and no effort is announced beside them.
     const host = connect({
-      conversation: {
-        ask: async () => "",
-        agents: async () => profiles,
-        chooseAgent: ({ name }) => {
-          chosen.push(name);
-          return profiles.map(profile => ({ ...profile, selected: profile.name === name }));
-        }
-      }
-    });
-    const root = workspace({ "architecture.tour": ARCHITECTURE });
-    try {
-      const session = await openSession(host, root);
-      await host.waitForBlocks(1);
-
-      // Three selectors: the Tour, the Step, and the profile that answers.
-      assert.equal(session.configOptions?.length, 3, "the session announces its agent");
-      const agentOption = session.configOptions![2];
-      assert.equal(agentOption.id, "agent");
-      assert.equal(agentOption.name, "Agent");
-      assert.equal(agentOption.category, undefined, "an Agent Profile is not a model to a Host");
-      assert.equal(currentValueOf(agentOption), "Copilot", "the profile that answers is the one named");
-      const offered = optionsOf(agentOption) as { value: string; description?: string }[];
-      assert.deepEqual(offered.map(option => option.value), [ "Copilot", "Vibe" ], "in rank order");
-      assert.equal(
-        offered[1].description,
-        "installed but unverified",
-        "each value carries the availability the probe established"
-      );
-
-      // The choice is the port's: the façade hands the name over and answers
-      // with what the port confirmed.
-      const confirmed = await host.connection.agent.request(
-        acp.methods.agent.session.setConfigOption,
-        { sessionId: session.sessionId, configId: "agent", value: "Vibe" }
-      );
-      assert.deepEqual(chosen, [ "Vibe" ], "the name reaches the conversation");
-      assert.equal(currentValueOf(confirmed.configOptions[2]), "Vibe", "the reply carries the confirmed profile");
-
-      // Choosing an agent reads no Step: no block is written, no question is
-      // asked, and the Tour and the Step the reader was on stay selected.
-      await host.settle();
-      assert.deepEqual(
-        host.blocks,
-        [ "## 1 / 3 — Introduction\n\nWelcome.\n\n---" ],
-        "choosing an agent writes no block"
-      );
-      assert.equal(
-        currentValueOf(confirmed.configOptions[0]),
-        currentValueOf(session.configOptions![0]),
-        "the Tour the reader was on is unchanged"
-      );
-      assert.equal(currentValueOf(confirmed.configOptions[1]), "0", "the Step has not moved");
-    } finally {
-      host.connection.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-);
-
-test(
-  "a conversation that can offer no agent leaves the session with its two selectors",
-  { timeout: 30_000 },
-  async () => {
-    // A reading nothing can answer — every profile absent from this machine.
-    const host = connect({
-      conversation: { ask: async () => "", agents: async () => [] }
+      conversation: { ask: async () => "An answer." }
     });
     const root = workspace({ "architecture.tour": ARCHITECTURE });
     try {
@@ -785,8 +761,9 @@ test(
       assert.deepEqual(
         session.configOptions?.map(option => option.id),
         [ "tour", "step" ],
-        "no agent is announced when none can answer"
+        "a conversation adds no selector to the two a session announces"
       );
+      assert.equal(session.modes, undefined, "no mode list is announced either");
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
@@ -864,10 +841,10 @@ test(
       assert.ok(first.includes(baseRef.slice(0, 7)), `the base commit is named in: ${first}`);
       assert.ok(first.includes(ref.slice(0, 7)), `the arrival commit is named in: ${first}`);
       assert.equal(block.split("\n")[1], "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 2`");
-      // Its sides are the commits' snapshots, read back from the mirror.
+      // Its sides are the commits' snapshots, read back from the mirror
+      // through the target the agent panel's file handler would decode (ticket #448).
       const target = first.slice(first.indexOf("](") + 2, -1);
-      assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
-      const arrivalPath = target.slice("zed://file".length);
+      const arrivalPath = hostFileTargetPath(target);
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
 
       // Closing the Tour deletes the two sides it materialised.
@@ -940,13 +917,452 @@ test(
       // carries the position and the title, the description, then the rule,
       // exactly as a change writes them.
       assert.ok(
-        host.blocks[0].includes("\n\n## 1 / 1 — The rule\n\nThe rule changed.\n\n---"),
+        host.blocks[0].includes("\n\n## 1 / 1 — The rule\n\nFirst visit.\n\nThe rule changed.\n\n---"),
         `Expected the Step's heading, description and rule after the link in:\n${host.blocks[0]}`
       );
 
       // A link is not a move: opening the session walks no editor anywhere.
       await host.settle();
       assert.equal(host.follows.length, 0, "opening a session moves nothing, link or not");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * What a panel holds of a reading, as the one seam the CLI plugs in — and
+ * nothing more.
+ *
+ * The tests below are about what the façade does *around* a conversation: it
+ * names the thread the reading lives in, states whether a Step is a first visit
+ * or a return, and leaves every exchange to the conversation engine. So the port
+ * is a double of that seam alone: it answers from memory, keeps one store per
+ * Host Session, per Tour and per Step, and reports each exchange's completed
+ * state. `interruptLast` records the state after an interruption so the
+ * façade's no-completed-exchange line is tested here too; actual mid-prompt
+ * timing and failed exchanges are covered against the shipped
+ * `StepConversations` engine in `conversation.test.ts` (ADR 0049, ADR 0053).
+ * No agent, no process and no session is anywhere in it — which is what makes
+ * "a change of Step asks no model" observable from here.
+ */
+function readingDouble(): {
+  port: StepConversation;
+  asked: string[];
+  interruptLast(hostSession: string, tourId: string, stepIndex: number): void;
+} {
+  const asked: string[] = [];
+  /** The exchanges of one conversation, counted per Host Session, Tour and Step. */
+  const conversations = new Map<string, { completed: boolean }[]>();
+  const keyOfIds = (hostSession: string, tourId: string, stepIndex: number): string =>
+    JSON.stringify([ hostSession, tourId, stepIndex ]);
+  const keyOf = (selection: StepSelection): string =>
+    keyOfIds(selection.hostSession, selection.tour.id, selection.stepIndex);
+  return {
+    asked,
+    interruptLast(hostSession, tourId, stepIndex) {
+      const exchanges = conversations.get(keyOfIds(hostSession, tourId, stepIndex));
+      if (!exchanges || exchanges.length === 0) {
+        throw new Error("No exchange to interrupt");
+      }
+      exchanges[exchanges.length - 1].completed = false;
+    },
+    port: {
+      async ask(question) {
+        asked.push(question.text);
+        const key = keyOf(question);
+        const exchanges = conversations.get(key) ?? [];
+        exchanges.push({ completed: true });
+        conversations.set(key, exchanges);
+        return "PAPILLON";
+      },
+      status(selection) {
+        const exchanges = conversations.get(keyOf(selection)) ?? [];
+        return {
+          visited: exchanges.length > 0,
+          completed: exchanges.filter(exchange => exchange.completed).length
+        };
+      }
+    }
+  };
+}
+
+/** One selection of the Tour the reader is walking. */
+function chooseTour(
+  host: Host,
+  sessionId: string,
+  value: string
+): Promise<acp.SetSessionConfigOptionResponse> {
+  return host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+    sessionId,
+    configId: "tour",
+    value
+  });
+}
+
+/** One selection of the Step the reader is walking. */
+function chooseStep(
+  host: Host,
+  sessionId: string,
+  value: string
+): Promise<acp.SetSessionConfigOptionResponse> {
+  return host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+    sessionId,
+    configId: "step",
+    value
+  });
+}
+
+/** One question, asked the only way a reader asks one: a prompt turn. */
+function askStep(host: Host, sessionId: string, text: string): Promise<acp.PromptResponse> {
+  return host.connection.agent.request(acp.methods.agent.session.prompt, {
+    sessionId,
+    prompt: [ { type: "text", text } ]
+  });
+}
+
+/** The heading of every block the panel received, in arrival order. */
+function headings(host: Host): string[] {
+  return host.blocks.map(block => block.split("\n")[0]);
+}
+
+/**
+ * The panel cannot hold a thread per Step, so it names the one it holds.
+ *
+ * ACP lets an agent write into a session and never open one: `session/new`,
+ * `session/load` and `session/fork` are the client's requests, and a Host drops
+ * an update naming a session it did not open. Zed 1.33.0 is no exception, so a
+ * change of Step sends a new thread name instead (ADR 0053) — whether Zed draws
+ * it remains a rendering check — and opening a session sends the first name
+ * before the reader could have scrolled anywhere.
+ */
+test("a session names its thread after the Step it opens on", { timeout: 30_000 }, async () => {
+  const root = workspace({ "architecture.tour": ARCHITECTURE });
+  const reading = readingDouble();
+  const host = connect({ conversation: reading.port });
+  try {
+    const session = await openSession(host, root);
+    await host.waitForTitles(1);
+
+    // Position first, then the title through the selector's own `stepLabel`,
+    // then the Tour: a narrow tab truncates the tail and keeps the position.
+    assert.deepEqual(
+      host.titles,
+      ["1/3 — Introduction · Architecture"],
+      "the thread is named after the Step the session opened on"
+    );
+
+    await host.waitForBlocks(1);
+    assert.equal(host.blocks[0], "## 1 / 3 — Introduction\n\nFirst visit.\n\nWelcome.\n\n---");
+
+    // A name is thread metadata, not transcript content: it adds no block, and
+    // it asks the Host for nothing it would have to serve.
+    assert.deepEqual(host.order, ["block"], "naming the thread writes no entry");
+    assert.deepEqual(host.asked, []);
+    assert.equal(reading.asked.length, 0, "opening a session asks no agent anything");
+    assert.equal(session.configOptions?.length, 2, "both selectors survive the naming");
+  } finally {
+    host.connection.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A selection that keeps the reader where they were writes nothing at all.
+ *
+ * The panel holds one thread, so a repeated click could pile a second name and a
+ * second block onto the same Step and read as if the reading had moved. It has
+ * not: the selection answered is the one already displayed (ADR 0047), and the
+ * thread's name is part of what a change writes, not of what a reply refreshes.
+ */
+test(
+  "a selection that keeps the reader where they are names nothing and writes nothing",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
+    const host = connect({ conversation: readingDouble().port });
+    try {
+      const session = await openSession(host, root);
+      await host.waitForTitles(1);
+      await host.waitForBlocks(1);
+      const [ tourOption ] = session.configOptions!;
+
+      // The Step already being read, then the Tour already being walked: two
+      // selections, no movement.
+      await chooseStep(host, session.sessionId, currentValueOf(session.configOptions![1]));
+      await chooseTour(host, session.sessionId, currentValueOf(tourOption) as string);
+      await host.settle();
+
+      assert.equal(host.titles.length, 1, "the thread keeps the name of the Step it opened on");
+      assert.equal(host.blocks.length, 1, "a repeated click adds no block");
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * Coming back to a Step is the case the one-thread panel had to make legible: a
+ * reader who asked something on the first Step, walked to the second and came
+ * back must see that they are back, and that what they asked is still there.
+ *
+ * The block of the return says both, the thread is renamed after the Step it is
+ * on, and neither the exchanges nor the Step Context are reprinted: the thread
+ * already holds the discussion, and the conversation engine already holds the
+ * history it will replay (ADR 0042, ADR 0053).
+ */
+test(
+  "coming back to a Step names it again and says what the reader will find",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    const reading = readingDouble();
+    const host = connect({ conversation: reading.port });
+    try {
+      const session = await openSession(host, root);
+      await host.waitForBlocks(1);
+
+      // The question of the test the reader ran by hand: the memory it proves
+      // is the memory a return must not reprint to keep.
+      const QUESTION = "Mémorise le mot PAPILLON et réponds juste OK";
+      await askStep(host, session.sessionId, QUESTION);
+      await host.waitForBlocks(2);
+      assert.equal(host.blocks[1], "PAPILLON", "one answer, written as one block");
+
+      // Step 1 → Step 2 → back to Step 1.
+      await chooseStep(host, session.sessionId, "1");
+      await host.waitForBlocks(3);
+      await host.waitForTitles(2);
+      await chooseStep(host, session.sessionId, "0");
+      await host.waitForBlocks(4);
+      await host.waitForTitles(3);
+
+      assert.deepEqual(
+        host.titles,
+        [
+          "1/3 — Introduction · Architecture",
+          "2/3 — The reader · Architecture",
+          "1/3 — Introduction · Architecture"
+        ],
+        "the thread says where the reading is, the way back included"
+      );
+      assert.ok(
+        host.blocks[3].includes(
+          "## 1 / 3 — Introduction\n\nBack on this Step — 1 completed exchange.\n\n"
+        ),
+        `Expected the return and its exchange under the heading in:\n${host.blocks[3]}`
+      );
+
+      // The discussion is neither copied into the block nor reopened: the
+      // thread keeps what it showed, and the engine keeps what it replays.
+      assert.equal(
+        host.blocks.filter(block => block === "PAPILLON").length,
+        1,
+        "the answer is never written a second time"
+      );
+      assert.deepEqual(reading.asked, [QUESTION], "a return asks no agent anything");
+      assert.deepEqual(host.asked, [], "and asks the Host for nothing either");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test("a return after an interrupted exchange states no completed exchange", { timeout: 30_000 }, async () => {
+  const root = workspace({ "architecture.tour": ARCHITECTURE });
+  const reading = readingDouble();
+  const host = connect({ conversation: reading.port });
+  try {
+    const session = await openSession(host, root);
+    await host.waitForBlocks(1);
+    await askStep(host, session.sessionId, "Question interrupted before completion");
+    await host.waitForBlocks(2);
+
+    // The double records the engine state after interruption; the real
+    // mid-prompt timing is covered in conversation.test.ts.
+    const tourId = String(session.configOptions![0].currentValue);
+    reading.interruptLast(session.sessionId, tourId, 0);
+    await chooseStep(host, session.sessionId, "1");
+    await host.waitForBlocks(3);
+    await chooseStep(host, session.sessionId, "0");
+    await host.waitForBlocks(4);
+
+    assert.ok(
+      host.blocks[3].includes("Back on this Step — no completed exchange."),
+      `Expected the interrupted exchange to be excluded in:\n${host.blocks[3]}`
+    );
+    assert.deepEqual(reading.asked, ["Question interrupted before completion"]);
+  } finally {
+    host.connection.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A reader who flicks through the Step selector faster than the panel can paint
+ * still reads the Tour in the order they walked it.
+ *
+ * Every change is answered before the next one is read, so each write belongs to
+ * one selection, and the queue that writes them is per session: the names and
+ * the blocks arrive in the order the clicks were made, and every name belongs to
+ * the block that follows it (ADR 0047).
+ */
+test(
+  "rapid changes name the thread and write a block each, in the order they were made",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    const host = connect({ conversation: readingDouble().port });
+    try {
+      const session = await openSession(host, root);
+      await host.waitForTitles(1);
+      await host.waitForBlocks(1);
+
+      // Three selections without waiting for any of them to be painted.
+      await Promise.all([
+        chooseStep(host, session.sessionId, "1"),
+        chooseStep(host, session.sessionId, "2"),
+        chooseStep(host, session.sessionId, "0")
+      ]);
+      await host.waitForTitles(4);
+      await host.waitForBlocks(4);
+
+      assert.deepEqual(host.titles, [
+        "1/3 — Introduction · Architecture",
+        "2/3 — The reader · Architecture",
+        "3/3 — Step 3 · Architecture",
+        "1/3 — Introduction · Architecture"
+      ]);
+      assert.deepEqual(headings(host), [
+        "## 1 / 3 — Introduction",
+        "## 2 / 3 — The reader",
+        "## 3 / 3 — Step 3",
+        "## 1 / 3 — Introduction"
+      ]);
+
+      // Nothing was written behind the last click: one name and one block per
+      // change, and no more.
+      await host.settle();
+      assert.equal(host.titles.length, 4, "one name per change");
+      assert.equal(host.blocks.length, 4, "one block per change");
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * Two Tours are two readings, and the thread says which one it is reading.
+ *
+ * A conversation's key is the Tour's identity and the Step's position, never the
+ * title (ADR 0049): so a Step of another Tour is a first visit even when the
+ * same position was answered in the Tour before it, and coming back to the first
+ * Tour finds the exchanges that Tour kept.
+ */
+test(
+  "two Tours read as two readings, and the thread names the one it is on",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
+    const host = connect({ conversation: readingDouble().port });
+    try {
+      const session = await openSession(host, root);
+      await host.waitForBlocks(1);
+      const [ tourOption ] = session.configOptions!;
+      const changes = optionsOf(tourOption).find(option => option.name === "Changes");
+      const architecture = optionsOf(tourOption).find(option => option.name === "Architecture");
+      assert.ok(changes && architecture, "the Tour selector offers both Tours");
+
+      await askStep(host, session.sessionId, "Mémorise le mot PAPILLON et réponds juste OK");
+      await host.waitForBlocks(2);
+
+      // Another Tour opens on its own first Step, and states a first visit: the
+      // position answered in the Tour before it is not this Tour's exchange.
+      await chooseTour(host, session.sessionId, changes.value);
+      await host.waitForBlocks(3);
+      await host.waitForTitles(2);
+      assert.equal(host.titles[1], "1/1 — The diff · Changes");
+      assert.ok(
+        host.blocks[2].includes("## 1 / 1 — The diff\n\nFirst visit.\n\n"),
+        `Expected another Tour's first Step to open as a first visit in:\n${host.blocks[2]}`
+      );
+
+      // Back to the first Tour, which opens on its first Step: that Step was
+      // answered, and the return says so.
+      await chooseTour(host, session.sessionId, architecture.value);
+      await host.waitForBlocks(4);
+      await host.waitForTitles(3);
+      assert.equal(host.titles[2], "1/3 — Introduction · Architecture");
+      assert.ok(
+        host.blocks[3].includes("Back on this Step — 1 completed exchange."),
+        `Expected the first Tour's exchanges to survive the other Tour in:\n${host.blocks[3]}`
+      );
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * Two panels on one project are two readings of it.
+ *
+ * A conversation belongs to a Host Session, not to a workspace (ADR 0049): the
+ * same Step, in the same file, answered in one panel, is a first visit in the
+ * other — and the thread each panel holds is named after that Step either way,
+ * because the name is the panel's and not the workspace's.
+ */
+test(
+  "two Host Sessions on one project read the same Step with their own exchanges",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    const host = connect({ conversation: readingDouble().port });
+    try {
+      const first = await openSession(host, root);
+      const second = await openSession(host, root);
+      await host.waitForBlocks(2);
+      await host.waitForTitles(2);
+      assert.deepEqual(
+        host.titles,
+        ["1/3 — Introduction · Architecture", "1/3 — Introduction · Architecture"],
+        "each panel names its own thread"
+      );
+
+      await askStep(host, first.sessionId, "Mémorise le mot PAPILLON et réponds juste OK");
+      await host.waitForBlocks(3);
+
+      // The second panel walks the same Step and finds nothing of the first's.
+      await chooseStep(host, second.sessionId, "1");
+      await host.waitForBlocks(4);
+      await chooseStep(host, second.sessionId, "0");
+      await host.waitForBlocks(5);
+      assert.ok(
+        host.blocks[3].includes("First visit."),
+        `Expected the second panel's Step to be a first visit in:\n${host.blocks[3]}`
+      );
+      assert.ok(
+        host.blocks[4].includes("## 1 / 3 — Introduction\n\nFirst visit.\n\n"),
+        `Expected the second panel's return to promise no exchange in:\n${host.blocks[4]}`
+      );
+
+      // The first panel walks the same two selections and finds its own.
+      await chooseStep(host, first.sessionId, "1");
+      await host.waitForBlocks(6);
+      await chooseStep(host, first.sessionId, "0");
+      await host.waitForBlocks(7);
+      assert.ok(
+        host.blocks[6].includes("Back on this Step — 1 completed exchange."),
+        `Expected the first panel's return to state its exchange in:\n${host.blocks[6]}`
+      );
+      assert.deepEqual(host.asked, []);
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });

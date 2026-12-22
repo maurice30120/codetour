@@ -9,14 +9,20 @@
  * of the comparison — not a state of the checkout — and it addresses the
  * arrival side, which is the version the Step comments.
  *
- * What a click can do on Zed 1.33.0 is measured, not assumed: the editor's open
- * listener handles `zed://file/<path>` and reports `unhandled url: zed://diff/…`
- * for anything diff-shaped, and the native diff exists only as
- * `zed --diff <path> <path>`, a process launch no click performs. So the link
- * opens the side the Tour declares, and the one action that opens the native diff
- * — the CLI's own command — is stated beside it. ADR 0048 records both the
- * measurement and why this is the honest shape rather than a handler that
- * pretends.
+ * What a click can do on Zed 1.33.0 is measured, not assumed: the agent panel's
+ * file handler accepts `file://` URLs and `#L…` position fragments, and rejects
+ * the OS-level `zed://file` shape as `invalid zed url`. The native diff exists
+ * only as `zed --diff <path> <path>`, a process launch no click performs. So the
+ * link opens the side the Tour declares through the panel-accepted file URL, and
+ * the one action that opens the native diff — the CLI's own command — is stated
+ * beside it. ADR 0048 records both measurements and why this is the honest shape
+ * rather than a handler that pretends.
+ *
+ * The target itself is produced by the one conversion from an absolute path to
+ * a Host file URL (`hostFileUrl`), which emits the URL-path form of the path —
+ * drive letters, UNC paths, separators, spaces, Unicode and reserved characters
+ * included — on every platform, instead of concatenating the prefix with a
+ * native path.
  */
 import * as path from "path";
 import { fileURLToPath } from "url";
@@ -24,6 +30,7 @@ import { comparisonUnavailable } from "../core/stepContextDiff";
 import type { CodeTour } from "../store";
 import { freezeReadonlyTourRefs, resolveStepComparison } from "./stepContext";
 import { relativeTourPath } from "./openInVscode";
+import { hostFileUrl } from "./hostFileUrl";
 import { materialiseStepDiff } from "./stepDiffSnapshots";
 
 /** The name the spec gives the entry, used verbatim in the block. */
@@ -94,9 +101,12 @@ export async function stepDiffLinkSection(
   const label = STEP_DIFF_LINK + " — " + comparison.file +
     ": base `" + baseCommit + "` → arrival `" + arrivalCommit + "`" + absence;
   // The arrival side is what the Step comments, so it is what the link opens;
-  // a file the arrival commit does not hold leaves the base side to open.
-  const target = "zed://file" +
-    (materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath);
+  // a file the arrival commit does not hold leaves the base side to open. The
+  // target is the one multi-platform conversion of that absolute path, never a
+  // prefix concatenated with a native path (ticket #448).
+  const target = hostFileUrl(
+    materialised.arrivalAbsent ? materialised.basePath : materialised.arrivalPath
+  );
   // Two arguments and no workspace, because that is what a reader can run: they
   // stand at the workspace root the Tour file's path is relative to, and the
   // command resolves the workspace itself — the worktree root of the Tour file's
@@ -104,9 +114,9 @@ export async function stepDiffLinkSection(
   // The printed form is the tested form (block and command tests both), so a
   // reader never has to know an argument the line does not say. A Tour filed
   // outside the workspace cannot be named that way at all, and the line says so
-  // rather than printing a bare file name that would resolve somewhere else — an
-  // absolute path is the block's one exception to ADR 0047, and it is the
-  // mirror's, not a second one.
+  // rather than printing a bare file name that would resolve somewhere else — the
+  // block's only absolute paths are Host file URLs of the workspace's own files
+  // (ADR 0047, as amended), and this command line prints none.
   const command = tourFileInsideWorkspace(tour.id, workspace)
     ? "Native diff: `codetour " + OPEN_STEP_DIFF_FLAG + " " +
       relativeTourPath(tour.id, workspace) + " " + (stepIndex + 1) + "`"

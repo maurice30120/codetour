@@ -3,45 +3,53 @@
  *
  * The agent-side shape is the one the repository's ACP test double already
  * proved — typed request handlers on `acp.agent({ name })`, connected to a
- * stream — promoted to product code. It announces what the reader can choose and
- * nothing that would make it look like a model provider: the Tours, the Steps,
- * and — when a conversation answers its questions — the Agent Profile that
- * answers them. No model, no effort and no mode list is ever offered, because
- * those belong to the agent on the other side of the bridge (ADR 0042, ADR 0051).
+ * stream — promoted to product code. It announces what the reader can choose
+ * and nothing that would make it look like a model provider: the façade
+ * orchestrates the reading surfaces, so no agent, no model and no mode list is
+ * ever offered (ADR 0042).
  *
  * Everything the panel shows is either chosen by the reader or already in the
- * Tour: a change of Step writes that Step's block, and the follow location that
- * walks the Host's editor to the Step's file, with no prompt in flight; and a
- * question is handed to the conversation engine plugged in below rather than
- * answered here. Walking a whole Tour therefore costs no model call, no ACP
- * Session and no process — the one Agent Probe a panel pays for at its opening
- * is what lets it name the agent that answers.
+ * Tour: a change of Step names the thread the reading lives in, writes that
+ * Step's block, and states the follow location that walks the Host's editor to
+ * the Step's file, with no prompt in flight; and a question is handed to the
+ * conversation engine plugged in below rather than answered here. Walking a
+ * whole Tour therefore costs no model call, no ACP Session and no process.
+ *
+ * The thread is one thread for the whole reading, because a Host opens it and no
+ * agent may open another: the name it carries is how a reader who walked twelve
+ * Steps knows which one they are looking at (ADR 0053).
  *
  * The façade also owns the two notifications that keep the conversations apart:
  * a change of Step tells the port which Step the reading moved to, and a Host's
  * `session/cancel` tells it which Step's answer to stop. Neither is answered
  * with an error — a notification cannot be — and neither touches the selection
  * the reader made.
+ *
+ * Each prompt captures the session's selection identity, and a change of Tour
+ * or Step bumps it before the Step left behind is released: a result, fragment
+ * or error that settles afterwards is ignored, and the prompt in flight answers
+ * `cancelled` rather than presenting an old answer as finished (spec #446).
  */
 import { randomUUID } from "crypto";
 import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
-import { messageOf, type AgentProfileState } from "codetour-agent-management";
+import { messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
-  AGENT_CONFIG_ID,
+  FIRST_VISIT,
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
-  agentChoices,
   sessionConfigOptions,
   tourSession,
+  type StepVisit,
   type TourSelection,
   type TourSession
 } from "./session";
+import { emitReadingTitle, readingTitle } from "./title";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js); a
 // compiled test or an embedder runs without it.
@@ -70,29 +78,19 @@ function workspaceRootOf(cwd: string): string {
 }
 
 /**
- * What one reading is: the Host Session that opened it, and the workspace it
- * opened there. A member of the conversation port that answers a question about
- * the reading as a whole — which agent may answer it — is told this and nothing
- * of the Step, which is the pair a Step selection extends.
+ * The Step a Host Session is reading: the workspace it opened, the Tour, and
+ * the position of the Step in that Tour. It is what every member of the
+ * conversation port is told, so an implementation never has to look one up.
  */
-export interface ReadingScope {
+export interface StepSelection {
   /**
-   * The Host Session the reading belongs to: the ACP session the Host opened,
-   * which survives every change of Step. Two panels open on one project are two
-   * of these, and they keep their conversations apart.
+   * The Host Session the selection belongs to: the ACP session the Host
+   * opened, which survives every change of Step. Two panels open on one
+   * project are two of these, and they keep their conversations apart.
    */
   readonly hostSession: acp.SessionId;
   /** The workspace root the Host opened. */
   readonly workspace: string;
-}
-
-/**
- * The Step a Host Session is reading: the workspace it opened, the Tour, and
- * the position of the Step in that Tour. It is what every member of the
- * conversation port that works on a Step is told, so an implementation never has
- * to look one up.
- */
-export interface StepSelection extends ReadingScope {
   /** The Tour the reader is walking. */
   readonly tour: CodeTour;
   /** The Step the session is reading, by position. */
@@ -143,20 +141,17 @@ export interface StepConversation {
    */
   cancel?(selection: StepSelection): void;
   /**
-   * The Agent Profiles this reading can be answered by, and which one answers
-   * now. Asked when the Host opens a session, so the panel's agent selector can
-   * name them; the profiles are the ones the Agent Probe vouched for (ADR 0033,
-   * ADR 0051).
+   * What a return to this Step would find, before the reader asks anything.
+   *
+   * It exists because the Host holds one thread (ADR 0053): the block of a
+   * return is the only place the panel can say that the exchanges of a Step
+   * visited earlier are still there, and it must say it without reopening a
+   * session, starting a process or reprinting the conversation. So this answers
+   * from what the engine already holds, and creating a reading is not its job:
+   * a Step nobody asked about — and a Host Session that never asked anything —
+   * answers with the first visit.
    */
-  agents?(scope: ReadingScope): Promise<readonly AgentProfileState[]>;
-  /**
-   * The reader chose the Agent Profile that answers this reading from now on.
-   * The confirmed state is the return value: a name the controller refuses
-   * leaves the profile it already had, and that unchanged state is what the Host
-   * displays. It writes no block and opens no session — choosing an agent is not
-   * reading another Step.
-   */
-  chooseAgent?(scope: ReadingScope & { name: string }): readonly AgentProfileState[];
+  status?(selection: StepSelection): StepVisit;
 }
 
 /** What a Host needs served on the other side of the wire. */
@@ -208,41 +203,32 @@ export function createCodeTourAcpAgent(
       purgeSnapshotsQuietly(workspace);
       const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
       sessions.set(session.id, session);
-      if (!session.selection) {
+      const configOptions = sessionConfigOptions(session);
+      if (!configOptions) {
         // Nothing to select is nothing to announce: a select without a
         // `currentValue` is not an option a Host can honour. The session says
         // where Tours live and how to generate one instead of leaving the panel
-        // empty — and probes no agent, since it has nothing to answer.
+        // empty.
         void queueBlock(session.id, () =>
           emitBlock(context.client, session.id, emptyWorkspaceBlock())
         );
         return { sessionId: session.id };
       }
-      // Which Agent Profile answers is a choice the panel shows, so the one
-      // bounded Agent Probe ADR 0033 runs at panel opening runs here, before the
-      // session answers: a selector cannot be announced without the profile that
-      // answers it, and no ranked guess is displayed in its place (ADR 0051).
-      if (options.conversation?.agents) {
-        session.agents = agentChoices(
-          await options.conversation.agents({ hostSession: session.id, workspace: session.workspace })
-        );
-      }
-      const configOptions = sessionConfigOptions(session);
-      if (!configOptions) {
-        // The session holds a Tour, so it always announces an option set: this
-        // is the type's one undefined case and it cannot be reached.
-        throw acp.RequestError.internalError();
-      }
       // The panel opens on the Step the session selected, with its block: the
       // reader sees the title, the position and the description of the Step
       // they are on without moving, typing or asking anything (spec #428, user
       // story 3). It leaves through the same queue and the same write as a
-      // change, Step Diff Link included — and it writes no follow location,
-      // because opening a session moves no editor (ticket #437).
+      // change, Step Diff Link included, and names the thread it lands in — and
+      // it writes no follow location, because opening a session moves no editor
+      // (ticket #437).
       const opening = session.selection;
       if (opening && opening.tour.steps[opening.stepIndex]) {
+        // What the panel opened on, read before the write is queued: a queued
+        // block must describe the moment the Host was answered, never a moment
+        // a question arrived in between (ADR 0047).
+        const visit = visitOf(options.conversation, session, opening);
         void queueBlock(session.id, () =>
-          emitStepBlock(context.client, session.id, session.workspace, opening)
+          emitStepBlock(context.client, session.id, session.workspace, opening, visit)
         );
       }
       return { sessionId: session.id, configOptions };
@@ -255,15 +241,6 @@ export function createCodeTourAcpAgent(
           "The session is no longer open: start a new one."
         );
       }
-      if (context.params.configId === AGENT_CONFIG_ID) {
-        // The agent the questions are answered by: the choice belongs to the
-        // Agent Controller, and what it confirms is what the Host displays. No
-        // block is written and no session opens — choosing an agent is not
-        // reading another Step (ADR 0051).
-        return {
-          configOptions: applyAgentChoice(session, context.params.value, options.conversation)
-        };
-      }
       const before = session.selection;
       const configOptions = applySelection(session, context.params.configId, context.params.value);
       const after = session.selection;
@@ -272,6 +249,11 @@ export function createCodeTourAcpAgent(
       // as the change is confirmed. The selection answered here is the one the
       // block describes, even if the reader moves again before it is written.
       if (after && isStepChange(before, after)) {
+        // Invalidate the selection identity every in-flight prompt captured,
+        // before the conversation releases the Step left behind: from here on,
+        // whatever that prompt settles belongs to a selection the reader has
+        // left, and the façade will ignore it (spec #446).
+        session.selectionVersion += 1;
         // The Step the reader left keeps its exchanges but not its agent: the
         // conversation is told where the reading moved before its block is
         // written, so a Step already answered is released at once (ADR 0042).
@@ -281,8 +263,12 @@ export function createCodeTourAcpAgent(
           tour: after.tour,
           stepIndex: after.stepIndex
         });
+        // What the return finds, read here and not when the write runs: a block
+        // queued behind the previous one must describe the selection that
+        // confirmed it, even if the reader asks something before it arrives.
+        const visit = visitOf(options.conversation, session, after);
         void queueBlock(session.id, () =>
-          emitStepChange(context.client, session.id, session.workspace, after)
+          emitStepChange(context.client, session.id, session.workspace, after, visit)
         );
       }
       return { configOptions };
@@ -317,20 +303,40 @@ export function createCodeTourAcpAgent(
       // A stop the Host asked for before this turn began has already been
       // served: this turn is a new one.
       stopping.delete(session.id);
+      // The selection identity this prompt captures: a change of Tour or Step
+      // bumps it before the Step left behind is released, so whatever settles
+      // afterwards is ignored and this turn answers cancelled (spec #446).
+      const identity = session.selectionVersion;
       // The question goes to the engine that answers it for the other Hosts,
       // and its answer is shown through the one route a block takes. Grounding
       // the question, keeping a Step's exchanges and cancelling one of them are
       // the conversation's own work (#434): the façade hands over and reports.
-      const answer = await conversation.ask({
-        hostSession: session.id,
-        workspace: session.workspace,
-        tour: selection.tour,
-        stepIndex: selection.stepIndex,
-        text: questionOf(context.params.prompt)
-      });
+      let answer: string;
+      try {
+        answer = await conversation.ask({
+          hostSession: session.id,
+          workspace: session.workspace,
+          tour: selection.tour,
+          stepIndex: selection.stepIndex,
+          text: questionOf(context.params.prompt)
+        });
+      } catch (error) {
+        // A late failure of the Step left behind is ignored like its result.
+        if (session.selectionVersion !== identity) {
+          return { stopReason: "cancelled" } as acp.PromptResponse;
+        }
+        throw error;
+      }
       if (stopping.delete(session.id)) {
         // The reader stopped this answer: it is over, and what had streamed is
         // not shown as if it were the answer to the question.
+        return { stopReason: "cancelled" } as acp.PromptResponse;
+      }
+      if (session.selectionVersion !== identity) {
+        // The reader moved to another Tour or Step while this prompt was in
+        // flight: the answer belongs to the selection they left, so it is
+        // neither written behind the new Step's block nor reported as a
+        // finished turn.
         return { stopReason: "cancelled" } as acp.PromptResponse;
       }
       if (answer.length > 0) {
@@ -394,44 +400,83 @@ function isStepChange(before: TourSelection | undefined, after: TourSelection): 
 }
 
 /**
- * Writes the block of the Step a session moved to.
+ * What a return to the Step the session just moved to would find.
+ *
+ * The conversation engine owns the exchanges, so it owns this answer too: the
+ * façade asks and never counts, and a conversation that keeps no record of a
+ * Step answers with the first visit. Nothing is opened, started or asked of the
+ * Host to know it — a Step change still costs no model call and no process.
+ */
+function visitOf(
+  conversation: StepConversation | undefined,
+  session: TourSession,
+  selection: TourSelection
+): StepVisit {
+  return (
+    conversation?.status?.({
+      hostSession: session.id,
+      workspace: session.workspace,
+      tour: selection.tour,
+      stepIndex: selection.stepIndex
+    }) ?? FIRST_VISIT
+  );
+}
+
+/**
+ * Writes the block of the Step a session moved to, under the name of the thread
+ * it lands in.
  *
  * The title, the position and the description all come from the Step itself, so
  * writing a block reads the Tour and the workspace and consults nothing else:
- * no agent is asked, no session is opened, and no process starts.
+ * no agent is asked, no session is opened, and no process starts. The thread is
+ * named first, because a Host holds one thread for the whole reading and the
+ * name is how a reader who scrolled away knows which Step the next block is
+ * about (ADR 0053); a name the Host refuses is reported and costs no block.
  */
 async function emitStepBlock(
   client: acp.AgentContext,
   sessionId: acp.SessionId,
   workspace: string,
-  selection: TourSelection
+  selection: TourSelection,
+  visit: StepVisit
 ): Promise<void> {
+  try {
+    await emitReadingTitle(
+      client,
+      sessionId,
+      readingTitle(selection.tour, selection.stepIndex)
+    );
+  } catch (error) {
+    console.error("CodeTour: " + messageOf(error));
+  }
   await emitBlock(
     client,
     sessionId,
-    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex)
+    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex, visit)
   );
 }
 
 /**
- * What a Host receives when the reading moves to a Step: the Step's block, then
- * the follow location that walks the Host's editor to the Step's file.
+ * What a Host receives when the reading moves to a Step: the thread's new name,
+ * the Step's block, then the follow location that walks the Host's editor to the
+ * Step's file.
  *
- * Both belong to the one change and leave in the order the reader reads them,
- * written by one queued write so the location can never overtake the block it
- * belongs to. A Step that names no file adds no location: its block is written
- * and no row is invented for it. What the Host does with the location — open
- * the file, scroll to it, or nothing, if its reader follows no agent — is the
- * Host's own business (ticket #437); this façade only says where the reading
- * went.
+ * All three belong to the one change and leave in the order the reader reads
+ * them, written by one queued write so the location can never overtake the block
+ * it belongs to and the name can never arrive after the content it names. A Step
+ * that names no file adds no location: its block is written and no row is
+ * invented for it. What the Host does with the location — open the file, scroll
+ * to it, or nothing, if its reader follows no agent — is the Host's own business
+ * (ticket #437); this façade only says where the reading went.
  */
 async function emitStepChange(
   client: acp.AgentContext,
   sessionId: acp.SessionId,
   workspace: string,
-  selection: TourSelection
+  selection: TourSelection,
+  visit: StepVisit
 ): Promise<void> {
-  await emitStepBlock(client, sessionId, workspace, selection);
+  await emitStepBlock(client, sessionId, workspace, selection, visit);
   const location = followLocationOf(workspace, selection.tour, selection.stepIndex);
   if (location) {
     await emitFollowLocation(client, sessionId, location);
@@ -511,48 +556,6 @@ function applySelection(
   const configOptions = sessionConfigOptions(session);
   if (!configOptions) {
     throw acp.RequestError.invalidParams(undefined, "This session has no Tour to select.");
-  }
-  return configOptions;
-}
-
-/**
- * Applies the Agent Profile a Host chose, and answers with the complete option
- * set the Host must now show.
- *
- * The Agent Controller decides: a name it does not hold, a profile this machine
- * lacks, and a choice made while an answer streams all leave the profile it
- * already had, and the reply carries that unchanged value rather than an error.
- * The Host displays what answers, so a reader is never told a choice took effect
- * when it did not (ADR 0033, ADR 0051).
- */
-function applyAgentChoice(
-  session: TourSession,
-  value: acp.SessionConfigValueId | boolean,
-  conversation: StepConversation | undefined
-): acp.SessionConfigOption[] {
-  if (typeof value !== "string") {
-    throw acp.RequestError.invalidParams(
-      undefined,
-      "This option is a select: it takes the name of one of its choices."
-    );
-  }
-  if (!session.agents || !conversation?.chooseAgent) {
-    throw acp.RequestError.invalidParams(
-      undefined,
-      "This session announces no agent: there is none to choose."
-    );
-  }
-  session.agents =
-    agentChoices(
-      conversation.chooseAgent({
-        hostSession: session.id,
-        workspace: session.workspace,
-        name: value
-      })
-    ) ?? session.agents;
-  const configOptions = sessionConfigOptions(session);
-  if (!configOptions) {
-    throw acp.RequestError.internalError();
   }
   return configOptions;
 }

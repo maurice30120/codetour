@@ -15,6 +15,8 @@ import type { CodeTour } from "../../store";
 import { stepTitle } from "../displayedStep";
 import { stepDiffLinkSection } from "../stepDiffLink";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
+import { resolveWorkspaceCodeLinks } from "./codeLinks";
+import { FIRST_VISIT, type StepVisit } from "./session";
 
 /**
  * The block of a workspace that holds no Tour.
@@ -68,20 +70,31 @@ export function emptyWorkspaceBlock(): string {
  * surface shares, in the mode that leaves a `mermaid` fence for a Host that
  * draws diagrams itself: the panel shows the diagram the author wrote, while a
  * local image is still resolved against the Tour workspace, since no Host can
- * read that workspace for itself. Code links are not touched here — resolving
- * one is a reading surface's work, and this module renders no HTML.
+ * read that workspace for itself. This module is the ACP Playback Surface, so
+ * the description's workspace-relative code links are resolved here, before
+ * emission, into the Host file URLs a click can open — the one conversion the
+ * Step Diff Link also uses (ticket #451, ADR 0045 as amended for this
+ * surface). External links, anchors, missing targets and the fenced source
+ * stay exactly as the author wrote them.
  *
  * The sections are ordered rather than concatenated, so a block that gains a
  * section in front — the Step Diff Link — inserts it and changes nothing else.
- * Nothing of the machine, the moment or the reader enters the text: the same
- * Step always reads the same block.
+ * The one section that is not the Step's own is the visit line under the
+ * heading: a Host holds one thread, so a Step the reader comes back to has no
+ * other way of saying that its exchanges are still there (ADR 0053). Every
+ * other line is the author's or the Step's, and the only machine paths are the
+ * Host file URLs of this workspace's own files — the Step Diff Link's snapshots
+ * and the resolved code links — so apart from that visit line, the same Step in
+ * the same workspace always reads the same block.
  */
 export async function stepBlock(
   workspace: string,
   tour: CodeTour,
   stepIndex: number,
   /** The prepared Step Diff Link, already materialised by its own module. */
-  diffLink?: string
+  diffLink?: string,
+  /** What a return to this Step would find; a first visit when omitted. */
+  visit: StepVisit = FIRST_VISIT
 ): Promise<string> {
   const step = tour.steps[stepIndex];
   const sections = [
@@ -89,13 +102,40 @@ export async function stepBlock(
     // first section and nothing else moves.
     diffLink ?? "",
     "## " + (stepIndex + 1) + " / " + tour.steps.length + " — " + stepTitle(step, stepIndex),
-    await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" }),
+    // Where the reader is: the block's heading says which Step, this says
+    // whether they have been here, because the thread they read it in is one
+    // thread and never changes (ADR 0053).
+    visitLine(visit),
+    // The description, rendered in the source diagram mode and then resolved
+    // for this surface: workspace-relative code links become Host file URLs
+    // before the block is emitted (ticket #451).
+    resolveWorkspaceCodeLinks(
+      workspace,
+      await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+    ),
     // The rule that ends the block. It is a section of its own so a Step the
     // author left without a description still reads as a heading and a rule,
     // never as an empty line.
     "---"
   ];
   return sections.filter(section => section.length > 0).join("\n\n");
+}
+
+/**
+ * Whether the reader has been here, and what is waiting for them if they have.
+ *
+ * A first visit says so in two words: there is no conversation to speak of, and
+ * anything longer would be noise on every Step of a first walk. A return names
+ * the exchanges the reader will find when they ask again — the ones a reopened
+ * Step replays, so the line never promises more than the panel can deliver
+ * (ADR 0042, ADR 0053). It never reprints them: the thread already holds them.
+ */
+function visitLine(visit: StepVisit): string {
+  if (!visit.visited) return "First visit.";
+  if (visit.completed === 0) return "Back on this Step — no completed exchange.";
+  const exchanges =
+    visit.completed === 1 ? "1 completed exchange" : visit.completed + " completed exchanges";
+  return "Back on this Step — " + exchanges + ".";
 }
 
 /**
@@ -109,10 +149,11 @@ export async function stepBlock(
 export async function stepBlockWithDiffLink(
   workspace: string,
   tour: CodeTour,
-  stepIndex: number
+  stepIndex: number,
+  visit: StepVisit = FIRST_VISIT
 ): Promise<string> {
   const diffLink = await stepDiffLinkSection(workspace, tour, stepIndex);
-  return stepBlock(workspace, tour, stepIndex, diffLink);
+  return stepBlock(workspace, tour, stepIndex, diffLink, visit);
 }
 
 /**

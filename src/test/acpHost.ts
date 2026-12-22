@@ -56,12 +56,21 @@ export interface Host {
   follows: acp.ToolCall[];
   /** What reached the panel, block or follow, in the order a reader scrolls it. */
   order: Array<"block" | "follow">;
+  /**
+   * Every thread name the façade stated, in arrival order.
+   *
+   * Collected on its own: a name is thread metadata, not transcript content, so
+   * it never counts as a block and never enters `order`.
+   */
+  titles: string[];
   /** Every client-side method the façade asked this Host to serve. */
   asked: string[];
   /** Waits until at least `count` blocks have arrived, or the test times out. */
   waitForBlocks(count: number): Promise<void>;
   /** Waits until at least `count` follow locations have arrived. */
   waitForFollows(count: number): Promise<void>;
+  /** Waits until at least `count` thread names have arrived. */
+  waitForTitles(count: number): Promise<void>;
   /**
    * Waits until the façade has had its turn. A block is written after the
    * reply that confirmed the change, so "nothing more arrived" is only true
@@ -75,6 +84,7 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
   const blocks: string[] = [];
   const follows: acp.ToolCall[] = [];
   const order: Array<"block" | "follow"> = [];
+  const titles: string[] = [];
   const asked: string[] = [];
   const waiters: Array<() => void> = [];
   const record = (method: string) => () => {
@@ -102,6 +112,12 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
         order.push("follow");
         for (const waiter of waiters.splice(0)) waiter();
       }
+      // The name of the thread a reader is looking at: the one update that
+      // changes nothing in the transcript, collected apart from both.
+      if (update.sessionUpdate === "session_info_update" && update.title) {
+        titles.push(update.title);
+        for (const waiter of waiters.splice(0)) waiter();
+      }
     })
     .connect(createCodeTourAcpAgent(options));
   const waitForBlocks = async (count: number): Promise<void> => {
@@ -114,13 +130,29 @@ export function connect(options: CodeTourAcpAgentOptions = {}): Host {
       await new Promise<void>(resolve => waiters.push(resolve));
     }
   };
+  const waitForTitles = async (count: number): Promise<void> => {
+    while (titles.length < count) {
+      await new Promise<void>(resolve => waiters.push(resolve));
+    }
+  };
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 3; turn++) {
       await new Promise<void>(resolve => setImmediate(resolve));
     }
     await new Promise<void>(resolve => setTimeout(resolve, 20));
   };
-  return { connection, blocks, follows, order, asked, waitForBlocks, waitForFollows, settle };
+  return {
+    connection,
+    blocks,
+    follows,
+    order,
+    titles,
+    asked,
+    waitForBlocks,
+    waitForFollows,
+    waitForTitles,
+    settle
+  };
 }
 
 /** The handshake a Host performs before it can open a session. */

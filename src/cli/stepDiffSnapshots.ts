@@ -8,21 +8,27 @@
  * directory, in a mirror of the relative path, one directory per side, with the
  * same file name on both sides. The path is derived from the commit pair and
  * the relative path alone, so two clicks on one Step reach the same two files
- * instead of stacking copies; the bytes come from the commit and are written
- * read-only, so no accidental save can make a commit capture diverge (spec
- * #428).
+ * instead of stacking copies. The bytes guarantee is compare-and-restore, not
+ * immutability (spec #446): every materialisation — each block that carries the
+ * link, each run of the opening command — reads the bytes on disk, compares
+ * them to the commit's and restores them when they changed, whatever the mirror
+ * holds and however the worktree has moved. The read-only permission is
+ * re-applied as an extra protection, not a claim that an editor's buffer cannot
+ * be modified.
  *
  * The tree lives under the Git directory rather than in the worktree so that
  * the mirror is never part of what `git status` sees and never a Tour artifact
  * the other surfaces have to learn about. It is scratch space, so it is purged
  * as a whole: at the start of a reading, when the Tour closes, and when the
  * process ends without closing — the three moments a leftover can survive
- * (ADR 0048).
+ * (ADR 0048). Each worktree of a repository has its own Git directory, so a
+ * purge removes only what its own worktree wrote and never another worktree's
+ * files.
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
-import type { ComparisonIdentity } from "codetour-agent-management";
+import { sameComparisonPath, type ComparisonIdentity } from "codetour-agent-management";
 import { COMMIT_SHA } from "../core/codeProvenance";
 import { comparisonUnavailable } from "../core/stepContextDiff";
 import { regularFileAtCommit, snapshotContent } from "./stepContext";
@@ -168,8 +174,11 @@ function mirrorPath(file: string): string {
  * An idempotent write: the path is derived from the commit pair and the path,
  * so a second click finds the file already there and leaves it alone. The bytes
  * are compared before anything is replaced, so an unchanged side keeps its
- * inode — and a file of the right name that holds something else is rewritten
- * rather than trusted.
+ * inode — and a path that holds something else, other bytes or a directory, is
+ * rewritten rather than trusted. This compare-and-restore on every
+ * materialisation is the bytes guarantee (spec #446); the read-only mode
+ * re-applied below is an extra protection, not a promise that an editor's
+ * buffer cannot be modified.
  */
 function writeSide(root: string, relative: string, bytes: () => Buffer): string {
   const target = path.join(stepDiffSnapshotDirectory(root), relative);
@@ -183,9 +192,10 @@ function writeSide(root: string, relative: string, bytes: () => Buffer): string 
     current = undefined;
   }
   if (!current || !current.equals(content)) {
-    // A read-only file cannot be truncated in place: replace it, then take the
-    // write permission away again.
-    rmSync(target, { force: true });
+    // Whatever the path holds — other bytes, a read-only file, a directory — it
+    // is replaced rather than trusted, then the write permission is taken away
+    // again.
+    rmSync(target, { recursive: true, force: true });
     writeFileSync(target, content, { mode: 0o444 });
   }
   chmodSync(target, 0o444);
@@ -219,7 +229,10 @@ export function materialiseStepDiff(
     // and stays an unavailable comparison rather than an absent side.
     const basePresent = regularFileAtCommit(root, comparison.baseRef, base);
     const arrivalPresent = regularFileAtCommit(root, comparison.ref, arrival);
-    if (comparison.baseFile !== comparison.file && !basePresent) {
+    // A rename is decided in the canonical form of the declared paths: two
+    // spellings of one path (a Windows-authored separator spelling) must not
+    // refuse the comparison as a base file its commit does not hold.
+    if (!sameComparisonPath(comparison.baseFile, comparison.file) && !basePresent) {
       throw new Error("the declared base file " + comparison.baseFile +
         " is not in " + comparison.baseRef + ".");
     }

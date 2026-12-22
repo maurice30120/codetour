@@ -57,7 +57,12 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0048 | — | [Materialise a Step's comparison under the workspace's Git directory, and open it with the one launch a reader can reach](0048-materialise-a-steps-comparison-under-the-git-directory-and-open-it-with-a-command.md) |
 | 0049 | — | [Keep one conversation per Tour Step inside a Host Session that holds none](0049-keep-one-conversation-per-tour-step-inside-a-host-session-that-holds-none.md) |
 | 0050 | — | [Follow a change of Step with one location the Host's editor can open](0050-follow-a-step-change-with-one-location-the-host-can-open.md) |
-| 0051 | — | [Let the Host choose the Agent Profile that answers, as the façade's third option](0051-let-the-host-choose-the-agent-that-answers.md) |
+| 0052 | — | [Record the end-to-end verification of the corrected Zed path](0052-record-the-end-to-end-verification-of-the-corrected-zed-path.md) |
+| 0053 | — | [Name the one thread a reading lives in, and state each return to a Step](0053-name-the-one-thread-a-reading-lives-in-and-state-each-return.md) |
+
+**Cross-branch numbering and retirement note.** `integration/428-poc-zed` still has a live 0051 and uses 0052 and 0053 for different records; this branch retired 0051 and uses 0052 and 0053. At the merge, keep this branch's retirement of 0051 — the target's record is superseded and its references must be updated — and renumber this branch's 0052 to 0054 and its 0053 to 0055 in one explicit `docs(adr)` commit containing the file renames and every docs, src and test reference update. Until that merge the sibling branches keep their own numbers under this explicit plan; neither side may silently keep a duplicate or competing 0051 decision.
+
+Retired after 0.2.0 — **0051**, *Let the Host choose the Agent Profile that answers*: removed by spec #446, ticket #447 (ADR 0046's two selectors replaced the Host-chosen agent). The file is deleted and, per the rule above, the number stays a gap; this note is its marker in the index, the table below staying scoped to pre-0.2.0 former numbers.
 
 ## Retired former numbers
 

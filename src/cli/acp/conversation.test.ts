@@ -64,6 +64,13 @@ function sessionsOpened(log: string): number {
   return recordsOf(log).filter(record => record.method === "session/new").length;
 }
 
+/** The fragments the fake agent emitted, oldest first, as its journal records them. */
+function chunksOf(log: string): string[] {
+  return recordsOf(log)
+    .filter(record => record.method === "agent_message_chunk")
+    .map(record => record.content as string);
+}
+
 /** The process ids the fake agent announced, oldest first — one per launch. */
 function launches(log: string): number[] {
   return recordsOf(log)
@@ -101,13 +108,26 @@ const DESCRIPTION = "The pipeline reads one row at a time.";
  * The block the panel opens on: the first Step of the Tour the fixture holds,
  * written by `session/new` without a prompt (spec #428, user story 3).
  */
-const OPENING = "## 1 / 2 — Reading\n\n" + DESCRIPTION + "\n\n---";
+const OPENING = "## 1 / 2 — Reading\n\nFirst visit.\n\n" + DESCRIPTION + "\n\n---";
 
 const ARCHITECTURE = {
   title: "Architecture",
   steps: [
     { title: "Reading", description: DESCRIPTION, file: "src/pipeline.ts", line: 70 },
     { title: "Writing", description: "The other half.", file: "src/pipeline.ts", line: 120 }
+  ]
+};
+
+/** A second Tour of the same workspace, for the tests that change Tour. */
+const GUIDE = {
+  title: "Guide",
+  steps: [
+    {
+      title: "Start",
+      description: "A second tour of the same file.",
+      file: "src/pipeline.ts",
+      line: 10
+    }
   ]
 };
 
@@ -130,8 +150,8 @@ interface Reading {
   options: acp.SessionConfigOption[];
   /** Selects a Step the way a Host does in the panel. */
   select(step: string): Promise<acp.SetSessionConfigOptionResponse>;
-  /** Chooses the Agent Profile that answers, the way a Host does in the panel. */
-  chooseAgent(name: string): Promise<acp.SetSessionConfigOptionResponse>;
+  /** Selects a Tour the way a Host does in the panel, by its announced value. */
+  selectTour(tour: string): Promise<acp.SetSessionConfigOptionResponse>;
   /** Asks one question, as the panel's input field does. */
   ask(text: string): Promise<acp.PromptResponse>;
   close(): Promise<void>;
@@ -168,11 +188,11 @@ async function reading(options: {
         configId: "step",
         value: step
       }),
-    chooseAgent: name =>
+    selectTour: tour =>
       host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
         sessionId: session.sessionId,
-        configId: "agent",
-        value: name
+        configId: "tour",
+        value: tour
       }),
     ask: text => ask(host, session.sessionId, text),
     close: async () => {
@@ -234,6 +254,63 @@ test("a question is grounded in the Step the reader is on, and its answer reache
     rmSync(agentHome, { recursive: true, force: true });
   }
 });
+
+test(
+  "opening a session and walking the Tour start no probe and no agent process; the first question starts them",
+  { timeout: 60_000 },
+  async () => {
+    const session = await reading();
+    try {
+      // The panel opened on the first Step with exactly two selectors: the
+      // Tour and the Step, and no agent, no model, no effort (ADR 0046).
+      assert.deepEqual(
+        session.options.map(option => option.id),
+        [ "tour", "step" ],
+        "the session announces exactly its two selectors"
+      );
+
+      // Opening the session started nothing that could answer: no Agent Probe,
+      // no agent process, no model call. The fake agent's journal is the seam:
+      // any process the reading started would have written its first record.
+      assert.deepEqual(
+        recordsOf(session.log),
+        [],
+        "opening a session starts no probe and no agent process"
+      );
+
+      // Walking the Tour — a Step change, then back — starts nothing either:
+      // only the Git reads a Step Block needs may touch the repository.
+      await session.select("1");
+      await session.select("0");
+      await session.host.waitForBlocks(3);
+      assert.deepEqual(
+        recordsOf(session.log),
+        [],
+        "changing the Tour or the Step starts no probe and no agent process"
+      );
+
+      // The first question is what starts the reading: the Agent Controller and
+      // the Agent Probe initialise behind it, and the answer follows the
+      // catalogue's rules (ADR 0033, ADR 0049).
+      const answered = await session.ask("What starts this reading?");
+      assert.equal(answered.stopReason, "end_turn", "the first question is answered");
+      await session.host.waitForBlocks(4);
+      assert.equal(session.host.blocks[3], "Tour answer, part two.", "the answer reaches the panel");
+      assert.equal(
+        sessionsOpened(session.log),
+        2,
+        "the first question starts the probe's session, then the Step's own"
+      );
+      assert.equal(
+        launches(session.log).length,
+        2,
+        "one process for the probe, one for the Step's conversation, and none before"
+      );
+    } finally {
+      await session.close();
+    }
+  }
+);
 
 test("several questions in one Step continue the one conversation it opened", { timeout: 60_000 }, async () => {
   const session = await reading();
@@ -374,13 +451,12 @@ test("a stop reaches only the Step's conversation, and the Tour and the Step sta
     // The Tour and the Step are still selected: the very same Host Session
     // still announces them, and a later question on another Step is answered.
     const moved = await session.select("1");
-    assert.equal(moved.configOptions.length, 3, "the session still offers its selectors");
+    assert.equal(moved.configOptions.length, 2, "the session still offers its two selectors");
     assert.ok(
       currentValueOf(moved.configOptions[0]).includes("architecture.tour"),
       "the Tour is still the one the reader selected"
     );
     assert.equal(currentValueOf(moved.configOptions[1]), "1", "the Step is still the one the reader selected");
-    assert.equal(currentValueOf(moved.configOptions[2]), "Fake", "and the agent that answers is still named");
 
     await session.ask("Does the next Step still answer?");
     await session.host.waitForBlocks(3);
@@ -395,12 +471,10 @@ test("a stop reaches only the Step's conversation, and the Tour and the Step sta
   }
 });
 
-test("the catalogue's rules pick which agent answers until the Host chooses one", { timeout: 60_000 }, async () => {
+test("the catalogue's rules pick which agent answers, not the Host", { timeout: 60_000 }, async () => {
   // Two Agent Profiles in rank order: the first one's executable is not on this
-  // machine, the second one is the fake agent. Nothing on the wire asked for an
-  // agent, so the profile that answers is the catalogue's own decision — and it
-  // is the one the session names, because a profile this machine lacks is not a
-  // value a Host may pick (ADR 0033, ADR 0051).
+  // machine, the second one is the fake agent. Nothing on the ACP wire names an
+  // agent, so this is exactly the catalogue deciding.
   const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
   const log = path.join(agentHome, "agent.log");
   const session = await reading({
@@ -410,115 +484,12 @@ test("the catalogue's rules pick which agent answers until the Host chooses one"
     ]
   });
   try {
-    // The session names the profile that answers, and offers only the profiles
-    // this machine really holds: the absent one is not a value a Host may pick.
-    const agentOption = session.options[2];
-    assert.equal(currentValueOf(agentOption), "Fake", "the profile the catalogue reached is the one named");
-    assert.deepEqual(
-      optionsOf(agentOption).map(option => option.value),
-      [ "Fake" ],
-      "a profile that is not on this machine is not offered"
-    );
-
     await session.ask("Who answers this?");
     await session.host.waitForBlocks(2);
     assert.equal(session.host.blocks[1], "Tour answer, part two.", "the profile the catalogue could reach answered");
     assert.equal(promptsOf(log).length, 1, "the absent profile was never prompted");
   } finally {
     await session.close();
-  }
-});
-
-test("the Host chooses the agent behind the bridge, and the next question opens on it", { timeout: 60_000 }, async () => {
-  // Two profiles this machine really holds — two fake ACP agents, each with its
-  // own journal — so the choice is proven by which process answered, not by a
-  // label the panel painted (ADR 0051).
-  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
-  const first = path.join(agentHome, "first.log");
-  const second = path.join(agentHome, "second.log");
-  const root = fixture();
-  const conversation = createAcpStepConversation({
-    profiles: [ fakeProfile(first), { ...fakeProfile(second), name: "Other", rank: 1 } ]
-  });
-  const host = connect({ conversation });
-  const choose = (configId: string, value: string, sessionId: string) =>
-    host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
-      sessionId,
-      configId,
-      value
-    });
-  try {
-    const session = await openSession(host, root);
-    await host.waitForBlocks(1);
-
-    // Three selectors: the Tour, the Step, and the agent that answers — named by
-    // the profile the catalogue reached, offered in rank order, with the state
-    // the Agent Probe established for each.
-    const agentOption = session.configOptions?.[2];
-    assert.ok(agentOption, "the session announces an agent option");
-    assert.equal(agentOption.id, "agent");
-    assert.equal(agentOption.name, "Agent");
-    assert.equal(currentValueOf(agentOption), "Fake", "the profile that answers is the one named");
-    const offered = optionsOf(agentOption) as { value: string; description?: string }[];
-    assert.deepEqual(offered.map(option => option.value), [ "Fake", "Other" ], "in rank order");
-    assert.equal(
-      offered[1].description,
-      "installed but unverified",
-      "the profile the initial probe classified without starting it says so"
-    );
-
-    // Choosing the other agent writes no block and asks nobody anything: it is a
-    // choice, not a reading.
-    const confirmed = await choose("agent", "Other", session.sessionId);
-    assert.equal(
-      currentValueOf(confirmed.configOptions[2]),
-      "Other",
-      "the reply carries the profile the controller holds"
-    );
-    await host.settle();
-    assert.deepEqual(host.blocks, [ OPENING ], "choosing an agent writes no block");
-    assert.equal(promptsOf(first).length, 0, "and asks the profile it left nothing");
-
-    // The Step's next question opens on the agent just chosen, and the profile
-    // the reader left is never prompted.
-    await ask(host, session.sessionId, "Who answers now?");
-    await host.waitForBlocks(2);
-    assert.equal(host.blocks[1], "Tour answer, part two.", "the chosen profile answered");
-    assert.ok(promptsOf(second)[0].endsWith("Who answers now?"), "the question reached the agent the reader chose");
-    assert.equal(promptsOf(first).length, 0, "the profile the reader left was not asked");
-    assert.equal(sessionsOpened(second), 1, "the chosen profile opened the Step's one conversation");
-
-    // The choice belongs to the reading, not to the Step: the next Step is
-    // answered by the same agent, without choosing again.
-    await choose("step", "1", session.sessionId);
-    await ask(host, session.sessionId, "And on this Step?");
-    await host.waitForBlocks(4);
-    assert.equal(promptsOf(second).length, 2, "the chosen agent answers every Step of the reading");
-    assert.equal(promptsOf(first).length, 0, "the profile the reader left stayed silent");
-
-    // Changing agent on a Step the reading already answered releases the session
-    // that agent held and opens the next question on the profile just chosen: it
-    // is a change of agent, not a change of conversation (ADR 0033, ADR 0051).
-    const answeredBy = launches(second)[0];
-    assert.ok(answeredBy !== undefined, "the chosen profile answered");
-    await choose("agent", "Fake", session.sessionId);
-    await waitUntil(
-      () => !processAlive(answeredBy),
-      "the profile the reader left kept the session it answered with"
-    );
-    await ask(host, session.sessionId, "And now?");
-    await host.waitForBlocks(5);
-    assert.ok(promptsOf(first)[0].endsWith("And now?"), "the next question reaches the profile just chosen");
-    assert.equal(promptsOf(second).length, 2, "the profile the reader left is not asked again");
-  } finally {
-    host.connection.close();
-    await conversation.dispose();
-    await waitUntil(
-      () => !launches(first).concat(launches(second)).some(pid => processAlive(pid)),
-      "ending the reading left an agent process behind"
-    );
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
   }
 });
 
@@ -532,8 +503,8 @@ test("with no agent installed, the panel is told so and the Tour stays readable"
   };
   const session = await reading({ profiles: [ absent ] });
   try {
-    // Nothing can answer, so there is no `currentValue` to announce: the session
-    // offers the Tour and the Step, and no agent at all (ADR 0046, ADR 0051).
+    // Nothing can answer, so no agent is announced: the session offers the
+    // Tour and the Step, exactly the two selectors ADR 0046 defines.
     assert.deepEqual(
       session.options.map(option => option.id),
       [ "tour", "step" ],
@@ -590,6 +561,346 @@ test("two Host Sessions on one workspace keep their exchanges to themselves", { 
     assert.ok(!prompts[1].includes("Previous exchanges"), "and carries no history of the other panel");
     assert.ok(!prompts[1].includes("left panel"), "the other panel's exchange never grounds this question");
     assert.ok(prompts[1].includes("Description: " + DESCRIPTION), "and the Step still grounds it");
+  } finally {
+    first.connection.close();
+    second.connection.close();
+    await conversation.dispose();
+    await waitUntil(
+      () => !launches(log).some(pid => processAlive(pid)),
+      "ending the reading left an agent process behind"
+    );
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
+  }
+});
+
+/** A workspace holding two Tours and the file they comment on. */
+function twoTourFixture(): string {
+  const root = workspace({ "architecture.tour": ARCHITECTURE, "guide.tour": GUIDE });
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "pipeline.ts"), SOURCE);
+  return root;
+}
+
+test("a Step change during an answer cancels the prompt and writes nothing of the Step left behind", { timeout: 60_000 }, async () => {
+  // The fake agent streams one fragment and then keeps its first answer in
+  // flight, so the change of Step below arrives while it is still running.
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    // Let the fragment travel to the conversation before the reader moves.
+    await session.host.settle();
+    const leftAgent = launches(session.log)[1];
+    assert.ok(leftAgent !== undefined, "the question started an agent");
+
+    // The reader moves on before the answer settles.
+    const moved = await session.select("1");
+    assert.equal(currentValueOf(moved.configOptions[1]), "1", "the new Step stays selected");
+    assert.ok(
+      currentValueOf(moved.configOptions[0]).includes("architecture.tour"),
+      "the Tour is unchanged"
+    );
+
+    // The prompt in flight ends as cancelled, not as a finished turn.
+    const stopped = await asking;
+    assert.equal(stopped.stopReason, "cancelled", "the interrupted prompt answers cancelled");
+
+    // The Step left behind releases its agent, and the transcript holds the
+    // Step the reader moved to — its block, then its follow location — with
+    // nothing of the Step left behind behind them: no fragment, no error.
+    await waitUntil(() => !processAlive(leftAgent), "the Step left behind kept its agent process");
+    await session.host.waitForBlocks(2);
+    await session.host.waitForFollows(1);
+    await session.host.settle();
+    assert.equal(session.host.blocks.length, 2, "no late block of the Step left behind");
+    assert.equal(session.host.blocks[0], OPENING);
+    assert.ok(
+      session.host.blocks[1].startsWith("## 2 / 2 — Writing\n\n"),
+      `Expected the new Step's block in:\n${session.host.blocks[1]}`
+    );
+    assert.deepEqual(
+      session.host.order,
+      [ "block", "block", "follow" ],
+      "the new Step's block and its follow location keep their order"
+    );
+    assert.ok(
+      !session.host.blocks.some(block => block.includes("Working")),
+      "the fragment of the Step left behind is never displayed"
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+test("a Tour change during an answer applies the same invalidation", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once", root: twoTourFixture() });
+  try {
+    const guide = optionsOf(session.options[0]).find(option => option.name === "Guide");
+    assert.ok(guide !== undefined, "the second Tour is announced");
+
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await session.host.settle();
+
+    // The reader changes Tour while the answer is in flight: the new Tour
+    // opens on its first Step, and the prompt of the Tour left behind ends
+    // cancelled.
+    const moved = await session.selectTour(guide.value);
+    assert.equal(currentValueOf(moved.configOptions[0]), guide.value, "the new Tour stays selected");
+    assert.equal(currentValueOf(moved.configOptions[1]), "0", "it opens on its first Step");
+    assert.equal((await asking).stopReason, "cancelled");
+
+    await session.host.waitForBlocks(2);
+    await session.host.settle();
+    assert.equal(session.host.blocks.length, 2, "no late block of the Tour left behind");
+    assert.ok(
+      session.host.blocks[1].startsWith("## 1 / 1 — Start\n\n"),
+      `Expected the new Tour's first Step block in:\n${session.host.blocks[1]}`
+    );
+    assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+
+    // The reading continues on the new Tour, grounded in its own Step.
+    const answered = await session.ask("What does the new Tour say?");
+    assert.equal(answered.stopReason, "end_turn");
+    await session.host.waitForBlocks(3);
+    assert.equal(session.host.blocks[2], "Tour answer, part two.");
+    const prompts = promptsOf(session.log);
+    assert.equal(prompts.length, 2, "one question per Tour");
+    assert.ok(
+      prompts[1].includes("Description: A second tour of the same file."),
+      `Expected the new Tour's Step in:\n${prompts[1]}`
+    );
+    assert.ok(!prompts[1].includes(DESCRIPTION), "the Tour left behind never grounds the new question");
+  } finally {
+    await session.close();
+  }
+});
+
+test("several rapid changes of Step keep the latest selection and cancel the answer in flight", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await session.host.settle();
+
+    // The reader changes Step several times while the answer is in flight.
+    await session.select("1");
+    await session.select("0");
+    const moved = await session.select("1");
+    assert.equal((await asking).stopReason, "cancelled");
+
+    // The latest selection is the one the session still announces: no late
+    // result restored an earlier one. Re-selecting the current Step changes
+    // nothing and simply reads the selection back.
+    assert.equal(currentValueOf(moved.configOptions[1]), "1");
+    const still = await session.select("1");
+    assert.equal(currentValueOf(still.configOptions[1]), "1", "the latest Step is still selected");
+
+    // Every change wrote its own block in order, and nothing late behind them.
+    await session.host.waitForBlocks(4);
+    await session.host.waitForFollows(3);
+    await session.host.settle();
+    assert.equal(session.host.blocks.length, 4, "one block per change, and no late answer");
+    assert.equal(session.host.blocks[0], OPENING);
+    assert.ok(session.host.blocks[1].startsWith("## 2 / 2 — Writing\n\n"));
+    // The way back wrote the first Step's block again — and this time says
+    // where the reader is: the question asked there was interrupted, so the
+    // Step is a return with nothing completed to promise (ADR 0053).
+    assert.ok(
+      session.host.blocks[2].startsWith(
+        "## 1 / 2 — Reading\n\nBack on this Step — no completed exchange.\n\n"
+      ),
+      `Expected the way back to state its interrupted exchange in:\n${session.host.blocks[2]}`
+    );
+    assert.ok(session.host.blocks[3].startsWith("## 2 / 2 — Writing\n\n"));
+    assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+  } finally {
+    await session.close();
+  }
+});
+
+test("returning to a Step feeds only its completed exchanges to the Step Context", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    // A first answer on the first Step is interrupted by a change of Step.
+    const asking = session.ask("First question on the first Step?");
+    await waitUntil(
+      () => chunksOf(session.log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await session.host.settle();
+    await session.select("1");
+    assert.equal((await asking).stopReason, "cancelled");
+
+    // The reader comes back: the interrupted exchange is not replayed as a
+    // finished one, so the reopened conversation carries no history at all.
+    await session.select("0");
+    const answered = await session.ask("Second question on the first Step?");
+    assert.equal(answered.stopReason, "end_turn");
+    const prompts = promptsOf(session.log);
+    assert.equal(prompts.length, 2, "the interrupted question is never asked again");
+    const reopened = prompts[1];
+    assert.ok(reopened.includes("Description: " + DESCRIPTION), "the Step is grounded again");
+    assert.ok(
+      !reopened.includes("Previous exchanges"),
+      "the interrupted exchange never enters the history"
+    );
+    assert.ok(!reopened.includes("Working"), "its fragment is never replayed as an answer");
+    assert.ok(
+      !reopened.includes("First question on the first Step?"),
+      "its question is not re-injected either"
+    );
+
+    // Once an exchange completes, a later boundary re-injects it — and only it.
+    await session.select("1");
+    await session.select("0");
+    await session.ask("Third question on the first Step?");
+    const third = promptsOf(session.log)[2];
+    assert.ok(
+      third.includes("Previous exchanges of this tour step conversation, oldest first:"),
+      `Expected the completed exchange in:\n${third}`
+    );
+    assert.ok(third.includes("Reader: Second question on the first Step?"), "the completed question travels back");
+    assert.ok(third.includes("Agent: Tour answer, part two."), "with the answer it was given");
+    assert.ok(!third.includes("First question on the first Step?"), "the interrupted exchange stays out");
+    assert.ok(!third.includes("Working"), "and its fragment with it");
+
+    // Nothing of the interrupted answer reached the panel at any point.
+    await session.host.settle();
+    assert.ok(!session.host.blocks.some(block => block.includes("Working")));
+  } finally {
+    await session.close();
+  }
+});
+
+/**
+ * The number a return states is the number the engine will replay.
+ *
+ * A Host holds one thread, so the block of a return is where a reader learns
+ * that coming back to a Step still holds a discussion (ADR 0053). The count it
+ * states is read from the engine's own view of that Step — `StepConversations`
+ * — and what the engine replays on the next question is the check that the line
+ * is not a promise of its own: one exchange, then two, exactly as re-injected.
+ */
+test("a return states the exchanges the Step Context will replay", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What opens this Step?");
+    await session.host.waitForBlocks(2);
+
+    // The way back: one question was answered here, so one exchange is waiting.
+    await session.select("1");
+    await session.select("0");
+    await session.host.waitForBlocks(4);
+    assert.ok(
+      session.host.blocks[3].startsWith(
+        "## 1 / 2 — Reading\n\nBack on this Step — 1 completed exchange.\n\n"
+      ),
+      `Expected the way back to state its one exchange in:\n${session.host.blocks[3]}`
+    );
+
+    // The question that follows a return reopens the conversation on that one
+    // exchange: what the line stated is what the agent was sent.
+    await session.ask("And then?");
+    await session.host.waitForBlocks(5);
+    const reopened = promptsOf(session.log)[1];
+    assert.ok(
+      reopened.includes("Previous exchanges of this tour step conversation, oldest first:"),
+      `Expected the exchange the line stated in:\n${reopened}`
+    );
+    assert.ok(
+      reopened.includes("Reader: What opens this Step?"),
+      `Expected the question the line counted in:\n${reopened}`
+    );
+
+    // A second answered question makes it two, and the next reopen carries both:
+    // the line and the history never disagree.
+    await session.select("1");
+    await session.select("0");
+    await session.host.waitForBlocks(7);
+    assert.ok(
+      session.host.blocks[6].includes("Back on this Step — 2 completed exchanges."),
+      `Expected two exchanges on the second return in:\n${session.host.blocks[6]}`
+    );
+
+    await session.ask("And the third question?");
+    await session.host.waitForBlocks(8);
+    const third = promptsOf(session.log)[2];
+    assert.ok(third.includes("Reader: What opens this Step?") && third.includes("Reader: And then?"));
+  } finally {
+    await session.close();
+  }
+});
+
+test("a change in one Host Session leaves the other Host Session's reading alone", { timeout: 60_000 }, async () => {
+  // One project open in two panels, one conversation serving both: a change
+  // in one panel must not cancel, move or paint over the other panel.
+  const root = fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const conversation = createAcpStepConversation({ profiles: [ fakeProfile(log, "slow-once") ] });
+  const first = connect({ conversation });
+  const second = connect({ conversation });
+  try {
+    const left = await openSession(first, root);
+    const right = await openSession(second, root);
+
+    // The right panel asks: its answer streams a fragment and stays in flight.
+    let rightSettled = false;
+    const rightAsking = ask(second, right.sessionId, "Asked in the right panel?").then(response => {
+      rightSettled = true;
+      return response;
+    });
+    await waitUntil(
+      () => chunksOf(log).includes("Working"),
+      "the fragment never reached the agent's journal"
+    );
+    await second.settle();
+
+    // The left panel asks and is answered while the right one is in flight.
+    const leftAnswered = await ask(first, left.sessionId, "Asked in the left panel?");
+    assert.equal(leftAnswered.stopReason, "end_turn");
+    await first.waitForBlocks(2);
+
+    // The left panel changes Step: its own reading moves, and the right
+    // panel's answer in flight is not cancelled by it.
+    await first.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId: left.sessionId,
+      configId: "step",
+      value: "1"
+    });
+    await first.waitForBlocks(3);
+    await second.settle();
+    assert.equal(rightSettled, false, "the other panel's change cancelled the answer in flight");
+
+    // The right panel stops its own answer explicitly, as ADR 0049 describes:
+    // cancelled, not displayed, and its Step stays selected.
+    await second.connection.agent.notify(acp.methods.agent.session.cancel, {
+      sessionId: right.sessionId
+    });
+    assert.equal((await rightAsking).stopReason, "cancelled");
+    await second.settle();
+    assert.deepEqual(second.blocks, [ OPENING ], "a stopped answer is not displayed");
+    const stillRight = await second.connection.agent.request(
+      acp.methods.agent.session.setConfigOption,
+      { sessionId: right.sessionId, configId: "step", value: "0" }
+    );
+    assert.equal(currentValueOf(stillRight.configOptions[1]), "0", "the right panel keeps its own Step");
+
+    // Nothing crossed over: each panel's transcript is its own.
+    assert.equal(first.blocks.length, 3);
+    assert.ok(!first.blocks.some(block => block.includes("Working")));
+    assert.ok(!second.blocks.some(block => block.includes("Working")));
   } finally {
     first.connection.close();
     second.connection.close();

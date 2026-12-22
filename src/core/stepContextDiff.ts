@@ -17,7 +17,7 @@
  * are read once, so no host can invent a base file or a ref of its own.
  */
 
-import type { ComparisonIdentity } from "codetour-agent-management";
+import { sameComparisonPath, type ComparisonIdentity } from "codetour-agent-management";
 
 /**
  * One side of a comparison, as its commit holds it: the exact snapshot the
@@ -63,7 +63,10 @@ export function stepContextUnifiedDiff(
   base: StepContextDiffSide,
   head: StepContextDiffSide
 ): string {
-  const renamed = comparison.baseFile !== comparison.file;
+  // Two spellings of one path are not a rename: the comparison is decided in
+  // the canonical form, so a Windows-authored separator spelling cannot paint
+  // a rename the Tour never declared (ticket #448).
+  const renamed = !sameComparisonPath(comparison.baseFile, comparison.file);
   const rows = [`diff --git a/${comparison.baseFile} b/${comparison.file}`];
   if (renamed) {
     rows.push(`rename from ${comparison.baseFile}`, `rename to ${comparison.file}`);
@@ -81,7 +84,7 @@ export function stepContextUnifiedDiff(
 
 /** `src/old.ts → src/new.ts`, or the single path of an unrenamed comparison. */
 export function comparisonPaths(comparison: ComparisonIdentity): string {
-  return comparison.baseFile === comparison.file
+  return sameComparisonPath(comparison.baseFile, comparison.file)
     ? comparison.file
     : comparison.baseFile + " → " + comparison.file;
 }
