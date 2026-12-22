@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZED_UNAVAILABLE_MESSAGE } from "../openStepDiff";
 import { stepDiffSnapshotDirectory } from "../stepDiffSnapshots";
 import type { StepQuestion } from "./agent";
+import { canonicalWorkspacePath } from "../../core/workspacePath";
 import { connect, openSession, workspace } from "../../test/acpHost";
 import { changesWorkspace, modifiedChangesWorkspace } from "../../test/changesWorkspace";
 import { childProcessesStartedBy, startedOtherThanGit } from "../../test/startedProcesses";
@@ -249,12 +250,16 @@ test(
       // workspace's own Git directory.
       assert.equal(readFileSync(basePath, "utf8"), "const alpha = 1;\nconst beta = 2;\n");
       assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
-      // Compare both paths in the file system's canonical form: Windows may
-      // answer the constructed root with a short name while the launched path
-      // keeps the long spelling, and a temporary directory may be symlinked.
+      // Use the workspace's canonical native real path on both sides: the
+      // JavaScript realpath keeps a Windows 8.3 short name while Git and the
+      // native call answer the long on-disk spelling; a temp directory may
+      // also be symlinked.
+      const canonicalBasePath = canonicalWorkspacePath(basePath);
+      const canonicalSnapshotDirectory = canonicalWorkspacePath(stepDiffSnapshotDirectory(root));
       assert.ok(
-        realpathSync(basePath).startsWith(realpathSync(stepDiffSnapshotDirectory(root)) + path.sep),
-        `Expected the mirror under the workspace's Git directory in: ${basePath}`
+        canonicalBasePath.startsWith(canonicalSnapshotDirectory + path.sep),
+        `Expected the mirror under the workspace's Git directory in: ${basePath}\n` +
+          `Canonical base: ${canonicalBasePath}\nCanonical mirror: ${canonicalSnapshotDirectory}`
       );
       assert.equal(statSync(arrivalPath).mode & 0o777, 0o444, "the reader cannot save over a capture");
 
