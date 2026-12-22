@@ -28,15 +28,31 @@ import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf, type AgentProfileState } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
+import type { InternalOpenStepDiffDeps } from "../internalOpenStepDiff";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
-import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
+import {
+  emitBlock,
+  emptyWorkspaceBlock,
+  noTourNavigationBlock,
+  stepBlockWithComparison,
+  tourBoundaryBlock
+} from "./block";
+import {
+  emitAvailableCommands,
+  localCommandOf,
+  localCommands,
+  runDiffCommand,
+  type NavigationCommand
+} from "./commands";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
   AGENT_CONFIG_ID,
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
   agentChoices,
+  emitConfigOptionsUpdate,
+  markStepVisited,
   sessionConfigOptions,
   tourSession,
   type TourSelection,
@@ -166,6 +182,14 @@ export interface CodeTourAcpAgentOptions {
    * and answers nothing: a CodeTour that converses is ticket #434's.
    */
   readonly conversation?: StepConversation;
+  /**
+   * The launcher that opens a Step's native diff for the `/diff` command: the
+   * editor probe and the execution seam, mirroring the terminal command's
+   * (ADR 0048). Absent, the real probe and executor run; a Host or a test
+   * injects them and reads the argv a real launch would run, so only the
+   * executor ever touches a process.
+   */
+  readonly stepDiffLauncher?: InternalOpenStepDiffDeps;
 }
 
 /**
@@ -208,6 +232,16 @@ export function createCodeTourAcpAgent(
       purgeSnapshotsQuietly(workspace);
       const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
       sessions.set(session.id, session);
+      // The panel's own local commands are announced as soon as the session
+      // exists, ahead of any content, in one list: /next and /prev walk the
+      // Tour without reopening the Step selector (#442), /diff opens the
+      // current Step's native diff (#443). The push replaces the list the Host
+      // holds, so it is announced once per session, on every session — a
+      // workspace with no Tour still answers each command with an explanation.
+      const commands = localCommands();
+      void queueBlock(session.id, () =>
+        emitAvailableCommands(context.client, session.id, commands)
+      );
       if (!session.selection) {
         // Nothing to select is nothing to announce: a select without a
         // `currentValue` is not an option a Host can honour. The session says
@@ -238,12 +272,11 @@ export function createCodeTourAcpAgent(
       // they are on without moving, typing or asking anything (spec #428, user
       // story 3). It leaves through the same queue and the same write as a
       // change, Step Diff Link included — and it writes no follow location,
-      // because opening a session moves no editor (ticket #437).
+      // because opening a session moves no editor (ticket #437). The local
+      // commands were announced above, ahead of any content, in the same queue.
       const opening = session.selection;
       if (opening && opening.tour.steps[opening.stepIndex]) {
-        void queueBlock(session.id, () =>
-          emitStepBlock(context.client, session.id, session.workspace, opening)
-        );
+        void queueBlock(session.id, () => emitStepBlock(context.client, session, opening));
       }
       return { sessionId: session.id, configOptions };
     })
@@ -281,9 +314,7 @@ export function createCodeTourAcpAgent(
           tour: after.tour,
           stepIndex: after.stepIndex
         });
-        void queueBlock(session.id, () =>
-          emitStepChange(context.client, session.id, session.workspace, after)
-        );
+        void queueBlock(session.id, () => emitStepChange(context.client, session, after));
       }
       return { configOptions };
     })
@@ -306,6 +337,41 @@ export function createCodeTourAcpAgent(
           "The session is no longer open: start a new one."
         );
       }
+      const text = questionOf(context.params.prompt);
+      // A stop the Host asked for before this turn began has already been
+      // served: this turn is a new one, whatever kind of turn it is.
+      stopping.delete(session.id);
+      // A local command is the façade's own work and is answered before any
+      // conversation is consulted: walking the Tour this way costs no model
+      // call, exactly like a walk driven by the Step selector (ADR 0047,
+      // tickets #442 and #443). Anything that is not the exact command text
+      // below is an ordinary question and keeps flowing to the agent the
+      // reader chose.
+      const command = localCommandOf(text);
+      if (command === "diff") {
+        // The selection confirmed at request time, captured before any await:
+        // the diff opens what the reader was reading when they typed the
+        // command, even if the selection moves while the launch runs (spec
+        // #439, ticket #443). Handled through the same queue as every block:
+        // no conversation, no model call, and the session stays open whatever
+        // the outcome — the command writes its confirmation or its explanation.
+        const selection = session.selection;
+        void queueBlock(session.id, () =>
+          runDiffCommand({
+            client: context.client,
+            sessionId: session.id,
+            workspace: session.workspace,
+            selection,
+            launcher: options.stepDiffLauncher
+          })
+        );
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
+      if (command) {
+        // /next and /prev: the same move the Step selector takes (#442).
+        await runLocalCommand(context.client, session, command, options.conversation, queueBlock);
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
       const selection = session.selection;
       const conversation = options.conversation;
       if (!selection || !conversation) {
@@ -314,9 +380,6 @@ export function createCodeTourAcpAgent(
           "This agent reads Tours: it has no agent to answer a question with."
         );
       }
-      // A stop the Host asked for before this turn began has already been
-      // served: this turn is a new one.
-      stopping.delete(session.id);
       // The question goes to the engine that answers it for the other Hosts,
       // and its answer is shown through the one route a block takes. Grounding
       // the question, keeping a Step's exchanges and cancelling one of them are
@@ -326,7 +389,7 @@ export function createCodeTourAcpAgent(
         workspace: session.workspace,
         tour: selection.tour,
         stepIndex: selection.stepIndex,
-        text: questionOf(context.params.prompt)
+        text
       });
       if (stopping.delete(session.id)) {
         // The reader stopped this answer: it is over, and what had streamed is
@@ -394,23 +457,29 @@ function isStepChange(before: TourSelection | undefined, after: TourSelection): 
 }
 
 /**
- * Writes the block of the Step a session moved to.
+ * Writes the block of the Step a session moved to, and marks the Step read.
  *
  * The title, the position and the description all come from the Step itself, so
  * writing a block reads the Tour and the workspace and consults nothing else:
  * no agent is asked, no session is opened, and no process starts.
+ *
+ * The mark is set here — inside the queued write, after the emission resolved —
+ * and not after `queueBlock` returns: the queue reports a failed write to
+ * stderr and moves on, so only a Block that actually left counts as read
+ * (spec #439, ticket #441). The answer to an asked question leaves through
+ * `emitBlock` alone and never reaches this mark: only a Step Block reads a Step.
  */
 async function emitStepBlock(
   client: acp.AgentContext,
-  sessionId: acp.SessionId,
-  workspace: string,
+  session: TourSession,
   selection: TourSelection
 ): Promise<void> {
   await emitBlock(
     client,
-    sessionId,
-    await stepBlockWithDiffLink(workspace, selection.tour, selection.stepIndex)
+    session.id,
+    await stepBlockWithComparison(session.workspace, selection.tour, selection.stepIndex)
   );
+  markStepVisited(session, selection.tour.id, selection.stepIndex);
 }
 
 /**
@@ -427,15 +496,74 @@ async function emitStepBlock(
  */
 async function emitStepChange(
   client: acp.AgentContext,
-  sessionId: acp.SessionId,
-  workspace: string,
+  session: TourSession,
   selection: TourSelection
 ): Promise<void> {
-  await emitStepBlock(client, sessionId, workspace, selection);
-  const location = followLocationOf(workspace, selection.tour, selection.stepIndex);
+  await emitStepBlock(client, session, selection);
+  const location = followLocationOf(session.workspace, selection.tour, selection.stepIndex);
   if (location) {
-    await emitFollowLocation(client, sessionId, location);
+    await emitFollowLocation(client, session.id, location);
   }
+}
+
+/**
+ * Answers one local navigation command (#442): the same move the Step selector
+ * takes, synchronized the same way.
+ *
+ * The move itself goes through `applySelection` — the one navigation path — so
+ * a command and the selector can never disagree about where the reading went.
+ * What the Host sees is the selector path's own arrival, pushed rather than
+ * replied: the rebuilt option set refreshes the Host's selectors, then the
+ * Step Block and its follow location leave through the one queued write
+ * (ADR 0050). No diff is opened and no model is called: the conversation is
+ * only told where the reading moved, exactly as on a selector change.
+ */
+async function runLocalCommand(
+  client: acp.AgentContext,
+  session: TourSession,
+  command: NavigationCommand,
+  conversation: StepConversation | undefined,
+  queueBlock: ReturnType<typeof blockQueue>
+): Promise<void> {
+  const selection = session.selection;
+  if (!selection) {
+    // No Tour: the command is answered with an explanation in the panel, in
+    // English, and the session is preserved — not with an error that would
+    // read as the panel breaking (#442).
+    await queueBlock(session.id, () =>
+      emitBlock(client, session.id, noTourNavigationBlock())
+    );
+    return;
+  }
+  const count = selection.tour.steps.length;
+  const target = command === "next" ? selection.stepIndex + 1 : selection.stepIndex - 1;
+  if (target < 0 || target >= count) {
+    // A boundary is explained in the panel, in English, and moves nothing: no
+    // loop back to the other end, no second writing of the Step's block, and
+    // no selector refresh — the selection did not change (#442).
+    await queueBlock(session.id, () =>
+      emitBlock(client, session.id, tourBoundaryBlock(command, selection.tour, selection.stepIndex))
+    );
+    return;
+  }
+  // The move itself goes through `applySelection` — the one navigation path —
+  // so a command and the selector can never disagree about where the reading
+  // went; the bounds check above has already sent boundaries to their explanation.
+  const configOptions = applySelection(session, STEP_CONFIG_ID, String(target));
+  const after = session.selection;
+  if (!after) {
+    throw acp.RequestError.internalError();
+  }
+  conversation?.select?.({
+    hostSession: session.id,
+    workspace: session.workspace,
+    tour: after.tour,
+    stepIndex: after.stepIndex
+  });
+  await queueBlock(session.id, async () => {
+    await emitConfigOptionsUpdate(client, session.id, configOptions);
+    await emitStepChange(client, session, after);
+  });
 }
 
 /**

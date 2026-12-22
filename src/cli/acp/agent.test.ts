@@ -1,76 +1,26 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import * as childProcess from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import * as os from "node:os";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import type { AgentProfileState } from "codetour-agent-management";
 import type { StepQuestion } from "./agent";
 import { emptyWorkspaceBlock } from "./block";
-import {
-  connect,
-  currentValueOf,
-  openSession,
-  optionsOf,
-  workspace
-} from "../../test/acpHost";
+import { connect, currentValueOf, openSession, optionsOf, stepLabelsOf, workspace } from "../../test/acpHost";
+import { childProcessesStartedBy, startedOtherThanGit } from "../../test/startedProcesses";
 
 /**
- * The ACP façade, asserted on the wire a Host sees.
+ * The ACP façade's session and selection contract, asserted on the wire a Host
+ * sees: the options a session announces, the marks a Step label carries, the
+ * blocks and follow locations a change writes, and the conversation port a
+ * question reaches.
  *
  * The client below is the repository's own ACP client — the same one the
- * reading panel uses — connected in memory to the agent this ticket adds. It
- * stands in for Zed: no fake Host, no stubbed SDK. Everything asserted here is
- * something a Host observes: the options a session announces, the notifications
- * it receives without having asked, and the client-side methods it is never
- * asked to serve.
+ * reading panel uses — connected in memory to the agent. It stands in for Zed:
+ * no fake Host, no stubbed SDK. Everything asserted here is something a Host
+ * observes. The local commands are asserted in commands.test.ts and
+ * diffCommand.test.ts, the History-only fallback in historyFallback.test.ts.
  */
-
-/**
- * The child processes started while `body` runs.
- *
- * Nothing above the façade can watch a process that starts and finishes inside
- * one request, so every way of starting one is wrapped for the duration of the
- * traversal and handed straight through: what is counted is what would really
- * have run, and the run itself is unchanged.
- */
-async function childProcessesStartedBy(body: () => Promise<void>): Promise<string[]> {
-  const started: string[] = [];
-  const module = childProcess as unknown as Record<string, (...args: unknown[]) => unknown>;
-  const names = ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"];
-  const originals = new Map(names.map(name => [name, module[name]]));
-  for (const name of names) {
-    module[name] = (...args: unknown[]) => {
-      started.push(name + " " + String(args[0]));
-      const original = originals.get(name);
-      if (!original) throw new Error("child_process." + name + " was not there to wrap");
-      return original(...args);
-    };
-  }
-  try {
-    await body();
-  } finally {
-    for (const [name, original] of originals) {
-      if (original) module[name] = original;
-    }
-  }
-  return started;
-}
-
-/**
- * The starts that are not Git.
- *
- * Git is the one child process a block may reach: a Step that compares a change
- * reads its two commits to materialise the sides its Step Diff Link opens
- * (ticket #433). What a traversal must never reach is a conversation — an ACP
- * session, an agent process, a model — so the assertion names the process it
- * guards instead of trusting the count. Each start is recorded as the method
- * and its command, so the command is what this looks at.
- */
-function startedOtherThanGit(started: string[]): string[] {
-  return started.filter(entry => !entry.endsWith(" git"));
-}
 
 const ARCHITECTURE = {
   title: "Architecture",
@@ -117,11 +67,12 @@ test("a session announces the workspace's Tours and one Step select", { timeout:
       "the announced Tour is one of the offered Tours"
     );
 
-    // The Steps are the chosen Tour's, labelled by position and title, with the
-    // reader's own fallback for a Step that has no title.
+    // The Steps are the chosen Tour's, labelled by position and title and
+    // marked with the reading's progress — ▶ the selection, ○ the Steps not
+    // yet read — with the reader's own fallback for a Step that has no title.
     assert.deepEqual(
       optionsOf(stepOption).map(option => option.name),
-      ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"]
+      ["▶ 1/3 — Introduction", "○ 2/3 — The reader", "○ 3/3 — Step 3"]
     );
     assert.deepEqual(optionsOf(stepOption).map(option => option.value), ["0", "1", "2"]);
     assert.equal(currentValueOf(stepOption), "0", "the session opens on the first Step");
@@ -152,7 +103,7 @@ test("changing the Tour refreshes the Step list a Host offers", { timeout: 30_00
     assert.equal(currentValueOf(tourOption), tourOf("Architecture"));
     assert.deepEqual(
       optionsOf(stepOption).map(option => option.name),
-      ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"]
+      ["▶ 1/3 — Introduction", "○ 2/3 — The reader", "○ 3/3 — Step 3"]
     );
 
     // A Step change is confirmed in the same reply, in the same Tour.
@@ -176,7 +127,7 @@ test("changing the Tour refreshes the Step list a Host offers", { timeout: 30_00
     assert.equal(currentValueOf(changed.configOptions[0]), tourOf("Changes"), "the chosen Tour is confirmed");
     assert.deepEqual(
       optionsOf(changed.configOptions[1]).map(option => option.name),
-      ["1/1 — The diff"],
+      ["▶ 1/1 — The diff"],
       "the Step list is the new Tour's, not the previous one's"
     );
     assert.equal(currentValueOf(changed.configOptions[1]), "0", "another Tour opens on its first Step");
@@ -269,7 +220,7 @@ test(
       );
       assert.deepEqual(
         optionsOf(stepOption).map(option => option.name),
-        ["1/3 — Introduction", "2/3 — The reader", "3/3 — Step 3"],
+        ["▶ 1/3 — Introduction", "○ 2/3 — The reader", "○ 3/3 — Step 3"],
         "a directory inside the project still reads the project's Tour"
       );
       // The Step the session opened on is written before the panel closes.
@@ -336,6 +287,432 @@ test(
       await host.settle();
       assert.equal(host.blocks.length, 4, "one block per Step shown, and none for an unchanged selection");
       assert.deepEqual(host.asked, [], "writing a block asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * The Step selector carries the reading's progress (spec #439, ticket #441):
+ * every label keeps its position, total and title, and gains a mark — ▶ for
+ * the selection, ✓ for a Step whose Block was emitted, ○ for one not yet
+ * read. The selection primes visually over a visit, and a Step jumped over is
+ * never marked: only an emitted Step Block counts as read.
+ */
+test(
+  "the Step selector marks the selection, the Steps read, and the Steps skipped",
+  { timeout: 30_000 },
+  async () => {
+    // Seven Steps, so the walk can jump from 2 to 7 and leave 3 to 6 unread.
+    const tour = {
+      title: "Walk",
+      steps: [
+        { title: "One", description: "First." },
+        { title: "Two", description: "Second." },
+        { title: "Three", description: "Third." },
+        { title: "Four", description: "Fourth." },
+        { title: "Five", description: "Fifth." },
+        { title: "Six", description: "Sixth." },
+        { title: "Seven", description: "Seventh." }
+      ]
+    };
+    const root = workspace({ "walk.tour": tour });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const select = (value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId: "step",
+          value
+        });
+
+      // The open: the selection is marked ▶, and nothing has been read yet.
+      assert.deepEqual(stepLabelsOf(session.configOptions!), [
+        "▶ 1/7 — One",
+        "○ 2/7 — Two",
+        "○ 3/7 — Three",
+        "○ 4/7 — Four",
+        "○ 5/7 — Five",
+        "○ 6/7 — Six",
+        "○ 7/7 — Seven"
+      ]);
+
+      // 1 → 2: the Block of the Step the session opened on was emitted, so
+      // that Step reads ✓ once the reader moves on.
+      await host.waitForBlocks(1);
+      await host.settle();
+      const toTwo = await select("1");
+      assert.deepEqual(stepLabelsOf(toTwo.configOptions), [
+        "✓ 1/7 — One",
+        "▶ 2/7 — Two",
+        "○ 3/7 — Three",
+        "○ 4/7 — Four",
+        "○ 5/7 — Five",
+        "○ 6/7 — Six",
+        "○ 7/7 — Seven"
+      ]);
+
+      // 2 → 7: the jump leaves 3 to 6 at ○ — a skipped Step is not a read one.
+      await host.waitForBlocks(2);
+      await host.settle();
+      const toSeven = await select("6");
+      assert.deepEqual(stepLabelsOf(toSeven.configOptions), [
+        "✓ 1/7 — One",
+        "✓ 2/7 — Two",
+        "○ 3/7 — Three",
+        "○ 4/7 — Four",
+        "○ 5/7 — Five",
+        "○ 6/7 — Six",
+        "▶ 7/7 — Seven"
+      ]);
+
+      // 7 → 2: coming back to a Step already read, the selection primes over
+      // the visit — ▶, not ✓ — and 7 keeps the mark its Block earned.
+      await host.waitForBlocks(3);
+      await host.settle();
+      const backToTwo = await select("1");
+      assert.deepEqual(stepLabelsOf(backToTwo.configOptions), [
+        "✓ 1/7 — One",
+        "▶ 2/7 — Two",
+        "○ 3/7 — Three",
+        "○ 4/7 — Four",
+        "○ 5/7 — Five",
+        "○ 6/7 — Six",
+        "✓ 7/7 — Seven"
+      ]);
+
+      // The walk wrote one Block per move — the open, 2, 7, and 2 again — and
+      // nothing for the Steps jumped over. The Tour on disk is untouched: the
+      // marks live in the Host Session and nowhere else.
+      await host.waitForBlocks(4);
+      await host.settle();
+      assert.equal(host.blocks.length, 4, "one Block per move, and none for a Step jumped over");
+      assert.deepEqual(
+        JSON.parse(readFileSync(path.join(root, ".tours", "walk.tour"), "utf8")),
+        tour,
+        "walking a Tour modifies nothing on disk"
+      );
+      assert.deepEqual(host.asked, [], "marking a Step asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "re-selecting the Step being read writes no second Block and changes no mark",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const select = (value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId: "step",
+          value
+        });
+
+      // 1 → 2, and the marks the two emitted Blocks earned.
+      await host.waitForBlocks(1);
+      await host.settle();
+      await select("1");
+      await host.waitForBlocks(2);
+      await host.settle();
+      const expected = ["✓ 1/3 — Introduction", "▶ 2/3 — The reader", "○ 3/3 — Step 3"];
+
+      // The same Step chosen again: the selection never moved, so no Block is
+      // written and no mark changes — the reply carries the same labels.
+      const repeated = await select("1");
+      assert.deepEqual(stepLabelsOf(repeated.configOptions), expected);
+      await host.settle();
+      assert.equal(host.blocks.length, 2, "an identical selection duplicates no Block");
+
+      // And again, because a reader double-clicking a Step must see nothing
+      // move: still two Blocks, still the same marks.
+      const repeatedAgain = await select("1");
+      assert.deepEqual(stepLabelsOf(repeatedAgain.configOptions), expected);
+      await host.settle();
+      assert.equal(host.blocks.length, 2, "a repeated selection never adds up");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * Two Tours may share a title (spec #439, user story 12), so the marks cannot
+ * be keyed by title or by position alone: they belong to the Tour's identity
+ * and the Step's position. Switching Tours selects the first Step of the one
+ * chosen, and coming back keeps the marks the reading earned there.
+ */
+test(
+  "two Tours sharing a title keep their marks apart, and returning keeps them",
+  { timeout: 30_000 },
+  async () => {
+    // Same title, different Step counts, so a label says which Tour's list the
+    // Host is showing; the Tour selector tells the two apart by their files.
+    const root = workspace({
+      "alpha.tour": {
+        title: "Shared",
+        steps: [
+          { title: "Alpha one", description: "First of alpha." },
+          { title: "Alpha two", description: "Second of alpha." }
+        ]
+      },
+      "beta.tour": {
+        title: "Shared",
+        steps: [
+          { title: "Beta one", description: "First of beta." },
+          { title: "Beta two", description: "Second of beta." },
+          { title: "Beta three", description: "Third of beta." }
+        ]
+      }
+    });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const tourOption = session.configOptions![0];
+      // The Tours are told apart by their identity — the file URL — never by
+      // their title: the selector labels the shared title with the file each
+      // identity names (spec #439, user story 12). Discovery sorts by title,
+      // so which of the two opens first is read from the wire rather than
+      // assumed.
+      const offered = (file: string) => {
+        const option = optionsOf(tourOption).find(candidate => candidate.value.endsWith(file));
+        assert.ok(option, `the Tour selector offers ${file}`);
+        return option;
+      };
+      assert.equal(offered("alpha.tour").name, "Shared — alpha.tour");
+      assert.equal(offered("beta.tour").name, "Shared — beta.tour");
+      const alpha = offered("alpha.tour").value;
+      const beta = offered("beta.tour").value;
+      const openedOnAlpha = currentValueOf(tourOption) === alpha;
+      const select = (configId: string, value: string) =>
+        host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: session.sessionId,
+          configId,
+          value
+        });
+      await host.waitForBlocks(1);
+      await host.settle();
+
+      // Name beta first, so that naming alpha below is always a change of Tour
+      // whatever the session opened on: every later Block count is exact.
+      await select("tour", beta);
+      await host.settle();
+
+      // Alpha, then its second Step: two Blocks emitted, two marks earned.
+      const toAlpha = await select("tour", alpha);
+      assert.deepEqual(stepLabelsOf(toAlpha.configOptions), [
+        "▶ 1/2 — Alpha one",
+        "○ 2/2 — Alpha two"
+      ]);
+      assert.equal(currentValueOf(toAlpha.configOptions[1]), "0", "a Tour opens on its first Step");
+      await host.waitForBlocks(openedOnAlpha ? 3 : 2);
+      await host.settle();
+      await select("step", "1");
+      await host.waitForBlocks(openedOnAlpha ? 4 : 3);
+      await host.settle();
+
+      // Beta: its own marks only. Alpha's second Step earned a ✓, and beta's
+      // second Step must not inherit it — the marks are per Tour identity.
+      const toBeta = await select("tour", beta);
+      assert.deepEqual(stepLabelsOf(toBeta.configOptions), [
+        "▶ 1/3 — Beta one",
+        "○ 2/3 — Beta two",
+        "○ 3/3 — Beta three"
+      ]);
+      assert.equal(currentValueOf(toBeta.configOptions[1]), "0", "beta opens on its first Step");
+      await host.settle();
+
+      // Back to alpha: the reading's marks are still there, and the selection
+      // is back on the first Step — ▶ primes over the ✓ that Step earned.
+      const backToAlpha = await select("tour", alpha);
+      assert.deepEqual(stepLabelsOf(backToAlpha.configOptions), [
+        "▶ 1/2 — Alpha one",
+        "✓ 2/2 — Alpha two"
+      ]);
+      assert.equal(
+        currentValueOf(backToAlpha.configOptions[1]),
+        "0",
+        "returning to a Tour selects its first Step"
+      );
+
+      // One Block per actual move, and none for naming the Tour already read:
+      // the open, beta then alpha then alpha's second Step then beta then
+      // alpha — five moves when the session opened on beta, six when it opened
+      // on alpha and naming beta first was itself a move.
+      await host.settle();
+      assert.equal(
+        host.blocks.length,
+        openedOnAlpha ? 6 : 5,
+        "one Block per move between the two Tours, and no duplicate"
+      );
+      assert.deepEqual(host.asked, [], "marking a Step asks the Host for nothing");
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * Spec #439, user story 12: two Tours may carry the same title, and the Tour
+ * selector must still tell them apart — a selector that offered both as the
+ * same word would give the reader no way to choose between them. A title only
+ * one Tour carries stays the label alone; a colliding title carries the
+ * shortest trailing part of the Tour's identity — its file URL — that no other
+ * Tour sharing the title has.
+ */
+test(
+  "two Tours sharing a title are distinguishable in the Tour selector, and a unique title keeps its label",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({
+      "alpha.tour": {
+        title: "Shared",
+        steps: [{ title: "Alpha one", description: "First of alpha." }]
+      },
+      "beta.tour": {
+        title: "Shared",
+        steps: [{ title: "Beta one", description: "First of beta." }]
+      },
+      "unique.tour": {
+        title: "Unique",
+        steps: [{ title: "Only one", description: "The only Unique." }]
+      }
+    });
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const offered = optionsOf(session.configOptions![0]);
+
+      // A title only one Tour carries is the label alone, as ADR 0046 recorded.
+      const unique = offered.find(option => option.value.endsWith("unique.tour"));
+      assert.ok(unique, "the Tour selector offers unique.tour");
+      assert.equal(unique.name, "Unique", "a unique title keeps its label alone");
+
+      // The colliding title carries the file name that tells the two apart,
+      // read from the wire because discovery's order between equal titles is
+      // not assumed.
+      const labelOf = (file: string) => {
+        const option = offered.find(candidate => candidate.value.endsWith(file));
+        assert.ok(option, `the Tour selector offers ${file}`);
+        return option.name;
+      };
+      assert.equal(labelOf("alpha.tour"), "Shared — alpha.tour");
+      assert.equal(labelOf("beta.tour"), "Shared — beta.tour");
+      assert.notEqual(
+        labelOf("alpha.tour"),
+        labelOf("beta.tour"),
+        "the two Shared Tours read as two different choices"
+      );
+
+      // The values are still the Tours' identities, so choosing either one
+      // still selects exactly that Tour and its own Steps.
+      const alpha = offered.find(option => option.value.endsWith("alpha.tour"))!;
+      const chosen = await host.connection.agent.request(
+        acp.methods.agent.session.setConfigOption,
+        { sessionId: session.sessionId, configId: "tour", value: alpha.value }
+      );
+      assert.equal(currentValueOf(chosen.configOptions[0]), alpha.value);
+      assert.deepEqual(
+        optionsOf(chosen.configOptions[1]).map(option => option.name),
+        ["▶ 1/1 — Alpha one"],
+        "the chosen Tour's own Steps follow its identity, not its title"
+      );
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+/**
+ * The disambiguator escalates only as far as the collision reaches: two Tours
+ * that share a title and a file name, discovered in different directories,
+ * are told apart by more of their identity's path.
+ */
+test(
+  "two Tours sharing a title and a file name are told apart by more of their path",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({});
+    // The same file name in two discovered directories, both titled Shared.
+    mkdirSync(path.join(root, ".github", "tours"), { recursive: true });
+    const tour = (step: string) =>
+      JSON.stringify({ title: "Shared", steps: [{ title: step, description: step + "." }] });
+    writeFileSync(path.join(root, ".tours", "shared.tour"), tour("In tours"));
+    writeFileSync(path.join(root, ".github", "tours", "shared.tour"), tour("In github"));
+    const host = connect();
+    try {
+      const session = await openSession(host, root);
+      const offered = optionsOf(session.configOptions![0]);
+      const labelOf = (suffix: string) => {
+        const option = offered.find(candidate => candidate.value.endsWith(suffix));
+        assert.ok(option, `the Tour selector offers a Tour ending in ${suffix}`);
+        return option.name;
+      };
+      // The file name alone collides, so one more segment of the identity
+      // tells the two apart.
+      assert.equal(labelOf(".tours/shared.tour"), "Shared — .tours/shared.tour");
+      assert.equal(labelOf(".github/tours/shared.tour"), "Shared — tours/shared.tour");
+      assert.deepEqual(host.asked, []);
+    } finally {
+      host.connection.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "the marks die with the Host Session: a new session on the same workspace starts unread",
+  { timeout: 30_000 },
+  async () => {
+    const root = workspace({ "architecture.tour": ARCHITECTURE });
+    const host = connect();
+    try {
+      // A first Host Session reads two Steps, earning two marks.
+      const first = await openSession(host, root);
+      await host.waitForBlocks(1);
+      await host.settle();
+      await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: first.sessionId,
+        configId: "step",
+        value: "1"
+      });
+      await host.waitForBlocks(2);
+      await host.settle();
+      await host.connection.agent.request(acp.methods.agent.session.close, {
+        sessionId: first.sessionId
+      });
+
+      // A second Host Session on the same workspace, served by the same agent:
+      // nothing of the first reading carries over — the marks were never
+      // written anywhere but the closed session.
+      const second = await host.connection.agent.request(acp.methods.agent.session.new, {
+        cwd: root,
+        mcpServers: []
+      });
+      assert.deepEqual(stepLabelsOf(second.configOptions!), [
+        "▶ 1/3 — Introduction",
+        "○ 2/3 — The reader",
+        "○ 3/3 — Step 3"
+      ]);
+      assert.deepEqual(
+        readdirSync(path.join(root, ".tours")),
+        ["architecture.tour"],
+        "no mark is persisted next to the Tour"
+      );
+      await host.waitForBlocks(3);
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
@@ -787,166 +1164,6 @@ test(
         [ "tour", "step" ],
         "no agent is announced when none can answer"
       );
-    } finally {
-      host.connection.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-);
-
-/**
- * A Step that comments a change reaches the Host with its Step Diff Link first,
- * and the Tour's materialised comparison goes when the Tour closes (ticket #433
- * of spec #428).
- *
- * The fixture is a real repository with two commits, because the whole point of
- * the link is that its sides are those commits and not the worktree.
- */
-function changesWorkspaceWithCommits() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-changes-"));
-  const git = (...args: string[]) =>
-    childProcess.execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.invalid");
-  mkdirSync(path.join(root, "src"));
-  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 2;\n");
-  git("add", "-A");
-  git("commit", "-qm", "base");
-  const baseRef = git("rev-parse", "HEAD");
-  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 22;\n");
-  git("add", "-A");
-  git("commit", "-qm", "arrival");
-  const ref = git("rev-parse", "HEAD");
-  mkdirSync(path.join(root, ".tours"));
-  writeFileSync(
-    path.join(root, ".tours", "changes.tour"),
-    JSON.stringify({
-      title: "Changes",
-      baseRef,
-      ref,
-      steps: [
-        { title: "Introduction", description: "What this Tour covers." },
-        { title: "The rule", description: "The rule changed.", file: "src/example.ts", display: "diff", line: 2 }
-      ]
-    })
-  );
-  return { root, baseRef, ref };
-}
-
-test(
-  "a Step that compares a change reaches the Host with its Step Diff Link first, and closing the Tour purges the mirror",
-  { timeout: 30_000 },
-  async () => {
-    const { root, baseRef, ref } = changesWorkspaceWithCommits();
-    const host = connect();
-    try {
-      const session = await openSession(host, root);
-      // The Tour opens on its first Step, which compares nothing: the block the
-      // session writes on opening carries no link. Moving to the Step that
-      // comments the change is what writes one.
-      await host.waitForBlocks(1);
-      assert.ok(
-        !host.blocks[0].includes("Step Diff Link"),
-        `Expected the Step the session opened on to compare nothing in:\n${host.blocks[0]}`
-      );
-      await host.connection.agent.request(acp.methods.agent.session.setConfigOption, {
-        sessionId: session.sessionId,
-        configId: "step",
-        value: "1"
-      });
-      await host.waitForBlocks(2);
-
-      const block = host.blocks[1];
-      const first = block.split("\n")[0];
-      // The link names the file and the two commits it compares, at the head.
-      assert.match(first, /^\[Step Diff Link — src\/example\.ts: base `/);
-      assert.ok(first.includes(baseRef.slice(0, 7)), `the base commit is named in: ${first}`);
-      assert.ok(first.includes(ref.slice(0, 7)), `the arrival commit is named in: ${first}`);
-      assert.equal(block.split("\n")[1], "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 2`");
-      // Its sides are the commits' snapshots, read back from the mirror.
-      const target = first.slice(first.indexOf("](") + 2, -1);
-      assert.ok(target.startsWith("zed://file/"), `Expected a Zed file URL in: ${target}`);
-      const arrivalPath = target.slice("zed://file".length);
-      assert.equal(readFileSync(arrivalPath, "utf8"), "const alpha = 1;\nconst beta = 22;\n");
-
-      // Closing the Tour deletes the two sides it materialised.
-      await host.connection.agent.request(acp.methods.agent.session.close, {
-        sessionId: session.sessionId
-      });
-      assert.equal(existsSync(arrivalPath), false, "the Tour's snapshots go when it closes");
-    } finally {
-      host.connection.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-);
-
-/**
- * A session can open on the Step that comments the change, and then its very
- * first block is the one that carries the Step Diff Link: the reader sees the
- * comparison the Tour declares before moving anywhere, and still no editor
- * moves (spec #428, ticket #433, ticket #437).
- */
-test(
-  "a session that opens on a Step comparing a change writes its link, and moves nothing",
-  { timeout: 30_000 },
-  async () => {
-    const { root, baseRef, ref } = changesWorkspaceWithCommits();
-    // The same repository, with the comparison first: the Step the session
-    // opens on is the one that comments the change.
-    writeFileSync(
-      path.join(root, ".tours", "changes.tour"),
-      JSON.stringify({
-        title: "Changes",
-        baseRef,
-        ref,
-        steps: [
-          {
-            title: "The rule",
-            description: "The rule changed.",
-            file: "src/example.ts",
-            display: "diff",
-            line: 2
-          }
-        ]
-      })
-    );
-    const host = connect();
-    try {
-      const session = await openSession(host, root);
-      assert.deepEqual(
-        session.configOptions?.map(option => option.id),
-        ["tour", "step"],
-        "the session announces its two selectors"
-      );
-      await host.waitForBlocks(1);
-
-      const lines = host.blocks[0].split("\n");
-      assert.match(
-        lines[0],
-        new RegExp(
-          "^\\[Step Diff Link — src/example\\.ts: base `" + baseRef.slice(0, 7) +
-            "` → arrival `" + ref.slice(0, 7) + "`\\]\\("
-        ),
-        `Expected the Step Diff Link at the head of the opening block in:\n${host.blocks[0]}`
-      );
-      assert.equal(
-        lines[1],
-        "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 1`",
-        "the command names the Step the session opened on"
-      );
-      // The link heads the block and nothing behind it moves: the heading that
-      // carries the position and the title, the description, then the rule,
-      // exactly as a change writes them.
-      assert.ok(
-        host.blocks[0].includes("\n\n## 1 / 1 — The rule\n\nThe rule changed.\n\n---"),
-        `Expected the Step's heading, description and rule after the link in:\n${host.blocks[0]}`
-      );
-
-      // A link is not a move: opening the session walks no editor anywhere.
-      await host.settle();
-      assert.equal(host.follows.length, 0, "opening a session moves nothing, link or not");
     } finally {
       host.connection.close();
       rmSync(root, { recursive: true, force: true });
