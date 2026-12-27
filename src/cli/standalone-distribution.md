@@ -128,7 +128,7 @@ Execution can be blocked by macOS Gatekeeper, Windows security controls, or an e
 
 ## Validation status
 
-`npm run test:standalone` builds an artifact for the running host and tests Tour discovery and HTML output with the packaged runtime, with a PATH that exposes no global Node executable on macOS. The legacy browser playback smoke test has been retired with its implementation.
+`npm run test:standalone` builds an artifact for the running host and tests Tour discovery with the packaged runtime, with a PATH that exposes no global Node executable on macOS. The legacy browser playback smoke test has been retired with its implementation.
 
 On macOS it also runs the packaged terminal reader in a pseudo-terminal and checks that a Tour Step appears and the reader exits. This does not prove the graphical terminal window works, validate Copilot, or replace testing on a fresh machine without a global runtime and without admin access. Windows and both macOS architectures each need their own actual artifact and graphical smoke test before the POC packaging acceptance criterion is complete.
 
