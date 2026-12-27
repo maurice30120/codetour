@@ -1,5 +1,10 @@
 # Serve the web reader from the standalone CLI on loopback
 
+> **Superseded by issue #457 (December 2026).** This ADR describes the
+> removed custom HTTP Web reader. The Web renderer and static HTML export were
+> deleted in PR #458 in favor of one standard MCP App rendered by generic
+> MCP Apps Hosts. Kept only as historical design context.
+
 Status: accepted (spec #383)
 
 `codetour --renderer web [title]` starts a local server, written with Node's built-in `http` module, inside the existing standalone CLI. The server binds `127.0.0.1` on a free random port and opens the default browser. The workspace is the Git root of the current directory, fixed at launch. The server is a thin adapter over the same agent-management package and conversation engine that VS Code and the terminal reader use in-process. Commands travel as HTTP JSON, events as one SSE stream per tab. ACP stays on stdio between Node and the agent.

@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-import { randomUUID } from "crypto";
-import { spawn } from "child_process";
 import { promises as fs } from "fs";
-import * as os from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import { Command, CommanderError } from "commander";
@@ -12,12 +9,9 @@ import { loadTour } from "../store/tourSchema";
 import { runCreateTourCommand } from "./createTour";
 import { runReviseTourCommand } from "./reviseTour";
 import { runAcpServe } from "./acp/serve";
-import { createStandaloneTourHtml } from "./html";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
 import { installerManagedDirectory, removeInstallerInstallation } from "./installation";
-import { renderStepDescriptionMarkdown } from "./stepDescription";
-import { resolveReadonlyStepContext } from "./stepContext";
 import { runTerminalTour } from "./terminal";
 import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
 import { runInternalOpenVsCode } from "./internalOpenVscode";
@@ -25,10 +19,9 @@ import { runInternalValidateTour } from "./internalValidateTour";
 import { openTourInVsCode } from "./openInVscode";
 import { defaultTerminalSession, handOffTtyToTourReader, HANDOFF_FLAG } from "./ttyHandoff";
 import { resolveTourSelection } from "./tourResolution";
-import { runWebTour } from "./web/runWebTour";
 import { discoverWorkspaceTours, repositoryRoot } from "./workspaceTours";
 
-const USAGE = "Usage: codetour [tour] [--renderer terminal|html|vscode|web]";
+const USAGE = "Usage: codetour [tour] [--renderer terminal|vscode]";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js).
 declare const CODETOUR_VERSION: string;
@@ -49,7 +42,6 @@ const HANDOFF_OPTION = HANDOFF_FLAG + " [paths...]";
 
 interface Options {
   renderer?: string;
-  open?: boolean;
   install?: string | boolean;
   uninstall?: string | boolean;
   agents: boolean;
@@ -71,8 +63,7 @@ function buildProgram(): Command {
     .description("Read guided Tours of a codebase, and generate them with AI agents.")
     .version(typeof CODETOUR_VERSION === "string" ? CODETOUR_VERSION : "development", "--version", "print the CodeTour version")
     .argument("[title]", "Tour title or Tour file name")
-    .option("--renderer <type>", "open the Tour as terminal (default), html, vscode, or web")
-    .option("--no-open", "with --renderer web, print the URL without opening a browser")
+    .option("--renderer <type>", "open the Tour as terminal (default) or vscode")
     .option(
       "--install [agent]",
       "install an agent integration: " + agentIds() +
@@ -165,7 +156,7 @@ function toCliError(error: CommanderError): Error {
     const option = missingValue[1].split(" ")[0];
     return new Error(
       option === "--renderer"
-        ? "Missing value for --renderer (terminal, html, vscode, or web)."
+        ? "Missing value for --renderer (terminal or vscode)."
         : `Missing value for ${option}.`
     );
   }
@@ -202,24 +193,6 @@ async function pickTour(tours: CodeTour[], requested?: string): Promise<CodeTour
     return tours[selection - 1];
   }
   return resolveTourSelection(tours, requested);
-}
-
-async function openFileInBrowser(file: string): Promise<void> {
-  const platform = process.platform;
-  const command = platform === "darwin" ? "open" :
-    platform === "win32" ? "powershell.exe" : "xdg-open";
-  const args = platform === "darwin" ? [file] :
-    platform === "win32"
-      ? ["-NoProfile", "-NonInteractive", "-Command",
-          "Start-Process -FilePath '" + file.replace(/'/g, "''") + "'"]
-      : [file];
-
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { detached: true, stdio: "ignore" });
-    child.once("error", reject);
-    child.once("exit", (code, signal) => code === 0 ? resolve() :
-      reject(new Error("Browser launcher failed: " + (signal || code))));
-  });
 }
 
 // `--install` without a value is the interactive picker (decision §8 of spec
@@ -342,9 +315,9 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
   // The renderer is validated before Git worktree detection, exactly as the
   // previous hand-rolled parser did: a bad renderer fails anywhere.
   const renderer = options.renderer ?? "terminal";
-  if (renderer !== "terminal" && renderer !== "html" && renderer !== "vscode" && renderer !== "web") {
+  if (renderer !== "terminal" && renderer !== "vscode") {
     throw new Error("Unknown renderer '" + renderer +
-      "'. Use terminal, html, vscode, or web.");
+      "'. Use terminal or vscode.");
   }
 
   const root = repositoryRoot(process.cwd());
@@ -371,48 +344,15 @@ async function runWithOptions(options: Options, title: string | undefined): Prom
     if (!selected) throw new Error("Selected Tour is no longer available.");
     if (title) throw new Error("Only one Tour can be selected.");
   }
-  // The web reader owns the browser's own Tour list and Step navigation, so
-  // it never prompts in the terminal it does not own: the argument preselects
-  // a Tour and the page lists the rest.
-  if (renderer === "web") {
-    await runWebTour({
-      root,
-      tours,
-      selected,
-      requested: title,
-      open: options.open !== false,
-      openBrowser: openFileInBrowser
-    });
-    return;
-  }
-
   const tour = selected ?? await pickTour(tours, title);
 
-  // The terminal reader is the default and reads in the caller's own
-  // terminal: the agent's terminal is the Playback Surface, never an
-  // independent terminal window (ticket #241). Only an explicit
-  // --renderer html opens the browser page.
+  // Browser playback is hosted only by standard MCP Apps clients (#457).
+  // Legacy HTML export and bespoke HTTP reader are deliberately removed.
   if (renderer === "vscode") {
     await openTourInVsCode({ tourId: tour.id, workspaceRoot: root, step: 0 });
-    return;
-  }
-  if (renderer === "terminal") {
+  } else {
     await runTerminalTour(tour, root);
-    return;
   }
-
-  const output = process.env.CODETOUR_TEST_HTML_OUTPUT ||
-    path.join(os.tmpdir(), "codetour-" + randomUUID() + ".html");
-  const contexts = tour.steps.map(step => resolveReadonlyStepContext(root, tour, step));
-  const html = await createStandaloneTourHtml(tour, contexts, {
-    // The same browser description pipeline the web reader uses.
-    renderStepDescription: description => renderStepDescriptionMarkdown(root, description)
-  });
-  await fs.writeFile(output, html, "utf8");
-  if (!process.env.CODETOUR_TEST_HTML_OUTPUT) {
-    await openFileInBrowser(output);
-  }
-  console.log("CodeTour: opened " + tour.title + " (" + output + ")");
 }
 
 async function main(): Promise<void> {

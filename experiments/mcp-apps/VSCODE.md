@@ -1,0 +1,88 @@
+# VS Code validation first — MCP Apps spike #457
+
+VS Code supports MCP Apps **inline in Copilot chat** (first shipped in VS Code
+1.109). This is the first acceptance Host for CodeTour, ahead of the optional
+official MCP Apps `basic-host` and ahead of the experimental Zed bridge.
+
+Official documentation:
+https://code.visualstudio.com/api/extension-guides/ai/mcp
+
+## Setup
+
+This experimental package currently imports CodeTour's TypeScript directly.
+Install the root dependencies and then the experiment's local dependencies.
+Run these commands from the CodeTour checkout:
+
+```bash
+npm install
+cd experiments/mcp-apps
+npm install
+npm run test:contract
+```
+
+Open the root CodeTour repository or another Git workspace containing Tours in
+VS Code. Create a workspace-root `.mcp.json` in the workspace you're testing,
+using the portable Copilot MCP configuration format:
+
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/TO/codetour/experiments/mcp-apps/node_modules/tsx/dist/cli.mjs",
+        "/ABSOLUTE/PATH/TO/codetour/experiments/mcp-apps/main.ts",
+        "--stdio"
+      ],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+The example above is an **illustrative path template**. `tsx` is a dependency
+of the experiment and typically lives at
+`experiments/mcp-apps/node_modules/tsx/dist/cli.mjs`, **not** at the repository
+root. Set the first argument to that actual installed path, or use an absolute
+`tsx` executable command that exists on your machine. Check the installed
+binary path before running. Do not copy this template without replacing paths.
+
+For testing, launch VS Code with a **Copilot** agent session that has the
+`codetourApp` MCP server and its tools enabled. Ask the agent to invoke the
+`show_codetour` tool. The resource `ui://codetour/reader` should appear
+inline in the Copilot conversation.
+
+Expected evidence:
+- Tool metadata has `_meta.ui.resourceUri`.
+- One real Tour is displayed in a sandboxed UI with at least two Steps.
+- Previous/Next and Tour/Step selection invoke only `codetour_step`, not a model.
+- Empty and stale selections are reported cleanly.
+- No dependence on VS Code UI APIs in `ui.ts` or `server.ts`.
+
+## Single UI, including browser Hosts
+
+The **same** `dist/mcp-app.html` is served to VS Code, `basic-host` in a browser and a future Zed MCP Apps Host. No separate CodeTour Web UI, React fork or host-specific renderer is planned. The browser requires a generic Host; it cannot run an MCP App protocol session alone. The goal is identical UI components and tools, **not** identical Host-provided capabilities.
+
+The old browser reader and its static HTML export are removed in this branch. No browser-only CodeTour interface is retained. Browser playback requires a generic MCP Apps Host.
+
+## Important limitations
+
+- MCP Apps in VS Code are supported **inline**, not a permanent CodeTour dock.
+- This spike renders Markdown as *plain text*, not as a rich Markdown renderer.
+- This spike does **not** control the editor or implement navigation to the line.
+- The CodeTour extension and Zed ACP port remain unchanged.
+- The harness can apply permissions and tool filters; `readOnlyHint` is
+  an annotation, not a bypass of approval.
+- A build/typecheck/runtime verification is still necessary; this code has
+  **not** yet passed a local build or VS Code runtime test.
+
+## Next gate
+
+Record PASS/FAIL, exact VS Code / Copilot versions, stdio logs, UI screenshots
+and the counter showing no model call for Step navigation in issue #457.
+Then use `basic-host` for secondary compatibility verification and only after
+that pursue the generic Zed integration.

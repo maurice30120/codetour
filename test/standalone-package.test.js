@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { spawnSync, spawn } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const packaging = require("../scripts/package-standalone.js");
 
@@ -51,11 +51,6 @@ function spawnPackagedSync(args, options = {}) {
   return spawnSync(launch.command, launch.args, { ...options, shell: launch.shell });
 }
 
-function spawnPackaged(args, options = {}) {
-  const launch = packagedLaunchSpec(args);
-  return spawn(launch.command, launch.args, { ...options, shell: launch.shell });
-}
-
 // One real artifact for the running host, shared by every test in this file.
 let shared;
 before(() => {
@@ -88,14 +83,13 @@ test("packaged CLI reads a Tour without a globally available Node executable", (
   fs.mkdirSync(path.join(repo, ".tours"));
   const tour = JSON.stringify({ title: "Package fixture", steps: [{ title: "Introduction", description: "Standalone works" }] });
   fs.writeFileSync(path.join(repo, ".tours", "fixture.tour"), tour);
-  const html = path.join(shared.tmp, "rendered.html");
-  const env = { ...process.env, CODETOUR_TEST_HTML_OUTPUT: html };
+  const env = { ...process.env };
   if (process.platform === "darwin") env.PATH = "/usr/bin:/bin";
-  const result = spawnPackagedSync(["fixture", "--renderer", "html"], {
+  const result = spawnPackagedSync(["--internal-list-tours"], {
     cwd: repo, env, encoding: "utf8"
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(fs.readFileSync(html, "utf8"), /Standalone works/);
+  assert.deepEqual(JSON.parse(result.stdout).map(t => t.title), ["Package fixture"]);
   assert.equal(fs.readFileSync(path.join(repo, ".tours", "fixture.tour"), "utf8"), tour);
   if (process.platform === "darwin") {
     const terminal = spawnSync("/usr/bin/python3", [
@@ -104,97 +98,6 @@ test("packaged CLI reads a Tour without a globally available Node executable", (
       path.join(repo, ".tours", "fixture.tour")
     ], { cwd: repo, env, encoding: "utf8", timeout: 30000 });
     assert.equal(terminal.status, 0, terminal.stdout + "\n" + terminal.stderr);
-  }
-});
-
-test("packaged web reader serves its embedded assets and Mermaid without external connections", { timeout: 30000 }, async () => {
-  const repo = path.join(shared.tmp, "web reader repo");
-  fs.mkdirSync(repo);
-  assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
-  fs.mkdirSync(path.join(repo, ".tours"));
-  fs.writeFileSync(path.join(repo, ".tours", "web.tour"), JSON.stringify({
-    title: "Offline web", steps: [{ title: "Diagram", description: "**Diagram — Flow**\n\n```mermaid\nflowchart TD\nA[Start] --> B[End]\n```" }]
-  }));
-  // The reader travels inside the bundle: the archive carries no separate
-  // stylesheet, client or page file for it to load from disk, so the document
-  // the reader serves is the whole reading surface of this artifact.
-  const bundle = fs.readFileSync(path.join(shared.artifact, "dist", "cli.js"), "utf8");
-  assert.match(bundle, /grid-template-columns:minmax\(180px,240px\)/, "the archive carries the reader's stylesheet");
-  assert.match(bundle, /EventSource/, "the archive carries the reader's client");
-  assert.equal(
-    listFilesRecursively(shared.artifact).filter(entry => /\.(?:css|html)$/.test(entry)).join(", "),
-    "",
-    "the archive must serve its page and assets from the bundle, not from files"
-  );
-  // Record all outgoing TCP connections from the packaged process. The HTTP
-  // requests below originate in the test process and do not appear in this log.
-  // The recorder reports its own load first, so its silence stays meaningful.
-  const log = path.join(shared.tmp, "web-connections.log");
-  const preload = path.join(shared.tmp, "record-connections.cjs");
-  fs.writeFileSync(preload, `const net = require("node:net"), fs = require("node:fs");
-fs.appendFileSync(process.env.CODETOUR_CONNECTION_LOG, "loaded\\n");
-const original = net.Socket.prototype.connect;
-net.Socket.prototype.connect = function (...args) { fs.appendFileSync(process.env.CODETOUR_CONNECTION_LOG, "connect\\n"); return original.apply(this, args); };
-`);
-  const child = spawnPackaged(["--renderer", "web", "--no-open"], {
-    cwd: repo, env: { ...restrictedEnv(), NODE_OPTIONS: `--require="${preload}"`, CODETOUR_CONNECTION_LOG: log },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  const exited = new Promise(resolve => child.once("exit", resolve));
-  let output = "", errors = "";
-  child.stdout.on("data", chunk => { output += chunk; });
-  child.stderr.on("data", chunk => { errors += chunk; });
-  try {
-    const deadline = Date.now() + 20000;
-    while (!/http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{64}/.test(output) && Date.now() < deadline && child.exitCode === null) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    const match = output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{64}/);
-    assert.ok(match, output + errors);
-    const url = new URL(match[0]);
-    const auth = await fetch(url, { redirect: "manual" });
-    assert.equal(auth.status, 303);
-    const cookie = auth.headers.get("set-cookie").split(";")[0];
-    const headers = { cookie };
-    const page = await fetch(url.origin + "/", { headers });
-    assert.equal(page.status, 200);
-    const html = await page.text();
-    // The document carries the reader's own stylesheet and client, inlined
-    // from the bundle under the response nonce: neither is fetched.
-    assert.match(html, /<style nonce="[^"]+">:root\{--codetour-background:/);
-    assert.match(html, /grid-template-columns:minmax\(180px,240px\)/);
-    assert.match(html, /<script nonce="[^"]+">[\s\S]*EventSource\("\/events"\)/);
-    assert.match(page.headers.get("content-security-policy"), /connect-src 'self'/);
-    assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)=["']https?:/i);
-    const controller = new AbortController();
-    const stream = await fetch(url.origin + "/events", { headers, signal: controller.signal });
-    const reader = stream.body.getReader();
-    let frame = "";
-    while (!/event: state\n[\s\S]*?\n\n/.test(frame)) {
-      const part = await reader.read();
-      assert.equal(part.done, false, "state stream closed before its first event");
-      frame += Buffer.from(part.value).toString();
-    }
-    controller.abort();
-    assert.match(frame, /Offline web/);
-    const svg = frame.match(/data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/);
-    assert.ok(svg, "Mermaid SVG is embedded in the streamed description");
-    assert.match(frame, /<img[^>]+src=\\"data:image\/svg\+xml;base64,/);
-    assert.match(Buffer.from(svg[1], "base64").toString(), /<svg/);
-    const quit = await fetch(url.origin + "/api/quit", { method: "POST", headers: { ...headers, origin: url.origin, "content-type": "application/json" }, body: "{}" });
-    assert.equal(quit.status, 200);
-    const code = await exited;
-    assert.equal(code, 0, errors);
-    // The log must exist and carry the recorder's own load marker, alone: a
-    // recorder that never loaded (a rejected NODE_OPTIONS, a path the launcher
-    // could not reach) would otherwise report no connection and prove nothing.
-    assert.equal(
-      fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "",
-      "loaded\n",
-      "packaged reader made an outgoing TCP connection, or the recorder never loaded"
-    );
-  } finally {
-    if (child.exitCode === null) child.kill();
   }
 });
 
@@ -257,98 +160,6 @@ test("packaged codetour creates a Tour with no MCP server running", () => {
     created_files.some(entry => /^\.tours\/\.log\/creations\/\d+-\d+-[0-9a-f]+\.json$/.test(entry)),
     created_files.join(", ")
   );
-});
-
-test("packaged creation and both readers preserve Project and neutral or critical Changes Tours", () => {
-  const workspace = path.join(shared.tmp, "generation playback");
-  fs.mkdirSync(workspace);
-  const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: workspace, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  git("init", "-q");
-  fs.writeFileSync(path.join(workspace, "code.ts"), "export const baseline = 1;\n");
-  git("add", "code.ts");
-  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
-  const baseRef = git("rev-parse", "HEAD");
-  fs.writeFileSync(path.join(workspace, "code.ts"), "export const delivered = 2;\n");
-  git("add", "code.ts");
-  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "feature");
-  let headRef = git("rev-parse", "HEAD");
-  const cases = [
-    { fileName: "project", command: "create-project-tour" },
-    { fileName: "neutral", command: "create-changes-tour", reviewMode: "neutral" },
-    {
-      fileName: "critical-no-spec", command: "create-changes-tour", reviewMode: "critical",
-      description: "Spec axis not evaluated: no spec source was found."
-    },
-    {
-      fileName: "critical-with-spec", command: "create-changes-tour", reviewMode: "critical",
-      description: "Spec source: docs/spec.md. No defect established."
-    }
-  ];
-  for (const scenario of cases) {
-    if (scenario.fileName === "critical-with-spec") {
-      fs.mkdirSync(path.join(workspace, "docs"));
-      fs.writeFileSync(path.join(workspace, "docs", "spec.md"), "# Requirement\n\nThe delivered constant is 2.\n");
-      git("add", "docs/spec.md");
-      git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "record docs/spec.md");
-      headRef = git("rev-parse", "HEAD");
-    }
-    const proposal = path.join(shared.tmp, `${scenario.fileName} proposal.json`);
-    fs.writeFileSync(proposal, JSON.stringify({
-      title: scenario.fileName,
-      fileName: scenario.fileName,
-      ...(scenario.reviewMode ? { baseRef, headRef, reviewMode: scenario.reviewMode } : {}),
-      ...(scenario.description ? { description: scenario.description } : {}),
-      steps: [{ title: "Introduction", file: "code.ts", line: 1, description: "The delivered constant is 2." }]
-    }));
-    // The creation is the CLI's work alone: no server is started, so the only
-    // thing the proposal meets is the packaged bundle.
-    const created = spawnPackagedSync(
-      [scenario.command, "--workspace", workspace, "--proposal", proposal],
-      { cwd: shared.tmp, env: restrictedEnv(), encoding: "utf8" }
-    );
-    assert.equal(created.status, 0, created.stderr);
-    assert.equal(created.stderr, "");
-    const result = JSON.parse(created.stdout);
-    assert.equal(result.ok, true, created.stdout);
-    assert.equal(result.kind, scenario.command === "create-project-tour" ? "project" : "changes");
-    scenario.headRef = headRef;
-  }
-  // Readers must resolve committed diff snapshots despite a later dirty edit.
-  fs.writeFileSync(path.join(workspace, "code.ts"), "export const dirty = 99;\n");
-  for (const scenario of cases) {
-    const tourPath = path.join(workspace, ".tours", `${scenario.fileName}.tour`);
-    const original = fs.readFileSync(tourPath, "utf8");
-    const tour = JSON.parse(original);
-    assert.equal("reviewMode" in tour, false);
-    const html = path.join(shared.tmp, `${scenario.fileName}.html`);
-    const result = spawnPackagedSync([scenario.fileName, "--renderer", "html"], {
-      cwd: workspace, env: { ...process.env, ...restrictedEnv(), CODETOUR_TEST_HTML_OUTPUT: html },
-      encoding: "utf8"
-    });
-    assert.equal(result.status, 0, result.stderr);
-    const rendered = fs.readFileSync(html, "utf8");
-    assert.match(rendered, /The delivered constant is 2/);
-    if (scenario.reviewMode) {
-      assert.equal(tour.ref, scenario.headRef);
-      assert.equal(tour.baseRef, baseRef);
-      assert.equal(tour.steps[0].display, "diff");
-      assert.match(rendered, /baseline = 1/);
-      assert.match(rendered, /delivered = 2/);
-      assert.doesNotMatch(rendered, /dirty = 99/);
-    }
-    if (process.platform === "darwin") {
-      const terminal = spawnSync("/usr/bin/python3", [path.join(root, "test/standalone-terminal-smoke.py"), shared.launcher, tourPath,
-        ...(scenario.reviewMode ? ["baseline", "delivered"] : [])], {
-        cwd: workspace, env: { ...process.env, ...restrictedEnv() }, encoding: "utf8", timeout: 30000
-      });
-      assert.equal(terminal.status, 0, terminal.stdout + "\n" + terminal.stderr);
-    }
-    assert.equal(fs.readFileSync(tourPath, "utf8"), original);
-  }
 });
 
 test("the artifact ships no MCP server and no declaration of one", () => {
