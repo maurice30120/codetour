@@ -31,7 +31,7 @@ using the portable Copilot MCP configuration format:
       "type": "stdio",
       "command": "node",
       "args": [
-        "/ABSOLUTE/PATH/TO/codetour/node_modules/tsx/dist/cli.mjs",
+        "/ABSOLUTE/PATH/TO/codetour/experiments/mcp-apps/node_modules/tsx/dist/cli.mjs",
         "/ABSOLUTE/PATH/TO/codetour/experiments/mcp-apps/main.ts",
         "--stdio"
       ],
