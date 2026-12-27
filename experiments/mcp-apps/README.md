@@ -26,9 +26,13 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
 
 - One `ui://codetour/reader` resource and one UI bundle across all Hosts. Never branch on VS Code, Web or Zed in UI code.
 - Host capabilities may differ: this is **identical UI code**, not a promise of identical permissions, docking or editor navigation.
-- The existing CodeTour Web reader is untouched in this spike. Future replacement must reuse this MCP App, not add another Web-only view.
+- The historical CodeTour Web reader and standalone HTML export have been deleted in this branch. Browser UI is hosted by a standard MCP Apps Host only; no Web-only CodeTour view remains.
 - The generic Web Host may require its own MCP client and authenticated transport. This does not justify a custom CodeTour renderer.
 - Agent conversations, editor navigation and diff opening remain separate backend/Host ports.
+
+## Browser via the official generic MCP Apps Host
+
+This uses the upstream `basic-host` example directly; the repository contains **no** custom CodeTour host or page for browsers. Do not copy its code into CodeTour.
 
 ## Local manual test (not yet verified by CI)
 
@@ -47,8 +51,8 @@ CODETOUR_WORKSPACE=/absolute/path/to/worktree npm run start -- --http
 
 The `build` script first builds the production description-renderer dependency, then the single-file UI bundle. The server still needs the root CodeTour dependencies installed. No build/run validation is claimed yet.
 
-The test server listens on **127.0.0.1:3001/mcp**. In the official
-`modelcontextprotocol/ext-apps/examples/basic-host` checkout, run
+The test server listens on **127.0.0.1:3001/mcp**. In an independent checkout of the official
+`modelcontextprotocol/ext-apps/examples/basic-host`, run
 `npm install && npm run start` and open http://localhost:8080. The host
 connects to `http://localhost:3001/mcp` by default. Call
 `show_codetour` to open the View.
@@ -64,7 +68,7 @@ Expected manual checks:
 5. The same View loads in a second MCP Apps-compliant host unchanged.
 
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
-**No manual Zed or basic-host run has yet been performed as part of this commit.**
+**No manual VS Code, Zed, or basic-host run has yet been performed as part of this commit.**
 
 ## Next gate: Zed
 
