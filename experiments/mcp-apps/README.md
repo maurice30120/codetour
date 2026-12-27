@@ -1,5 +1,7 @@
 # CodeTour MCP Apps spike — #457
 
+**Single-interface contract:** this MCP App bundle is the only graphical CodeTour UI to develop for VS Code, browser Hosts and future Zed support. There will be **no bespoke CodeTour Web frontend**; the Web case uses an unmodified, generic MCP Apps Host such as the official `basic-host`. A normal browser is not itself an MCP Apps Host.
+
 This is a **separate experiment** based on the ongoing Zed ACP port (#428, #446).
 It does **not** modify the ACP agent, launch Zed, implement a WebView in Zed,
 or claim Zed supports MCP Apps. No GPUI widget is introduced.
@@ -20,6 +22,14 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
 - The served UI is a single bundled HTML file, and no outbound connections are
   needed by its iframe.
 
+## Portable Host contract
+
+- One `ui://codetour/reader` resource and one UI bundle across all Hosts. Never branch on VS Code, Web or Zed in UI code.
+- Host capabilities may differ: this is **identical UI code**, not a promise of identical permissions, docking or editor navigation.
+- The existing CodeTour Web reader is untouched in this spike. Future replacement must reuse this MCP App, not add another Web-only view.
+- The generic Web Host may require its own MCP client and authenticated transport. This does not justify a custom CodeTour renderer.
+- Agent conversations, editor navigation and diff opening remain separate backend/Host ports.
+
 ## Local manual test (not yet verified by CI)
 
 Prerequisites: Node.js 20+, npm, a Git worktree with at least one Tour, and
@@ -34,6 +44,8 @@ npm install
 npm run build
 CODETOUR_WORKSPACE=/absolute/path/to/worktree npm run start -- --http
 ```
+
+The `build` script first builds the production description-renderer dependency, then the single-file UI bundle. The server still needs the root CodeTour dependencies installed. No build/run validation is claimed yet.
 
 The test server listens on **127.0.0.1:3001/mcp**. In the official
 `modelcontextprotocol/ext-apps/examples/basic-host` checkout, run
