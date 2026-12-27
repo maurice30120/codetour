@@ -9,7 +9,8 @@
     "build": "npm --prefix ../../packages/description-renderer run build && vite build",
     "start": "tsx main.ts",
     "start:stdio": "tsx main.ts --stdio",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:contract": "npm run build && node --test contract.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "2.2.0",
