@@ -63,6 +63,12 @@ Expected evidence:
 - Empty and stale selections are reported cleanly.
 - No dependence on VS Code UI APIs in `ui.ts` or `server.ts`.
 
+## Single UI, including browser Hosts
+
+The **same** `dist/mcp-app.html` is served to VS Code, `basic-host` in a browser and a future Zed MCP Apps Host. No separate CodeTour Web UI, React fork or host-specific renderer is planned. The browser requires a generic Host; it cannot run an MCP App protocol session alone. The goal is identical UI components and tools, **not** identical Host-provided capabilities.
+
+The existing CodeTour Web reader is not removed or modified by this spike. Its future replacement is a separate migration decision.
+
 ## Important limitations
 
 - MCP Apps in VS Code are supported **inline**, not a permanent CodeTour dock.
@@ -71,7 +77,7 @@ Expected evidence:
 - The CodeTour extension and Zed ACP port remain unchanged.
 - The harness can apply permissions and tool filters; `readOnlyHint` is
   an annotation, not a bypass of approval.
-- The project may need a follow-up dependency/build correction; this code has
+- A build/typecheck/runtime verification is still necessary; this code has
   **not** yet passed a local build or VS Code runtime test.
 
 ## Next gate
