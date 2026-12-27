@@ -17,7 +17,7 @@ Run these commands from the CodeTour checkout:
 npm install
 cd experiments/mcp-apps
 npm install
-npm run build
+npm run test:contract
 ```
 
 Open the root CodeTour repository or another Git workspace containing Tours in
