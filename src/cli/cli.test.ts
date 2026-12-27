@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, realpathSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -29,13 +29,9 @@ function fixture() {
   return { root, original };
 }
 
-function run(cwd: string, args: string[], output?: string, input?: string) {
+function run(cwd: string, args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], {
-    cwd, encoding: "utf8", input,
-    env: {
-      ...process.env,
-      ...(output ? { CODETOUR_TEST_HTML_OUTPUT: output } : {})
-    }
+    cwd, encoding: "utf8", env: process.env
   });
 }
 
@@ -161,7 +157,7 @@ test("the CLI help documents the terminal renderer as the default", () => {
   try {
     const result = run(root, ["--help"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /--renderer <type>\\s+open the Tour as terminal \\(default\\) or vscode/);
+    assert.match(result.stdout, /--renderer <type>\s+open the Tour as terminal \(default\) or vscode/);
     assert.doesNotMatch(result.stdout, /--no-open/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
