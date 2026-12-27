@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { spawnSync, spawn } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const packaging = require("../scripts/package-standalone.js");
 
@@ -49,11 +49,6 @@ function packagedLaunchSpec(args) {
 function spawnPackagedSync(args, options = {}) {
   const launch = packagedLaunchSpec(args);
   return spawnSync(launch.command, launch.args, { ...options, shell: launch.shell });
-}
-
-function spawnPackaged(args, options = {}) {
-  const launch = packagedLaunchSpec(args);
-  return spawn(launch.command, launch.args, { ...options, shell: launch.shell });
 }
 
 // One real artifact for the running host, shared by every test in this file.
