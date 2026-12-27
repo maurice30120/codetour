@@ -77,7 +77,7 @@ test("official MCP client can load the same UI and navigate a real Tour", { time
     assert.match(resource.contents[0]?.text ?? "", /CodeTour MCP App/);
 
     const first = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.equal(first.isError, undefined);
+    assert.notEqual(first.isError, true);
     const id = first.structuredContent?.selectedTourId;
     assert.equal(typeof id, "string");
     assert.equal(first.structuredContent?.step?.title, "Beginning");
@@ -85,7 +85,7 @@ test("official MCP client can load the same UI and navigate a real Tour", { time
     const second = await client.callTool({
       name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
     });
-    assert.equal(second.isError, undefined);
+    assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1);
     assert.equal(second.structuredContent?.step?.title, "Next");
     assert.equal(second.structuredContent?.step?.description, "Second description");
