@@ -60,7 +60,10 @@ function render(value: Reading) {
   error.textContent = "";
 }
 
-function readResult(result: { structuredContent?: unknown }) {
+function readResult(result: { structuredContent?: unknown; isError?: boolean }) {
+  if (result.isError) {
+    throw new Error("The CodeTour MCP tool returned an error.");
+  }
   const value = result.structuredContent;
   if (!value || typeof value !== "object" || !("tours" in value)) {
     throw new Error("The host did not provide CodeTour structuredContent");
