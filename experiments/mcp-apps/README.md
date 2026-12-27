@@ -54,9 +54,16 @@ The `build` script first builds the production description-renderer dependency, 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
 In an independent checkout of the official
-`modelcontextprotocol/ext-apps/examples/basic-host`, run
-`npm install && npm run start` and open http://localhost:8080. The host
-connects to `http://localhost:3001/mcp` by default. Call
+`modelcontextprotocol/ext-apps/examples/basic-host`, run:
+
+```bash
+npm install
+SERVERS='["http://127.0.0.1:3001/mcp"]' npm run start
+```
+
+Open http://localhost:8080. The explicit IPv4 loopback endpoint matches the
+CodeTour server bound to `127.0.0.1` (and avoids a localhost IPv6 mismatch).
+The host can also default to `http://localhost:3001/mcp`. Call
 `show_codetour` to open the View.
 
 Expected manual checks:
