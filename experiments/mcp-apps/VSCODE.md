@@ -67,7 +67,7 @@ Expected evidence:
 
 The **same** `dist/mcp-app.html` is served to VS Code, `basic-host` in a browser and a future Zed MCP Apps Host. No separate CodeTour Web UI, React fork or host-specific renderer is planned. The browser requires a generic Host; it cannot run an MCP App protocol session alone. The goal is identical UI components and tools, **not** identical Host-provided capabilities.
 
-The existing CodeTour Web reader is not removed or modified by this spike. Its future replacement is a separate migration decision.
+The old browser reader and its static HTML export are removed in this branch. No browser-only CodeTour interface is retained. Browser playback requires a generic MCP Apps Host.
 
 ## Important limitations
 
