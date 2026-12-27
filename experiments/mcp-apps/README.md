@@ -45,13 +45,15 @@ outside the root workspaces; dependencies are local to the experiment.
 npm install
 cd experiments/mcp-apps
 npm install
-npm run build
+npm run test:contract
 CODETOUR_WORKSPACE=/absolute/path/to/worktree npm run start -- --http
 ```
 
 The `build` script first builds the production description-renderer dependency, then the single-file UI bundle. The server still needs the root CodeTour dependencies installed. No build/run validation is claimed yet.
 
-The test server listens on **127.0.0.1:3001/mcp**. In an independent checkout of the official
+The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
+
+In an independent checkout of the official
 `modelcontextprotocol/ext-apps/examples/basic-host`, run
 `npm install && npm run start` and open http://localhost:8080. The host
 connects to `http://localhost:3001/mcp` by default. Call
@@ -68,7 +70,7 @@ Expected manual checks:
 5. The same View loads in a second MCP Apps-compliant host unchanged.
 
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
-**No manual VS Code, Zed, or basic-host run has yet been performed as part of this commit.**
+The automated contract test exercises the **official MCP Client SDK** but does not render a browser iframe. The official basic-host browser test remains a distinct required acceptance check. **No manual VS Code, Zed, or basic-host run has yet been performed as part of this commit.**
 
 ## Next gate: Zed
 
