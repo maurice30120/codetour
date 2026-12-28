@@ -250,6 +250,17 @@ function answer(reading: Awaited<ReturnType<typeof currentReading>>) {
 export function createCodeTourAppServer() {
   const server = new McpServer({ name: "CodeTour MCP App Spike", version: "0.1.0" });
 
+  // Ticket #463, spec #457 decision 4: experimental, DEFAULT-OFF fallback for
+  // Hosts that offer no direct (Entrypoint) opening — VS Code documents no
+  // Entrypoints support as of 2026-12-28 (see VSCODE.md). The explicit opt-in
+  // CODETOUR_EXPERIMENTAL_MODEL_OPENING=1 exposes ONLY show_codetour to the
+  // model; codetour_step stays app-only, so step navigation remains
+  // model-free. Any value other than exactly "1" keeps the default. Cost,
+  // documented in VSCODE.md: the model sees the tool in every session's tool
+  // list and may call it (LLM tokens, latency, model-mediated opening); this
+  // fallback does NOT validate model-free opening.
+  const modelOpening = process.env.CODETOUR_EXPERIMENTAL_MODEL_OPENING === "1";
+
   registerAppTool(server, "show_codetour", {
     title: "Show CodeTour",
     description: "Open the guided CodeTour reader for this workspace.",
@@ -258,11 +269,13 @@ export function createCodeTourAppServer() {
     _meta: {
       ui: {
         resourceUri: RESOURCE_URI,
-        // App-only (ticket #460, spec #457 decision 2): the model neither sees
-        // nor calls the opening tool. The reader opens on an explicit user
-        // action from the Host's own UI — globally (app list) or inside a
-        // thread — with no arguments; ACP never forces an opening.
-        visibility: ["app"],
+        // App-only by default (ticket #460, spec #457 decision 2): the model
+        // neither sees nor calls the opening tool. The reader opens on an
+        // explicit user action from the Host's own UI — globally (app list)
+        // or inside a thread — with no arguments; ACP never forces an
+        // opening. Only the explicit experimental opt-in above (ticket #463)
+        // adds "model" to this visibility.
+        visibility: modelOpening ? ["model", "app"] : ["app"],
         entrypoints: [{ type: "global" }, { type: "thread" }]
       }
     }
