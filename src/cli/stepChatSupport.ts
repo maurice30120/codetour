@@ -8,8 +8,9 @@ import {
   type StepChatContext
 } from "codetour-agent-management";
 import type { StepConversationGrounding } from "../agent/stepConversations";
-import type { FrozenTourRefs } from "../core/codeProvenance";
+import { comparisonProvenance, type FrozenTourRefs } from "../core/codeProvenance";
 import { comparisonPaths } from "../core/stepContextDiff";
+import type { ReviewComment, ReviewCommentTarget } from "../core/reviewComments";
 import { stepSourceCode } from "../core/stepContextWindow";
 import type { CodeTour, CodeTourStep } from "../store";
 import { resolveReadonlyStepContext, type ReadonlyStepContext } from "./stepContext";
@@ -180,5 +181,57 @@ export function buildStepQuestionGrounding(input: {
         : context;
     }
   };
+}
+
+/**
+ * The target of one review comment, spelled as the reading displays it: the
+ * workspace-relative path with its line or line range, and — for a diff Step —
+ * the comparison it annotates, named with the same shared spellings the Step
+ * Diff Link and the Code Provenance use (ADR 0048, ADR 0043).
+ */
+function spellReviewCommentTarget(target: ReviewCommentTarget): string {
+  let spelled = target.comparison
+    ? comparisonPaths(target.comparison)
+    : target.file ?? "this tour step";
+  if (target.line !== undefined) {
+    spelled += `:${target.line}`;
+    if (target.endLine !== undefined) spelled += `-${target.endLine}`;
+  }
+  if (target.comparison) {
+    spelled += ` (${comparisonProvenance(target.comparison.baseRef, target.comparison.ref)})`;
+  }
+  return spelled;
+}
+
+/**
+ * The demand an explicit review analysis sends (ticket #469): the selected
+ * comments, each with the target it annotates, oldest first, and the reader's
+ * own question last when there is one. The relevant context — the Step Context
+ * the session opened with — travels beside this demand through the shared
+ * grounding, not inside it, so the bytes the agent analyzes are the bytes the
+ * reading displays (ADR 0043). Every reading surface formats the demand
+ * through this one composition.
+ */
+export function buildReviewAnalysisDemand(input: {
+  comments: readonly ReviewComment[];
+  question?: string;
+}): string {
+  if (input.comments.length === 0) {
+    throw new Error("A review analysis needs at least one selected review comment.");
+  }
+  const lines = [
+    "Analyze the selected review comments on this tour step, in the step context this session opened with.",
+    "",
+    "Selected review comments, oldest first:",
+    ...input.comments.map(
+      (comment, index) =>
+        `${index + 1}. ${spellReviewCommentTarget(comment.target)} — ${comment.body.replace(/\n/g, "\n   ")}`
+    )
+  ];
+  const question = input.question?.trim();
+  if (question) {
+    lines.push("", `The reader asks: ${question}`);
+  }
+  return lines.join("\n");
 }
 

@@ -68,6 +68,15 @@
     #conversation .exchange-diagnostic { font-size: 12px; opacity: .8; }
     #conversationEmpty { font-size: 12px; margin: 0; opacity: .8; }
     #question { flex: 1; font: inherit; padding: 7px; color: inherit; background: var(--color-background-secondary, Canvas); border: 1px solid var(--color-border-primary, GrayText); border-radius: 6px; }
+    /* Ticket #469: the Step's review comments. Bodies render as text, never
+       interpolated HTML — a comment is untrusted too. */
+    #reviewSection h3 { font-size: 13px; margin: 0; opacity: .8; }
+    #reviewList { display: grid; gap: 6px; }
+    #reviewList .review-comment { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); }
+    #reviewList .review-comment span { overflow-wrap: anywhere; white-space: pre-wrap; }
+    #reviewList .review-target { font-size: 12px; opacity: .8; }
+    #reviewEmpty { font-size: 12px; margin: 0; opacity: .8; }
+    #reviewBody, #reviewQuestion { flex: 1; font: inherit; padding: 7px; color: inherit; background: var(--color-background-secondary, Canvas); border: 1px solid var(--color-border-primary, GrayText); border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -112,6 +121,22 @@
         <input id="question" type="text" placeholder="Ask about this step…" aria-label="Question about this step" />
         <button id="ask" type="button">Ask</button>
         <button id="stop" type="button" disabled>Stop</button>
+      </div>
+    </div>
+    <!-- Ticket #469: review comments on the displayed code or diff. Reading
+         and writing them is model-free; only the explicit analysis action
+         sends the checked comments, with the Step's context, to the agent. -->
+    <div id="reviewSection" hidden>
+      <h3>Review comments on this step</h3>
+      <div id="reviewList"></div>
+      <p id="reviewEmpty">No review comment on this step yet.</p>
+      <div class="controls">
+        <input id="reviewBody" type="text" placeholder="Annotate the displayed code or diff…" aria-label="Review comment on this step" />
+        <button id="reviewAdd" type="button">Annotate</button>
+      </div>
+      <div class="controls">
+        <input id="reviewQuestion" type="text" placeholder="Question for the analysis (optional)" aria-label="Question for the analysis" />
+        <button id="reviewAsk" type="button">Analyze selected</button>
       </div>
     </div>
     <p id="error" role="status"></p>

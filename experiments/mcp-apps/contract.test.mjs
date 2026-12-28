@@ -266,7 +266,7 @@ test("sentinel data stays out of the model-facing catalogue and the opening resu
     const graphical = tools.filter(t => t._meta?.ui?.resourceUri === "ui://codetour/reader");
     assert.deepEqual(
       graphical.map(tool => tool.name).sort(),
-      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"],
+      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
       "the sentinel observes the complete graphical catalogue, including all conversation tools"
     );
     for (const tool of graphical) {
@@ -1590,6 +1590,123 @@ test("explicit Tour Step questions ride the shared conversation engine on the sp
       assert.equal(closed.structuredContent?.closed, true);
       const refused = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
       assert.equal(refused.isError, true, "a closed identity is refused");
+    },
+    {
+      "src/first.ts": "export const first = 1;\n",
+      "src/second.ts": "export const second = 2;\n"
+    },
+    root => ({
+      CODETOUR_ACP_COMMAND: process.execPath,
+      CODETOUR_ACP_ARGS: fakeAgent + " " + path.join(root, "agent.log")
+    })
+  );
+});
+
+test("review comments ride the Core retention and the explicit analysis action on the spawned server (ticket #469)", { timeout: 90000 }, async () => {
+  // The machine names its one agent through the CODETOUR_ACP_* escape hatch,
+  // pointed at the deterministic fake ACP agent. Everything between the
+  // official client and that agent is the shipped path: the reading-session
+  // manager, the Core review-comment retention under the workspace's own Git
+  // directory, the conversation composition and the shared StepConversations
+  // engine. Reading and writing comments must start no agent; only the
+  // explicit analysis action sends the selected comments.
+  const fakeAgent = path.join(packageDir, "..", "..", "packages", "agent-management", "dist", "src", "fakeAcpAgent.js");
+  await withMcpAppServer(
+    { "sample.tour": twoStepTour },
+    async ({ client, root }) => {
+      const log = path.join(root, "agent.log");
+      const records = () => {
+        try {
+          return readFileSync(log, "utf8").split("\n").filter(line => line.trim()).map(line => JSON.parse(line));
+        } catch {
+          return [];
+        }
+      };
+      const prompts = () =>
+        records()
+          .filter(record => record.method === "session/prompt")
+          .map(record => record.params.prompt.map(block => block.text));
+
+      // The View's flow (#461 + #464): open, then fetch the reading.
+      const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+      assert.notEqual(opened.isError, true);
+      const sessionId = opened.structuredContent?.sessionId;
+      const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+      assert.notEqual(reading.isError, true);
+
+      // The bundled UI carries the surfaces the review comments render into.
+      const resource = await client.readResource({ uri: "ui://codetour/reader" });
+      const html = resource.contents[0]?.text ?? "";
+      for (const id of ["reviewSection", "reviewList", "reviewBody", "reviewAdd", "reviewAsk"]) {
+        assert.ok(html.includes(`id="${id}"`), "the bundle carries #" + id);
+      }
+
+      // Annotating is model-free and attaches to the displayed target.
+      const first = await client.callTool({
+        name: "codetour_review_comment",
+        arguments: { sessionId, body: "Name this constant better." }
+      });
+      assert.notEqual(first.isError, true);
+      assert.deepEqual(first.structuredContent?.comment?.target, {
+        tourId: reading.structuredContent?.selectedTourId,
+        stepIndex: 0,
+        file: "src/first.ts",
+        line: 1
+      });
+      const second = await client.callTool({
+        name: "codetour_review_comment",
+        arguments: { sessionId, body: "Should this be exported?", line: 1 }
+      });
+      assert.notEqual(second.isError, true);
+      assert.deepEqual(records(), [], "annotating starts no probe and no agent process");
+
+      // Listing is model-free too, and returns the Step's comments oldest first.
+      const listed = await client.callTool({ name: "codetour_review_comments", arguments: { sessionId } });
+      assert.notEqual(listed.isError, true);
+      assert.deepEqual(
+        (listed.structuredContent?.comments ?? []).map(c => c.body),
+        ["Name this constant better.", "Should this be exported?"]
+      );
+      assert.deepEqual(records(), [], "listing starts no probe and no agent process");
+
+      // The explicit action sends the selected comment and the Step Context,
+      // and nothing of the unselected one.
+      const asked = await client.callTool({
+        name: "codetour_review_ask",
+        arguments: { sessionId, commentIds: [first.structuredContent?.comment?.id], question: "Better name?" }
+      });
+      assert.notEqual(asked.isError, true);
+      const blocks = prompts();
+      assert.equal(blocks.length, 1, "one explicit action, one prompt");
+      assert.ok(blocks[0][0].includes("Description: First description"), `Expected the description in:\n${blocks[0][0]}`);
+      assert.ok(blocks[0][0].includes("export const first = 1;"), "the displayed code travels");
+      assert.ok(blocks[0][0].includes("Code provenance:"), `Expected the Code Provenance in:\n${blocks[0][0]}`);
+      assert.equal(
+        blocks[0][blocks[0].length - 1],
+        "Analyze the selected review comments on this tour step, in the step context this session opened with.\n" +
+          "\n" +
+          "Selected review comments, oldest first:\n" +
+          "1. src/first.ts:1 — Name this constant better.\n" +
+          "\n" +
+          "The reader asks: Better name?",
+        "the demand comes last, with the selected comment only"
+      );
+      assert.ok(!blocks[0].join("\n").includes("Should this be exported?"), "the unselected comment is never sent");
+
+      // Reopening the reader — a closed session and a fresh one on the same
+      // spawned server — rereads the retained comments from disk.
+      const closed = await client.callTool({ name: "codetour_close", arguments: { sessionId } });
+      assert.notEqual(closed.isError, true);
+      const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
+      const reopenedId = reopened.structuredContent?.sessionId;
+      assert.notEqual(reopenedId, sessionId, "a reopening starts a new reading session");
+      const reread = await client.callTool({ name: "codetour_review_comments", arguments: { sessionId: reopenedId } });
+      assert.notEqual(reread.isError, true);
+      assert.deepEqual(
+        (reread.structuredContent?.comments ?? []).map(c => c.body),
+        ["Name this constant better.", "Should this be exported?"],
+        "the reopened reader rereads the retained comments"
+      );
     },
     {
       "src/first.ts": "export const first = 1;\n",

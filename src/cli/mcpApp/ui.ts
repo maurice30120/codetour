@@ -48,6 +48,18 @@ type Conversation = {
   responding: boolean;
   capturedProvenance?: string;
 };
+/** One review comment retained by the Core (ticket #469). */
+type ReviewComment = {
+  id: string;
+  body: string;
+  target: {
+    tourId: string;
+    stepIndex: number;
+    file?: string;
+    line?: number;
+    endLine?: number;
+  };
+};
 type Reading = {
   /** The reading-session identity the server issued (ticket #464). */
   sessionId: string;
@@ -94,13 +106,24 @@ const conversationEmpty = element<HTMLParagraphElement>("conversationEmpty");
 const questionInput = element<HTMLInputElement>("question");
 const askButton = element<HTMLButtonElement>("ask");
 const stopButton = element<HTMLButtonElement>("stop");
+const reviewSection = element<HTMLDivElement>("reviewSection");
+const reviewList = element<HTMLDivElement>("reviewList");
+const reviewEmpty = element<HTMLParagraphElement>("reviewEmpty");
+const reviewBody = element<HTMLInputElement>("reviewBody");
+const reviewAdd = element<HTMLButtonElement>("reviewAdd");
+const reviewQuestion = element<HTMLInputElement>("reviewQuestion");
+const reviewAsk = element<HTMLButtonElement>("reviewAsk");
 const error = element<HTMLParagraphElement>("error");
 
 let reading: Reading | null = null;
 let sequence = 0;
+/** The review list's own guard, so a list fetch never invalidates a question. */
+let reviewSequence = 0;
 /** The session this view is associated with, and the newest revision painted. */
 let sessionId: string | null = null;
 let lastRevision = -1;
+/** The review comments the reader checked for the explicit analysis action. */
+const reviewChecked = new Set<string>();
 const app = new App({ name: "CodeTour MCP App", version: "0.1.0" });
 
 function fillSelect(select: HTMLSelectElement, items: { value: string; label: string }[], selected: string) {
@@ -265,6 +288,9 @@ function render(value: Reading) {
   // Ticket #465: the selected Step's conversation travels with the reading,
   // so a return to a visited Step finds its exchanges.
   renderConversation(value.conversation, value.step !== null);
+  // Ticket #469: the Step's review comments are fetched through their own
+  // app-only tool — reading them starts no agent.
+  void loadReview();
   error.textContent = "";
 }
 
@@ -437,6 +463,136 @@ async function stop() {
   }
 }
 
+/** The target of a review comment, spelled as the reading displays it. */
+function spellReviewTarget(comment: ReviewComment): string {
+  let spelled = comment.target.file ?? "this step";
+  if (comment.target.line !== undefined) {
+    spelled += ":" + comment.target.line;
+    if (comment.target.endLine !== undefined) spelled += "-" + comment.target.endLine;
+  }
+  return spelled;
+}
+
+/**
+ * Paints the displayed Step's review comments (ticket #469). Bodies render as
+ * text, never interpolated HTML. Every comment starts checked; the reader
+ * unchecks what the explicit analysis action should not send.
+ */
+function renderReview(comments: ReviewComment[], hasStep: boolean) {
+  reviewSection.hidden = !hasStep;
+  reviewAdd.disabled = !hasStep;
+  reviewAsk.disabled = !hasStep;
+  const ids = new Set(comments.map(comment => comment.id));
+  for (const comment of comments) reviewChecked.add(comment.id);
+  for (const id of [...reviewChecked]) {
+    if (!ids.has(id)) reviewChecked.delete(id);
+  }
+  reviewEmpty.hidden = comments.length > 0;
+  reviewList.replaceChildren(...comments.map(comment => {
+    const row = document.createElement("label");
+    row.className = "review-comment";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = reviewChecked.has(comment.id);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) reviewChecked.add(comment.id);
+      else reviewChecked.delete(comment.id);
+    });
+    const body = document.createElement("span");
+    body.textContent = comment.body;
+    const target = document.createElement("span");
+    target.className = "review-target";
+    target.textContent = spellReviewTarget(comment);
+    row.append(checkbox, body, target);
+    return row;
+  }));
+}
+
+/**
+ * Fetches the displayed Step's review comments (ticket #469). Model-free: the
+ * app-only list tool starts no agent. A list that settled against a session or
+ * selection the reader left is ignored; the guard is the review list's own, so
+ * a fetch never invalidates a question in flight.
+ */
+async function loadReview() {
+  if (!sessionId) return;
+  const current = ++reviewSequence;
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_review_comments",
+      arguments: { sessionId }
+    });
+    if (current !== reviewSequence) return;
+    if (result.isError) throw new Error("The CodeTour MCP tool returned an error.");
+    const value = result.structuredContent as
+      | { sessionId?: string; revision?: number; comments?: ReviewComment[] }
+      | undefined;
+    if (value?.sessionId !== sessionId || value.revision !== lastRevision) return;
+    renderReview(value.comments ?? [], reading?.step != null);
+  } catch (cause) {
+    if (current === reviewSequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+/**
+ * Annotates the displayed target (ticket #469). Model-free: the app-only
+ * create tool writes the Core retention and starts no agent.
+ */
+async function addReview() {
+  const body = reviewBody.value.trim();
+  if (!body || !sessionId) return;
+  const current = ++reviewSequence;
+  error.textContent = "";
+  reviewAdd.disabled = true;
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_review_comment",
+      arguments: { sessionId, body }
+    });
+    if (current !== reviewSequence) return;
+    if (result.isError) throw new Error("The CodeTour MCP tool returned an error.");
+    reviewBody.value = "";
+    await loadReview();
+  } catch (cause) {
+    if (current === reviewSequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    if (current === reviewSequence) reviewAdd.disabled = false;
+  }
+}
+
+/**
+ * The explicit analysis action (ticket #469): the one path that sends anything
+ * to an agent — the checked comments, with the Step Context the shared
+ * conversation composition grounds them in. Nothing is sent until the reader
+ * acts; the analysis lands in the Step's conversation, painted like a question.
+ */
+async function askReview() {
+  if (!sessionId) return;
+  const commentIds = [...reviewChecked];
+  if (commentIds.length === 0) return;
+  const question = reviewQuestion.value.trim();
+  const current = ++sequence;
+  error.textContent = "";
+  reviewAsk.disabled = true;
+  // An answer may now be in flight: offer the stop until the response says
+  // otherwise.
+  stopButton.disabled = false;
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_review_ask",
+      arguments: { sessionId, commentIds, ...(question ? { question } : {}) }
+    });
+    if (current !== sequence) return;
+    const value = conversationResult(result);
+    if (adoptConversation(value)) renderConversation(value.conversation, true);
+    reviewQuestion.value = "";
+  } catch (cause) {
+    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    if (current === sequence) reviewAsk.disabled = false;
+  }
+}
+
 tourSelect.addEventListener("change", () => void change(tourSelect.value, 0));
 stepSelect.addEventListener("change", () => void change(tourSelect.value, Number(stepSelect.value)));
 previous.addEventListener("click", () => {
@@ -449,6 +605,11 @@ askButton.addEventListener("click", () => void ask());
 stopButton.addEventListener("click", () => void stop());
 questionInput.addEventListener("keydown", event => {
   if (event.key === "Enter") void ask();
+});
+reviewAdd.addEventListener("click", () => void addReview());
+reviewAsk.addEventListener("click", () => void askReview());
+reviewBody.addEventListener("keydown", event => {
+  if (event.key === "Enter") void addReview();
 });
 
 // Register the tool result handler before connect so no Host delivery is

@@ -96,6 +96,10 @@ _Avoid_: Prototype, variant A
 A discussion with an agent about one Tour Step, grounded in its displayed code and explanation; each Tour Step has its own.
 _Avoid_: Tour chat, workspace chat
 
+**Review Comment**:
+A reader's annotation attached to the target a Tour Step displays — a code location or the comparison a diff Step shows — created and reread through the Core retention (`src/core/reviewComments.ts`) per Tour Workspace, under the workspace's own Git directory beside the Step Diff Link mirror, so it survives the reopening of the reader that wrote it and two workspaces never mix theirs. Reading and writing review comments is model-free; only the reader's explicit analysis action sends the selected comments, with the Step Context the Tour Step Conversation grounds them in, to the answering agent, and a failed or interrupted analysis never destroys the retained comments.
+_Avoid_: Note, remark, code comment
+
 **Step Context**:
 What a Tour Step Conversation's agent is given about its Tour Step when a session opens: the full description, the targeted code or diff with its Code Provenance, and the step's completed exchanges in order.
 _Avoid_: Prompt context, grounding
