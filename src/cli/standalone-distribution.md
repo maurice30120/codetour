@@ -79,10 +79,48 @@ exposes no generation tool and no write capability.
 
 The workspace the reader serves is the Git worktree of `CODETOUR_WORKSPACE`
 when set, and of the current directory otherwise. Nothing starts either server
-automatically and nothing registers them with an agent: a Host launches the
-command itself, and `--install` writes no MCP server declaration. See
-`experiments/mcp-apps/README.md` and `experiments/mcp-apps/VSCODE.md` for Host
-configuration examples.
+automatically and `--install` writes no MCP server declaration; a Host launches
+the command itself. The one explicit way to register them is `codetour host`
+(ticket #472, ADR 0054) — see below. See `experiments/mcp-apps/README.md` and
+`experiments/mcp-apps/VSCODE.md` for Host configuration examples.
+
+### Register a Host with `codetour host` (ticket #472, ADR 0054)
+
+The same launcher proposes the registrations a Host reads, displays the exact
+changes before any approval, and removes only what it can prove it owns:
+
+```sh
+codetour host list            # every proposal and its state, nothing written
+codetour host setup vscode    # propose the workspace .mcp.json MCP entry
+codetour host setup zed       # propose the user settings.json ACP entry
+codetour host setup all       # every supported proposal
+codetour host remove vscode   # delete only the entries this CLI owns
+codetour host remove all
+```
+
+`host setup` plans against the real configuration file without writing it,
+prints the file, the key path and the exact JSON entry, and asks one approval
+in an interactive terminal. Any answer but an explicit `y`/`yes` — including
+the end of input — refuses, and nothing is written; without a terminal the
+plan is still displayed but nothing can be approved. Supported proposals today:
+`vscode-mcp` (workspace-root `.mcp.json`, `mcpServers.codetourApp` launching
+`codetour mcp-app serve --stdio` with `CODETOUR_WORKSPACE` set to the current
+Git worktree) and `zed-acp` (user `settings.json`, `agent_servers.CodeTour`
+launching `codetour acp serve`; `CODETOUR_ZED_SETTINGS` relocates the file).
+Absent capabilities are reported and never written: VS Code has no documented
+external-ACP surface (ticket #463) and Zed MCP Apps is the gated ticket #473
+evaluation. A key that already holds a different entry is a conflict, reported
+with its content and left byte-identical; an unparseable (for example
+JSONC-with-comments) file blocks its proposal untouched. Re-running setup
+finds the entry already current and changes nothing.
+
+After an approval, each applied entry is launch-verified: the CLI spawns it
+exactly as the Host would read it and completes the MCP or ACP `initialize`
+handshake, requiring the `codetour` identity and a clean exit when the channel
+closes. `host remove` deletes only an entry that still deep-equals what this
+CLI would write today — same recorded launcher, same workspace — and preserves
+and reports user modifications, other installations' entries and every
+third-party setting; a file the removal empties is deleted with its entry.
 
 ### Create Tours with the packaged launcher
 
@@ -108,7 +146,7 @@ nothing and `2` for a usage or IO failure. The
 validation.
 
 The retired `mcp` token is now an ordinary word: a Tour titled `mcp` opens like
-any other title. `acp` and `mcp-app` are reserved command tokens — a Tour with
+any other title. `acp`, `mcp-app` and `host` are reserved command tokens — a Tour with
 one of those titles reaches the reader through the numbered prompt or
 `--internal-tour-id`, never by name. No generation MCP server ships with this
 artifact (ADR 0038): the only server is the reading-only MCP App reader behind

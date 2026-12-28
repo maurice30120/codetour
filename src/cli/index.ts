@@ -12,6 +12,9 @@ import { runAcpServe } from "./acp/serve";
 import { runMcpAppServeCommand } from "./mcpApp/serve";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
+import {
+  printHostPlans, printHostRemoval, runHostList, runHostRemove, runHostSetup
+} from "./hostConfiguration";
 import { installerManagedDirectory, removeInstallerInstallation } from "./installation";
 import { runTerminalTour } from "./terminal";
 import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
@@ -159,6 +162,42 @@ function buildProgram(): Command {
     .allowExcessArguments(false)
     .action(async (options: { stdio?: boolean; http?: boolean; port?: string }) => {
       process.exitCode = await runMcpAppServeCommand(options);
+    });
+  // Host registration proposals (ticket #472): the registrations a Host reads
+  // — the MCP Apps reader for VS Code, the ACP agent for Zed — proposed from
+  // the CLI with the exact changes displayed before approval, and removable.
+  // `host` joins `acp` and `mcp-app` as a reserved token: a Tour whose title
+  // is `host` reaches the reader through the numbered prompt or
+  // --internal-tour-id, never by name. Nothing is registered automatically:
+  // only an explicit `host setup` writes, and only after an approval.
+  const hostCommand = command
+    .command("host")
+    .description("propose, list and remove the CodeTour registrations a Host reads");
+  hostCommand
+    .command("list")
+    .description("report every host registration proposal and its state")
+    .action(async () => {
+      const { plans, errors } = await runHostList();
+      printHostPlans(line => console.log(line), "Host registrations:", plans);
+      for (const error of errors) console.error("CodeTour: " + error);
+      process.exitCode = errors.length ? 1 : 0;
+    });
+  hostCommand
+    .command("setup <host>")
+    .description("display the exact registration changes for a Host (vscode, zed or all) and apply them on approval")
+    .action(async (hostId: string) => {
+      const report = await runHostSetup(hostId, terminalSelectionSession());
+      for (const error of report.errors) console.error("CodeTour: " + error);
+      process.exitCode = report.exitCode;
+    });
+  hostCommand
+    .command("remove <host>")
+    .description("remove only the registration entries this CLI manages (vscode, zed or all)")
+    .action(async (hostId: string) => {
+      const report = await runHostRemove(hostId);
+      printHostRemoval(line => console.log(line), hostId, report);
+      for (const error of report.errors) console.error("CodeTour: " + error);
+      process.exitCode = report.exitCode;
     });
   return command;
 }
