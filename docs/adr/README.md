@@ -60,6 +60,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0052 | — | [Record the end-to-end verification of the corrected Zed path](0052-record-the-end-to-end-verification-of-the-corrected-zed-path.md) |
 | 0053 | — | [Name the one thread a reading lives in, and state each return to a Step](0053-name-the-one-thread-a-reading-lives-in-and-state-each-return.md) |
 | 0054 | — | [Propose Host registrations with displayed changes, and remove only what the CLI owns](0054-propose-host-registrations-with-displayed-changes-and-remove-only-what-the-cli-owns.md) |
+| 0055 | — | [Record the Zed MCP Apps host evaluation: NO-GO for the bundle, façade path unchanged](0055-record-the-zed-mcp-apps-host-evaluation.md) |
 
 **Cross-branch numbering and retirement note.** `integration/428-poc-zed` still has a live 0051 and uses 0052 and 0053 for different records; this branch retired 0051 and uses 0052 and 0053. At the merge, keep this branch's retirement of 0051 — the target's record is superseded and its references must be updated — and renumber this branch's 0052 to 0054 and its 0053 to 0055 in one explicit `docs(adr)` commit containing the file renames and every docs, src and test reference update. Until that merge the sibling branches keep their own numbers under this explicit plan; neither side may silently keep a duplicate or competing 0051 decision.
 
