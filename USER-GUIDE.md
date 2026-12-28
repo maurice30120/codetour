@@ -473,8 +473,12 @@ codetour acp serve
 `mcp-app serve` requires exactly one explicit transport; the HTTP transport
 binds `127.0.0.1` only and there is no public-server option. The reader server
 is reading-only (ADR 0038 exception): the `ui://codetour/reader` resource, the
-`show_codetour` opening tool and the app-only `codetour_step` selection tool —
-no generation tool, no write capability. The workspace is the Git worktree of
+app-only `show_codetour` opening tool (global and thread Entrypoints, with an
+explicit default-off model-opening opt-in) and the app-only `codetour_step`
+selection tool — no generation tool, no write capability. The reading surface
+covers Tour and Step selection, rich sanitized Markdown descriptions with
+images and Mermaid diagrams, and the shared Step Context code windows, diffs
+and Code Provenance. The workspace is the Git worktree of
 `CODETOUR_WORKSPACE` when set, and of the current directory otherwise. Nothing
 starts either server automatically and `--install` writes no MCP server
 declaration; a Host launches the command itself. The single-file UI ships as

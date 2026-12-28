@@ -27,8 +27,14 @@
     select { width: 100%; }
     button:not([disabled]) { cursor: pointer; }
     button:disabled { opacity: .4; }
+    [hidden] { display: none !important; }
     .controls { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
     #position, #target { font-size: 12px; opacity: .8; overflow-wrap: anywhere; }
+    #provenance { font-size: 12px; opacity: .8; }
+    #note, #openLimit, #diffLinkLimit { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+    #code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font-family: ui-monospace, monospace; font-size: 12px; }
+    #codeLabel { font-size: 12px; margin: 0; opacity: .8; overflow-wrap: anywhere; }
+    #diffLinkLabel, #diffLinkCommand { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
     #description { overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font: inherit; }
     /* Ticket #466: the description arrives as sanitized HTML from the shared
        ADR 0007 pipeline; these rules only present it. */
@@ -64,8 +70,27 @@
       <button id="next" type="button">Next →</button>
     </div>
     <h2 id="title"></h2>
-    <div id="target"></div>
+    <div id="provenance"></div>
+    <div class="controls">
+      <div id="target"></div>
+      <button id="openTarget" type="button" hidden>Open in editor</button>
+    </div>
+    <p id="note"></p>
+    <p id="openLimit"></p>
     <div id="description"></div>
+    <div id="codeSection" hidden>
+      <h3 id="codeLabel"></h3>
+      <pre id="code"></pre>
+    </div>
+    <div id="diffLinkSection" hidden>
+      <p id="diffLinkLabel"></p>
+      <div class="controls">
+        <button id="openArrival" type="button">Open arrival side</button>
+        <button id="openBase" type="button">Open base side</button>
+      </div>
+      <p id="diffLinkCommand"></p>
+      <p id="diffLinkLimit"></p>
+    </div>
     <p id="error" role="status"></p>
   </main>
   <!-- Ticket #467: cloned around each drawn Mermaid diagram by the view; the

@@ -281,6 +281,10 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     const id = first.structuredContent?.selectedTourId;
     assert.equal(typeof id, "string");
     assert.equal(first.structuredContent?.step?.title, "Beginning");
+    // Ticket #468 ships in the archive too: the step carries the shared Step
+    // Context resolution and the Code Provenance of the displayed version.
+    assert.equal(first.structuredContent?.step?.code?.kind, "code");
+    assert.equal(typeof first.structuredContent?.step?.provenance, "string");
 
     const second = await client.callTool({
       name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }

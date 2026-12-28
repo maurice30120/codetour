@@ -70,9 +70,12 @@ the `PORT` environment variable). The HTTP transport binds the IPv4 loopback
 interface only; there is no public-server option. The server is reading-only
 (ADR 0038 exception): it serves the `ui://codetour/reader` resource — the
 single-file UI that ships as `dist/mcp-app.html` next to the CLI bundle — the
-model-visible `show_codetour` opening tool and the app-only, read-only
-`codetour_step` selection tool, reusing the production discovery, title and
-description code. It exposes no generation tool and no write capability.
+app-only `show_codetour` opening tool (global and thread Entrypoints; the
+explicit default-off `CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` opt-in exposes
+only it to the model, ticket #463) and the app-only, read-only `codetour_step`
+selection tool, reusing the production discovery, title, description, Step
+Context code/diff and Code Provenance code (tickets #460/#466/#467/#468). It
+exposes no generation tool and no write capability.
 
 The workspace the reader serves is the Git worktree of `CODETOUR_WORKSPACE`
 when set, and of the current directory otherwise. Nothing starts either server

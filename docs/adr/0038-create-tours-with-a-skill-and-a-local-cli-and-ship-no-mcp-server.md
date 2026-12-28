@@ -7,7 +7,9 @@
 > app-only, read-only `codetour_step` selection tool, reusing the production
 > discovery, title and description code. This is a deliberate, bounded
 > exception to "ship no MCP server": it covers **reading only** — Tour
-> discovery, titles, step selection and descriptions. **Generation is
+> discovery, titles, step selection, descriptions, and since ticket #468 the
+> shared Step Context code windows, diffs, Code Provenance and Step Diff Link
+> facts. **Generation is
 > unchanged and stays out of MCP**: Tours are still created exclusively by the
 > shipped skill and the local `codetour create-project-tour` /
 > `create-changes-tour` commands; no generation tool, prompt or `codetour mcp`

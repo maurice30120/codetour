@@ -66,7 +66,13 @@ function envWith(workspaceRoot: string): Record<string, string> {
 interface ReadingShape {
   selectedTourId?: string;
   selectedIndex?: number;
-  step?: { title?: string; description?: string; descriptionHtml?: string } | null;
+  step?: {
+    title?: string;
+    description?: string;
+    descriptionHtml?: string;
+    provenance?: string;
+    code?: { kind?: string };
+  } | null;
 }
 
 function readingOf(result: { structuredContent?: unknown }): ReadingShape {
@@ -223,6 +229,11 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       const opened = readingOf(first);
       assert.equal(typeof opened.selectedTourId, "string");
       assert.equal(opened.step?.title, "Beginning");
+      // Ticket #468 ships in the bundle too: the step carries the shared Step
+      // Context resolution and the Code Provenance of the displayed version.
+      assert.equal(opened.step?.code?.kind, "code");
+      assert.equal(typeof opened.step?.provenance, "string");
+      assert.ok((opened.step?.provenance ?? "").length > 0);
 
       const second = await client.callTool({
         name: "codetour_step",
@@ -248,6 +259,33 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       assert.equal(afterMissing.selectedIndex, 1);
 
       assert.equal(diagnostics(), "", "a healthy stdio session writes no diagnostic");
+    } finally {
+      await client.close().catch(() => {});
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+test("the experimental model-opening opt-in is default-off in the shipped bundle (ticket #463)",
+  { timeout: 60_000 }, async () => {
+    const root = workspace();
+    // The explicit opt-in exposes ONLY show_codetour to the model;
+    // codetour_step stays app-only, so step navigation remains model-free.
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cli, "mcp-app", "serve", "--stdio"],
+      env: { ...envWith(root), CODETOUR_EXPERIMENTAL_MODEL_OPENING: "1" },
+      stderr: "pipe",
+      cwd: root
+    });
+    const client = new Client({ name: "codetour-mcp-app-optin-test", version: "0.1.0" });
+    try {
+      await client.connect(transport);
+      const tools = (await client.listTools()).tools;
+      const opening = tools.find(tool => tool.name === "show_codetour");
+      const selection = tools.find(tool => tool.name === "codetour_step");
+      assert.deepEqual(uiOf(opening)?.visibility, ["model", "app"]);
+      assert.deepEqual(uiOf(selection)?.visibility, ["app"]);
+      assert.deepEqual(uiOf(opening)?.entrypoints, [{ type: "global" }, { type: "thread" }]);
     } finally {
       await client.close().catch(() => {});
       rmSync(root, { recursive: true, force: true });
