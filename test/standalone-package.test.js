@@ -260,10 +260,12 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     const tools = (await client.listTools()).tools;
     // Ticket #461 added the View's own app-only data tool (codetour_reading);
     // ticket #465 added the app-only conversation tools; ticket #469 added the
-    // app-only review comment tools.
+    // app-only review comment tools; the spec #457 follow-up added the
+    // app-only agent picker (codetour_agent).
     assert.deepEqual(
       tools.map(tool => tool.name).sort(),
       [
+        "codetour_agent",
         "codetour_ask",
         "codetour_close",
         "codetour_reading",

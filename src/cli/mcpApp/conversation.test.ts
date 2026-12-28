@@ -46,6 +46,19 @@ function fakeProfile(log: string, behavior?: string): AgentProfile {
   };
 }
 
+/** A named fake ACP profile with its own journal: two of them make a catalogue. */
+function namedFakeProfile(name: string, rank: number, log: string, behavior?: string): AgentProfile {
+  return {
+    name,
+    rank,
+    entry: cwd => ({
+      command: process.execPath,
+      args: behavior ? [fakeAgent, log, behavior] : [fakeAgent, log],
+      cwd
+    })
+  };
+}
+
 /** A profile whose journal lives inside the workspace it answers for. */
 function workspaceJournalProfile(behavior?: string): AgentProfile {
   return {
@@ -178,6 +191,37 @@ function readingShapeOf(result: { structuredContent?: unknown }): ReadingShape {
   return (result.structuredContent ?? {}) as ReadingShape;
 }
 
+/** One Agent Profile as the picker's tool result carries it. */
+interface AgentProfileShape {
+  name?: string;
+  state?: string;
+  detail?: string;
+  selected?: boolean;
+  selectable?: boolean;
+  signIn?: boolean;
+}
+
+/** The catalogue state the agent picker paints. */
+interface AgentCatalogueShape {
+  agents?: AgentProfileShape[];
+  settled?: boolean;
+  unavailable?: boolean;
+}
+
+/** The agent picker's tool result, as the View reads it. */
+interface AgentShape {
+  sessionId?: string;
+  revision?: number;
+  agents?: AgentCatalogueShape;
+  requested?: string;
+  changed?: boolean;
+  conversation?: ConversationShape;
+}
+
+function agentShapeOf(result: { structuredContent?: unknown }): AgentShape {
+  return (result.structuredContent ?? {}) as AgentShape;
+}
+
 /** One reading of a workspace: what a test opens, asks, navigates and closes. */
 interface McpReading {
   root: string;
@@ -195,6 +239,8 @@ interface McpReading {
   selectStep(stepIndex: number): Promise<ReadingShape>;
   /** Stops the answer in flight, as the View's Stop action does. */
   stop(): Promise<AskShape>;
+  /** Opens the agent picker (no name) or chooses the named agent, as the View's selector does. */
+  agent(name?: string): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: AgentShape }>;
   /** Closes the reading session, as the View's teardown does. */
   close(): Promise<{ closed?: boolean }>;
   cleanup(): Promise<void>;
@@ -211,6 +257,10 @@ async function reading(
     root?: string;
     manager?: ReadingSessionManager;
     profile?: AgentProfile;
+    /** A whole catalogue, when a test needs more than one Agent Profile. */
+    profiles?: readonly AgentProfile[];
+    /** The extra agent journals a custom catalogue writes, awaited at cleanup. */
+    journals?: readonly string[];
   } = {}
 ): Promise<McpReading> {
   const root = options.root ?? fixture();
@@ -218,7 +268,7 @@ async function reading(
   const log = path.join(agentHome, "agent.log");
   const manager = options.manager ?? new ReadingSessionManager();
   const conversation = createMcpAppConversation({
-    profiles: [options.profile ?? fakeProfile(log, options.behavior)]
+    profiles: options.profiles ?? [options.profile ?? fakeProfile(log, options.behavior)]
   });
   const previousWorkspace = process.env.CODETOUR_WORKSPACE;
   process.env.CODETOUR_WORKSPACE = root;
@@ -273,6 +323,13 @@ async function reading(
       assert.notEqual(result.isError, true);
       return askShapeOf(result);
     },
+    agent: async (name?: string) => {
+      const result = await client.callTool({
+        name: "codetour_agent",
+        arguments: { sessionId, ...(name !== undefined ? { name } : {}) }
+      });
+      return { result, shape: agentShapeOf(result) };
+    },
     close: async () => {
       const result = await client.callTool({ name: "codetour_close", arguments: { sessionId } });
       assert.notEqual(result.isError, true);
@@ -286,8 +343,9 @@ async function reading(
       } else {
         process.env.CODETOUR_WORKSPACE = previousWorkspace;
       }
+      const journals = [log, ...(options.journals ?? [])];
       await waitUntil(
-        () => !launches(log).some(pid => processAlive(pid)),
+        () => !journals.some(journal => launches(journal).some(pid => processAlive(pid))),
         "ending the reading left its agent process behind"
       );
       rmSync(root, { recursive: true, force: true });
@@ -798,6 +856,312 @@ test("two workspaces with identical Tour ids keep their conversations apart", { 
     );
     rmSync(rootA, { recursive: true, force: true });
     rmSync(rootB, { recursive: true, force: true });
+  }
+});
+
+test("the agent picker is app-only, demands an explicit reading session, and opens only on an explicit action", { timeout: 60_000 }, async () => {
+  // Two fake ACP profiles and one catalogue entry whose executable is absent
+  // here: the picker lists what the catalogue really holds, nothing hardcoded.
+  const journals = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-catalogue-"));
+  const logA = path.join(journals, "agent-a.log");
+  const logB = path.join(journals, "agent-b.log");
+  const session = await reading({
+    profiles: [
+      namedFakeProfile("FakeA", 0, logA),
+      namedFakeProfile("FakeB", 1, logB),
+      {
+        name: "Ghost",
+        rank: 2,
+        entry: cwd => ({ command: "codetour-no-such-agent-457", args: [], cwd })
+      }
+    ],
+    journals: [logA, logB]
+  });
+  try {
+    // Discovered, app-only like every reading tool (#461), no Entrypoint.
+    const tools = (await session.client.listTools()).tools;
+    const picker = tools.find(candidate => candidate.name === "codetour_agent");
+    assert.ok(picker, "codetour_agent is discovered");
+    const ui = uiMetaOf(picker);
+    assert.deepEqual(ui.visibility, ["app"], "the agent picker stays app-only");
+    assert.equal(ui.resourceUri, "ui://codetour/reader");
+    assert.equal(ui.entrypoints, undefined, "the agent picker declares no Entrypoint");
+
+    // Association is explicit (#464): no identity is never guessed.
+    const noIdentity = await session.client.callTool({ name: "codetour_agent", arguments: {} });
+    assert.equal(noIdentity.isError, true, "a picker call without a session identity is refused");
+    assert.match(JSON.stringify(noIdentity), /explicit reading session/i);
+    const unknown = await session.client.callTool({
+      name: "codetour_agent",
+      arguments: { sessionId: "file:///never-opened" }
+    });
+    assert.equal(unknown.isError, true, "an identity the server does not hold is refused");
+
+    // The refusals started nothing.
+    assert.deepEqual(recordsOf(logA), [], "a refused picker call starts no agent process");
+    assert.deepEqual(recordsOf(logB), [], "a refused picker call starts no agent process");
+
+    // Reading and navigation stay model-free: they never open the picker.
+    await session.reading();
+    await session.selectStep(1);
+    await session.selectStep(0);
+    assert.deepEqual(recordsOf(logA), [], "reading and navigation start no probe and no agent");
+    assert.deepEqual(recordsOf(logB), [], "reading and navigation start no probe and no agent");
+
+    // The explicit picker opening is what settles the catalogue: the profiles
+    // still unverified are probed once, as opening any selector asks (ADR 0033).
+    const { result, shape } = await session.agent();
+    assert.notEqual(result.isError, true);
+    assert.equal(shape.sessionId, session.sessionId);
+    const agents = shape.agents?.agents ?? [];
+    assert.deepEqual(
+      agents.map(agent => agent.name),
+      ["FakeA", "FakeB", "Ghost"],
+      "the picker lists every catalogue profile in rank order"
+    );
+    const [a, b, ghost] = agents;
+    assert.equal(a?.state, "available");
+    assert.equal(a?.selected, true, "the automatic selection picked the first available profile");
+    assert.equal(b?.state, "available", "opening the selector probed the profiles still unverified");
+    assert.equal(b?.selected, false);
+    assert.equal(ghost?.state, "not-installed", "an absent executable is reported, not hidden");
+    assert.equal(ghost?.selectable, false, "a profile that is not installed cannot be picked");
+    assert.equal(shape.agents?.settled, true, "the returned catalogue is settled");
+    assert.equal(shape.agents?.unavailable, false);
+  } finally {
+    await session.cleanup();
+    rmSync(journals, { recursive: true, force: true });
+  }
+});
+
+/** The text fallback of a tool result, for clients without MCP Apps. */
+function textOf(result: { content?: unknown }): string {
+  const blocks = (result.content ?? []) as Array<{ type?: string; text?: string }>;
+  return blocks.find(block => block.type === "text")?.text ?? "";
+}
+
+test("choosing another agent releases the old process, and the next question opens on the chosen agent with the Step Context and the completed history exactly once", { timeout: 60_000 }, async () => {
+  const journals = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-choice-"));
+  const logA = path.join(journals, "agent-a.log");
+  const logB = path.join(journals, "agent-b.log");
+  const session = await reading({
+    profiles: [
+      namedFakeProfile("FakeA", 0, logA),
+      namedFakeProfile("FakeB", 1, logB),
+      {
+        name: "Ghost",
+        rank: 2,
+        entry: cwd => ({ command: "codetour-no-such-agent-457", args: [], cwd })
+      }
+    ],
+    journals: [logA, logB]
+  });
+  try {
+    // The explicit picker opening settles the catalogue; FakeA answers by rank.
+    const opened = await session.agent();
+    assert.notEqual(opened.result.isError, true);
+    assert.equal(opened.shape.agents?.agents?.find(agent => agent.selected)?.name, "FakeA");
+
+    // FakeA answers the first question; its conversation process stays up.
+    const first = await session.ask("Why does it read line 70?");
+    assert.notEqual(first.result.isError, true);
+    assert.equal(first.shape.conversation?.exchanges?.[0]?.answer, "Tour answer, part two.");
+    const launchesA = launches(logA);
+    assert.equal(launchesA.length, 2, "the probe and the conversation launched on FakeA");
+    const conversationA = launchesA[1];
+    assert.ok(processAlive(conversationA), "FakeA's conversation agent remains active");
+
+    // A profile that is not installed is refused honestly, and changes nothing.
+    const ghost = await session.agent("Ghost");
+    assert.notEqual(ghost.result.isError, true);
+    assert.equal(ghost.shape.changed, false, "a not-installed profile is not chosen");
+    assert.equal(ghost.shape.requested, "Ghost");
+    assert.match(textOf(ghost.result), /not installed/i);
+    assert.equal(ghost.shape.agents?.agents?.find(agent => agent.selected)?.name, "FakeA", "the selection did not move");
+    assert.ok(processAlive(conversationA), "a refused choice releases nothing");
+
+    // An unknown name is refused honestly, and changes nothing either.
+    const nobody = await session.agent("Nobody");
+    assert.notEqual(nobody.result.isError, true);
+    assert.equal(nobody.shape.changed, false, "an unknown profile is not chosen");
+    assert.match(textOf(nobody.result), /no agent profile named/i);
+    assert.equal(nobody.shape.agents?.agents?.find(agent => agent.selected)?.name, "FakeA");
+    assert.ok(processAlive(conversationA), "a refused choice releases nothing");
+
+    // The reader chooses FakeB: the choice takes effect and is reported as such.
+    const chosen = await session.agent("FakeB");
+    assert.notEqual(chosen.result.isError, true);
+    assert.equal(chosen.shape.changed, true, "the choice moved the selection");
+    assert.equal(chosen.shape.requested, "FakeB");
+    assert.match(textOf(chosen.result), /answers from now on/i);
+    const agents = chosen.shape.agents?.agents ?? [];
+    assert.equal(agents.find(agent => agent.name === "FakeB")?.selected, true, "FakeB is selected");
+    assert.equal(agents.find(agent => agent.name === "FakeA")?.selected, false, "FakeA is no longer selected");
+    // The response carries the honest state and the Step's conversation view.
+    assert.equal(chosen.shape.conversation?.exchanges?.length, 1, "the history stays with the Step");
+    assert.equal(chosen.shape.conversation?.exchanges?.[0]?.question, "Why does it read line 70?");
+
+    // The old agent's process dies with the choice (ADR 0042).
+    await waitUntil(() => !processAlive(conversationA), "the old agent's process outlived the choice");
+
+    // The next question opens on FakeB with the Step Context and the completed
+    // history — exactly once — and the question last.
+    const second = await session.ask("What answers after the change?");
+    assert.notEqual(second.result.isError, true);
+    assert.equal(second.shape.conversation?.exchanges?.[1]?.answer, "Tour answer, part two.");
+    const promptsB = promptBlocksOf(logB);
+    assert.equal(promptsB.length, 1, "one question reached FakeB");
+    const opening = promptsB[0];
+    assert.ok(opening[0].includes("Description: " + DESCRIPTION), `Expected the Step's description in:\n${opening[0]}`);
+    assert.ok(opening[0].includes("File: src/pipeline.ts"), `Expected the Step's file in:\n${opening[0]}`);
+    assert.ok(opening[0].includes("Code provenance:"), `Expected the Code Provenance in:\n${opening[0]}`);
+    const historyBlocks = opening.filter(block => block.includes("Previous exchanges of this tour step conversation, oldest first:"));
+    assert.equal(historyBlocks.length, 1, "the completed history travels exactly once");
+    assert.ok(opening.some(block => block.includes("Reader: Why does it read line 70?")), "the earlier question travels back");
+    assert.ok(opening.some(block => block.includes("Agent: Tour answer, part two.")), "with the answer it was given");
+    assert.equal(opening[opening.length - 1], "What answers after the change?", "the question comes last");
+    // The question never reached FakeA again.
+    assert.equal(promptBlocksOf(logA).length, 1, "the old agent was not asked again");
+
+    // The follow-up on FakeB sends only the question, on the same session:
+    // the context and history are not replayed a second time (ADR 0042).
+    await session.ask("And after that?");
+    const allB = promptBlocksOf(logB);
+    assert.equal(allB.length, 2);
+    assert.deepEqual(allB[1], ["And after that?"], "a follow-up sends the question and nothing else");
+    const sessionIdsB = promptSessionIds(logB);
+    assert.equal(sessionIdsB[0], sessionIdsB[1], "the same technical session answers both");
+  } finally {
+    await session.cleanup();
+    rmSync(journals, { recursive: true, force: true });
+  }
+});
+
+test("a choice during an answer is refused honestly, and the interrupted exchange stays out of the history the chosen agent receives", { timeout: 60_000 }, async () => {
+  // FakeA's first prompt streams one fragment and then stays in flight, so the
+  // choice can be attempted while an answer streams.
+  const journals = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-busy-"));
+  const logA = path.join(journals, "agent-a.log");
+  const logB = path.join(journals, "agent-b.log");
+  const session = await reading({
+    profiles: [namedFakeProfile("FakeA", 0, logA, "slow-once"), namedFakeProfile("FakeB", 1, logB)],
+    journals: [logA, logB]
+  });
+  try {
+    const opened = await session.agent();
+    assert.notEqual(opened.result.isError, true);
+
+    // FakeA's answer is in flight: one fragment streamed, then it waits.
+    const asking = session.ask("First question while slow?");
+    await waitUntil(() => chunksOf(logA).includes("Working"), "the fragment never streamed");
+    const conversationA = launches(logA)[1];
+    assert.ok(conversationA !== undefined && processAlive(conversationA), "FakeA's agent is answering");
+
+    // The choice is refused honestly: the engine's one flow guard owns it, and
+    // nothing is released underneath the streaming answer.
+    const busy = await session.agent("FakeB");
+    assert.notEqual(busy.result.isError, true);
+    assert.equal(busy.shape.changed, false, "a choice during an answer is not applied");
+    assert.match(textOf(busy.result), /answer is in progress/i);
+    assert.equal(busy.shape.agents?.agents?.find(agent => agent.selected)?.name, "FakeA", "the selection did not move");
+    assert.ok(processAlive(conversationA), "the refused choice released nothing");
+    assert.equal(promptBlocksOf(logB).length, 0, "the chosen agent was never asked");
+
+    // The reader stops the answer: the exchange is interrupted and released.
+    const stopped = await session.stop();
+    assert.equal(stopped.conversation?.exchanges?.[0]?.interrupted, true);
+    await waitUntil(() => !processAlive(conversationA), "the stopped answer kept its agent process");
+    const settled = await asking;
+    assert.equal(settled.shape.conversation?.exchanges?.[0]?.interrupted, true, "the late completion is ignored");
+
+    // FakeA answers the next question at once (its second prompt), completing
+    // an exchange that the chosen agent must receive.
+    const second = await session.ask("Second question after the stop?");
+    assert.notEqual(second.result.isError, true);
+    assert.equal(second.shape.conversation?.exchanges?.[1]?.failed, false);
+    assert.equal(second.shape.conversation?.exchanges?.[1]?.answer, "Tour answer, part two.");
+    const relaunchedA = launches(logA)[2];
+    assert.ok(relaunchedA !== undefined && processAlive(relaunchedA), "FakeA relaunched for the second question");
+
+    // Now the choice takes effect and releases FakeA's process.
+    const chosen = await session.agent("FakeB");
+    assert.notEqual(chosen.result.isError, true);
+    assert.equal(chosen.shape.changed, true);
+    await waitUntil(() => !processAlive(relaunchedA), "the old agent's process outlived the choice");
+
+    // The chosen agent receives the Step Context and the completed history:
+    // the second exchange travels, the interrupted first one never does.
+    await session.ask("Question on the chosen agent?");
+    const promptsB = promptBlocksOf(logB);
+    assert.equal(promptsB.length, 1, "one question reached FakeB");
+    const opening = promptsB[0];
+    assert.ok(opening[0].includes("Description: " + DESCRIPTION), `Expected the Step's description in:\n${opening[0]}`);
+    const historyBlocks = opening.filter(block => block.includes("Previous exchanges of this tour step conversation, oldest first:"));
+    assert.equal(historyBlocks.length, 1, "the completed history travels exactly once");
+    assert.ok(opening.some(block => block.includes("Reader: Second question after the stop?")), "the completed exchange travels back");
+    assert.ok(!opening.join("\n").includes("First question while slow?"), "the interrupted question is never re-injected");
+    assert.ok(!opening.join("\n").includes("Working"), "the interrupted fragment is never replayed as an answer");
+    assert.equal(opening[opening.length - 1], "Question on the chosen agent?");
+  } finally {
+    await session.cleanup();
+    rmSync(journals, { recursive: true, force: true });
+  }
+});
+
+test("a failed exchange stays out of the history the chosen agent receives, and the failed profile's error stays visible", { timeout: 60_000 }, async () => {
+  // FakeA answers, then dies once its answer is written: the next question on
+  // its dead session fails without reaching any agent.
+  const journals = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-failed-"));
+  const logA = path.join(journals, "agent-a.log");
+  const logB = path.join(journals, "agent-b.log");
+  const session = await reading({
+    profiles: [namedFakeProfile("FakeA", 0, logA, "exit-after-answer"), namedFakeProfile("FakeB", 1, logB)],
+    journals: [logA, logB]
+  });
+  try {
+    const opened = await session.agent();
+    assert.notEqual(opened.result.isError, true);
+
+    // FakeA answers the first question, then its process exits.
+    const first = await session.ask("First question before the crash?");
+    assert.notEqual(first.result.isError, true);
+    assert.equal(first.shape.conversation?.exchanges?.[0]?.failed, false);
+    const conversationA = launches(logA)[1];
+    await waitUntil(() => !processAlive(conversationA), "FakeA's process did not exit after its answer");
+
+    // The next question on the dead session fails, without reaching an agent.
+    const crashed = await session.ask("Question on the dead agent?");
+    assert.notEqual(crashed.result.isError, true);
+    assert.equal(crashed.shape.conversation?.exchanges?.[1]?.failed, true, "the dead session lands as a failed exchange");
+    assert.equal(promptBlocksOf(logA).length, 1, "the failed question never reached an agent");
+
+    // The reader chooses FakeB: the choice takes effect, and FakeA's failure
+    // stays visible in the catalogue instead of being hidden.
+    const chosen = await session.agent("FakeB");
+    assert.notEqual(chosen.result.isError, true);
+    assert.equal(chosen.shape.changed, true);
+    const agents = chosen.shape.agents?.agents ?? [];
+    assert.equal(agents.find(agent => agent.name === "FakeB")?.selected, true);
+    const degraded = agents.find(agent => agent.name === "FakeA");
+    assert.equal(degraded?.state, "connection-error", "the failed profile's state is reported");
+    assert.ok((degraded?.detail ?? "").length > 0, "the failure's reason stays visible as the profile's detail");
+    assert.equal(degraded?.selected, false);
+
+    // The chosen agent receives the Step Context and the completed history:
+    // the first exchange travels, the failed one never does.
+    await session.ask("Question after the failure?");
+    const promptsB = promptBlocksOf(logB);
+    assert.equal(promptsB.length, 1, "one question reached FakeB");
+    const opening = promptsB[0];
+    assert.ok(opening[0].includes("Description: " + DESCRIPTION), `Expected the Step's description in:\n${opening[0]}`);
+    const historyBlocks = opening.filter(block => block.includes("Previous exchanges of this tour step conversation, oldest first:"));
+    assert.equal(historyBlocks.length, 1, "the completed history travels exactly once");
+    assert.ok(opening.some(block => block.includes("Reader: First question before the crash?")), "the completed exchange travels back");
+    assert.ok(!opening.join("\n").includes("Question on the dead agent?"), "the failed question is never re-injected");
+    assert.equal(opening[opening.length - 1], "Question after the failure?");
+  } finally {
+    await session.cleanup();
+    rmSync(journals, { recursive: true, force: true });
   }
 });
 

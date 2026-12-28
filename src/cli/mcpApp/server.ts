@@ -536,6 +536,63 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     };
   });
 
+  // The reader's agent picker (spec #457 follow-up to #465): the catalogue of
+  // Agent Profiles the reader can answer with, painted from the Agent
+  // Controller's own state — no profile name is hardcoded here or anywhere in
+  // this path, and a failing profile stays visible through its detail. App-only
+  // like every reading tool: the model neither sees nor calls it. It opens only
+  // on the reader's explicit action — reading and navigation never fetch it, so
+  // they start no probe and no agent. With a name, the reader's choice: both
+  // the controller and the engine release the old agent (ADR 0042), and the
+  // response says honestly when a choice was refused rather than pretending.
+  registerAppTool(server, "codetour_agent", {
+    title: "List or choose the answering agent",
+    description: "List the agent profiles the interactive reader can answer with, or choose the one that answers from now on, on an explicit reader action.",
+    inputSchema: z.object({ sessionId: z.string().optional(), name: z.string().optional() }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId, name }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    // Observe a selection applied through another adapter before acting, like
+    // every app-only tool.
+    conversation.select(session);
+    const choice = await conversation.agent(session, name);
+    const state = choice.state;
+    // The text fallback says exactly what happened: a refused choice is never
+    // reported as a success.
+    let text: string;
+    if (name === undefined) {
+      text = state.agents.length === 0
+        ? "No agent profile is declared in this reader's catalogue."
+        : "Agent profiles: " + state.agents.map(agent =>
+            `${agent.name} (${agent.state}${agent.detail ? ": " + agent.detail : ""}${agent.selected ? ", selected" : ""})`
+          ).join("; ") + ".";
+    } else if (choice.changed) {
+      text = `${name} answers from now on. The next question opens a fresh session with the step context and the completed history.`;
+    } else {
+      const profile = state.agents.find(agent => agent.name === name);
+      text = !profile
+        ? `No agent profile named ${name} exists in this reader's catalogue; nothing changed.`
+        : !profile.selectable
+          ? `${name} is not installed here; nothing changed.`
+          : profile.selected
+            ? `${name} already answers; nothing changed.`
+            : `An answer is in progress; the choice of ${name} was not applied.`;
+    }
+    return {
+      content: [{ type: "text" as const, text }],
+      structuredContent: {
+        sessionId: session.id,
+        revision: session.revision,
+        agents: state,
+        ...(name !== undefined ? { requested: name, changed: choice.changed } : {}),
+        ...(choice.conversation ? { conversation: choice.conversation } : {})
+      }
+    };
+  });
+
   // The reader's review comments (ticket #469): annotate the code or the diff
   // a Step displays, and ask explicitly for an analysis of the chosen
   // comments. All three tools are app-only like every reading tool: the model

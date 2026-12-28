@@ -266,7 +266,7 @@ test("sentinel data stays out of the model-facing catalogue and the opening resu
     const graphical = tools.filter(t => t._meta?.ui?.resourceUri === "ui://codetour/reader");
     assert.deepEqual(
       graphical.map(tool => tool.name).sort(),
-      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
+      ["codetour_agent", "codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
       "the sentinel observes the complete graphical catalogue, including all conversation tools"
     );
     for (const tool of graphical) {

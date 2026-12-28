@@ -226,10 +226,12 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       // ticket #465 added the app-only conversation tools (codetour_ask,
       // codetour_stop, codetour_close); ticket #469 added the app-only review
       // comment tools (codetour_review_comments, codetour_review_comment,
-      // codetour_review_ask).
+      // codetour_review_ask); the spec #457 follow-up added the app-only
+      // agent picker (codetour_agent).
       assert.deepEqual(
         tools.map(tool => tool.name).sort(),
         [
+          "codetour_agent",
           "codetour_ask",
           "codetour_close",
           "codetour_reading",
@@ -255,8 +257,10 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       assert.equal(uiOf(reading)?.entrypoints, undefined);
       // Ticket #465: the conversation tools stay app-only with no Entrypoint,
       // so the model neither sees nor calls them. Ticket #469: the review
-      // comment tools stay app-only too.
+      // comment tools stay app-only too. Spec #457 follow-up: the agent
+      // picker stays app-only too.
       for (const name of [
+        "codetour_agent",
         "codetour_ask",
         "codetour_stop",
         "codetour_close",
@@ -346,6 +350,7 @@ test("the experimental model-opening opt-in is default-off in the shipped bundle
       assert.deepEqual(
         tools.map(tool => tool.name).sort(),
         [
+          "codetour_agent",
           "codetour_ask",
           "codetour_close",
           "codetour_reading",

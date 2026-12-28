@@ -95,6 +95,21 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   start no probe, no agent and no process, and no context is sent unless the
   reader asks. The ACP façade gained the same close release on `session/close`
   (its `StepConversation` port grew an optional `close`).
+- **The answering agent can be chosen explicitly** (spec #457 follow-up to
+  #465): one app-only tool — `codetour_agent` — driven by the View's own
+  agent picker, never by the model and never automatically. Called with no
+  name it opens the picker on that explicit action and returns the Agent
+  Controller's own catalogue state (every profile in rank order with its
+  probed availability, detail and selected flag — no profile name is
+  hardcoded anywhere in the path, and a failing profile stays visible through
+  its detail); called with a name it makes that profile answer from now on,
+  calling both `AgentController.chooseAgent` and `StepConversations.agentChanged`
+  so the old agent's process dies and the next question opens on the chosen
+  agent with the Step Context and the completed history exactly once (ADR
+  0042). A name the catalogue refuses — unknown, not installed — a choice
+  that changes nothing, or one made while an answer streams, changes nothing
+  and is reported as such, never as a success. Reading and navigation never
+  fetch the picker, so they start no probe and no agent.
 - **Review comments are implemented** (ticket #469): three app-only tools —
   `codetour_review_comments` (list the selected Step's comments),
   `codetour_review_comment` (annotate the displayed code or diff) and

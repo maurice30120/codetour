@@ -77,6 +77,10 @@
     #reviewList .review-target { font-size: 12px; opacity: .8; }
     #reviewEmpty { font-size: 12px; margin: 0; opacity: .8; }
     #reviewBody, #reviewQuestion { flex: 1; font: inherit; padding: 7px; color: inherit; background: var(--color-background-secondary, Canvas); border: 1px solid var(--color-border-primary, GrayText); border-radius: 6px; }
+    /* Spec #457 follow-up: the answering-agent picker. The notice keeps a
+       refused choice and a failing profile's detail visible. */
+    #agentCurrent, #agentNotice { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+    #agentNotice { min-height: 1em; }
   </style>
 </head>
 <body>
@@ -110,6 +114,20 @@
       </div>
       <p id="diffLinkCommand"></p>
       <p id="diffLinkLimit"></p>
+    </div>
+    <!-- Spec #457 follow-up: the answering-agent picker. It opens only on the
+         reader's explicit action — reading and navigation never fetch it, so
+         they start no probe and no agent. The catalogue comes from the Agent
+         Controller's own state; no profile name is hardcoded here. -->
+    <div id="agentSection">
+      <div class="controls">
+        <button id="agentOpen" type="button" aria-expanded="false" aria-controls="agentPicker">Choose agent…</button>
+        <span id="agentCurrent"></span>
+      </div>
+      <div id="agentPicker" hidden>
+        <label>Answering agent <select id="agentSelect" aria-label="Answering agent"></select></label>
+        <p id="agentNotice" role="status"></p>
+      </div>
     </div>
     <!-- Ticket #465: explicit questions about the displayed Step. Nothing is
          sent until the reader asks; navigation never attaches context. -->
