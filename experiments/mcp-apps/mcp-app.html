@@ -27,8 +27,14 @@
     select { width: 100%; }
     button:not([disabled]) { cursor: pointer; }
     button:disabled { opacity: .4; }
+    [hidden] { display: none !important; }
     .controls { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
     #position, #target { font-size: 12px; opacity: .8; overflow-wrap: anywhere; }
+    #provenance { font-size: 12px; opacity: .8; }
+    #note, #openLimit, #diffLinkLimit { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+    #code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font-family: ui-monospace, monospace; font-size: 12px; }
+    #codeLabel { font-size: 12px; margin: 0; opacity: .8; overflow-wrap: anywhere; }
+    #diffLinkLabel, #diffLinkCommand { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
     #description { overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font: inherit; }
     /* Ticket #466: the description arrives as sanitized HTML from the shared
        ADR 0007 pipeline; these rules only present it. */
@@ -40,6 +46,16 @@
     #description code { font-family: ui-monospace, monospace; font-size: 12px; }
     #description img { max-width: 100%; height: auto; }
     #description blockquote { margin-left: 0; padding-left: 10px; border-left: 3px solid var(--color-border-primary, GrayText); opacity: .85; }
+    /* Ticket #467: per-diagram view controls. The view clones the template
+       below around each sanitized SVG diagram the shared renderer drew; the
+       buttons run inside the same nonce'd module script (no inline event
+       handlers), and pan is a pointer drag on the image itself. */
+    .diagram { margin: 0 0 10px; }
+    .diagram-toolbar { display: flex; gap: 6px; margin: 0 0 6px; }
+    .diagram-toolbar button { padding: 3px 10px; font-size: 12px; }
+    .diagram-viewport { overflow: hidden; border: 1px solid var(--color-border-secondary, GrayText); border-radius: 6px; background: var(--color-background-primary, Canvas); }
+    .diagram-viewport img { display: block; max-width: 100%; height: auto; transform-origin: 0 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .diagram-viewport img:active { cursor: grabbing; }
     #error { color: #b84d4d; min-height: 1em; }
   </style>
 </head>
@@ -54,10 +70,38 @@
       <button id="next" type="button">Next →</button>
     </div>
     <h2 id="title"></h2>
-    <div id="target"></div>
+    <div id="provenance"></div>
+    <div class="controls">
+      <div id="target"></div>
+      <button id="openTarget" type="button" hidden>Open in editor</button>
+    </div>
+    <p id="note"></p>
+    <p id="openLimit"></p>
     <div id="description"></div>
+    <div id="codeSection" hidden>
+      <h3 id="codeLabel"></h3>
+      <pre id="code"></pre>
+    </div>
+    <div id="diffLinkSection" hidden>
+      <p id="diffLinkLabel"></p>
+      <div class="controls">
+        <button id="openArrival" type="button">Open arrival side</button>
+        <button id="openBase" type="button">Open base side</button>
+      </div>
+      <p id="diffLinkCommand"></p>
+      <p id="diffLinkLimit"></p>
+    </div>
     <p id="error" role="status"></p>
   </main>
+  <!-- Ticket #467: cloned around each drawn Mermaid diagram by the view; the
+       buttons carry no inline handlers, so the CSP nonce policy is unchanged. -->
+  <template id="diagram-controls">
+    <div class="diagram-toolbar" role="group" aria-label="Diagram view">
+      <button type="button" data-diagram-action="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+      <button type="button" data-diagram-action="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+      <button type="button" data-diagram-action="reset" title="Reset view" aria-label="Reset view">Reset</button>
+    </div>
+  </template>
   <!-- The build inlines this module script; the server stamps the per-read
        CSP nonce on the inlined tag (vite does not preserve extra attributes). -->
   <script type="module" src="./ui.ts"></script>

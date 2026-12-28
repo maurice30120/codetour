@@ -72,7 +72,7 @@ Grepping the installed, minified build artifacts on 2026-12-28:
 | Restoration (close/reopen) | **verified** (#460) | **unverified** | automated stdio contract only; live not run |
 | Inline / panel display | inline **verified** (#460) | **unverified** | docs: inline only, panel **absent per docs**; live not run |
 | Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract only; live not run |
-| Editor navigation | not implemented in this bundle (#468 owns it) | — | — |
+| Editor navigation | #468 added target/diff opening via the Host `ui/open-link` adapter; basic-host behavior not re-measured | **unverified** | **unverified** (whether VS Code opens `file://` URLs from the adapter is a manual measurement — not run) |
 
 ## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
 
@@ -131,20 +131,24 @@ Semantics (pinned by `contract-stdio.test.mjs`):
 
 All on Node 24.18.0 / npm 12.0.1, macOS 26.6.2 arm64, 2026-12-28:
 
-- `npm run typecheck --prefix experiments/mcp-apps` — clean.
-- `npm run test:contract --prefix experiments/mcp-apps` — **13/13 pass**:
-  the 9 HTTP contract tests (#460/#466, unchanged) plus 4 new stdio tests in
-  `contract-stdio.test.mjs` (the exact transport VS Code uses):
+- `npm run typecheck --prefix experiments/mcp-apps` — clean (pre- and post-merge).
+- `npm run test:contract --prefix experiments/mcp-apps` — **13/13 pass**
+  pre-merge; **22/22 pass** after merging integration tip `aaddd00`
+  (#467/#468): the 18 HTTP contract tests (#460/#466/#467/#468) plus the 4
+  stdio tests in `contract-stdio.test.mjs` (the exact transport VS Code uses):
   1. stdio discovery: same tools, Entrypoints metadata, app-only visibility,
      resource read with CSP + per-read nonce.
   2. stdio navigation on a real two-step Tour: open, Next, Previous, direct
      selection, reopen restores the selection, invalid step refused without
-     mutation.
+     mutation (target asserted with #468's anchor-line spelling).
   3. The experimental fallback stays off by default (and for any opt-in value
      other than exactly `"1"`).
   4. The opt-in exposes only `show_codetour` to the model; `codetour_step`
      stays app-only; the model-called opening path works.
-- `npm run test:clean-install --prefix experiments/mcp-apps` — **1/1 pass**.
+- `npm run test:ui --prefix experiments/mcp-apps` — **5/5 pass** post-merge
+  (#467 diagram view-state unit tests).
+- `npm run test:clean-install --prefix experiments/mcp-apps` — **1/1 pass**
+  pre- and post-merge.
 
 These are official-client protocol tests over stdio/HTTP. They validate the
 server bundle, not a VS Code host session.
@@ -178,13 +182,62 @@ npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund
 npm run build --prefix experiments/mcp-apps
 ```
 
-Create a workspace-root `.mcp.json` in the Git workspace you are testing (the
-`tsx` path template above is illustrative — replace paths with the actual
-installed ones). Without the opt-in env var, `show_codetour` is app-only with
-global/thread Entrypoints (#460): a Host that implements Entrypoints opens the
-reader on a user action; VS Code currently documents no Entrypoints support,
-so on VS Code the reader is reachable only through the experimental fallback
-above, with its documented cost.
+The build compiles the transitive workspace packages the server imports
+(`codetour-description-renderer` and `codetour-agent-management`) before the
+UI bundle, so a clean checkout needs no pre-existing artifacts (ticket #459).
+
+Open the root CodeTour repository or another Git workspace containing Tours in
+VS Code. Create a workspace-root `.mcp.json` in the workspace you're testing,
+using the portable Copilot MCP configuration format:
+
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/TO/codetour/experiments/mcp-apps/node_modules/tsx/dist/cli.mjs",
+        "/ABSOLUTE/PATH/TO/codetour/experiments/mcp-apps/main.ts",
+        "--stdio"
+      ],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+The example above is an **illustrative path template**. `tsx` is a dependency
+of the experiment and typically lives at
+`experiments/mcp-apps/node_modules/tsx/dist/cli.mjs`, **not** at the repository
+root. Set the first argument to that actual installed path, or use an absolute
+`tsx` executable command that exists on your machine. Check the installed
+binary path before running. Do not copy this template without replacing paths.
+
+> **Ticket #460 changed the opening flow, and ticket #463 recorded the VS Code
+> outcome.** `show_codetour` is app-only (`visibility: ["app"]`) with `global`
+> and `thread` Entrypoints, so a model no longer sees or calls it by default:
+> the reader opens on a user action from the Host's own UI. Ticket #463 found
+> no documented VS Code Entrypoints support and zero `.entrypoints` reads in
+> the installed Insiders 1.152.0 build (direct opening absent there), so the
+> model-invoked flow exists only through the explicit experimental opt-in
+> documented in the fallback section below — not in the default configuration.
+> A live Copilot session remains not run (see "Not run").
+
+Expected evidence:
+- Tool metadata has `_meta.ui.resourceUri`.
+- One real Tour is displayed in a sandboxed UI with at least two Steps.
+- Previous/Next and Tour/Step selection invoke only `codetour_step`, not a model.
+- Empty and stale selections are reported cleanly.
+- A file Step shows its target with the Tour Anchor line, the Code Provenance
+  and the code preview; a Changes Tour diff Step shows the complete diff and
+  its Step Diff Link with both snapshot sides (ticket #468).
+- « Open in editor » / diff-side buttons either open the file through the
+  Host's link adapter or state the limit — record which behavior VS Code shows.
+- No dependence on VS Code UI APIs in `ui.ts` or `server.ts`.
 
 ## Single UI, including browser Hosts
 
@@ -196,12 +249,17 @@ tools, **not** identical Host-provided capabilities.
 ## Important limitations
 
 - MCP Apps in VS Code are **Experimental** and **inline-only** per
-  documentation; no permanent CodeTour dock.
-- Descriptions render as rich Markdown through the shared ADR 0007 pipeline,
-  sanitized server-side; Mermaid fences still reach the bundle as the author's
-  source (ticket #467 owns diagram drawing).
-- This spike does **not** control the editor or implement navigation to the
-  line (ticket #468 owns code/diff reading and host adapters).
+  documentation (not `fullscreen`, not `pip`), not a permanent CodeTour dock.
+- Descriptions render as rich Markdown (headings, lists, links, code blocks,
+  images) through the shared ADR 0007 pipeline, sanitized server-side. Mermaid
+  fences are drawn by the shared description renderer as sanitized SVG data
+  URIs (ADR 0045 rasterized mode — the bundle has no Mermaid runtime of its
+  own), with zoom, pan and reset controls in the bundle (ticket #467); an
+  invalid fence shows the shared compact warning without blocking reading.
+- This spike does **not** control the editor directly: opening a target or a
+  diff side goes through the Host's `ui/open-link` adapter when the Host
+  advertises it, and the UI states the limit otherwise (ticket #468). Whether
+  VS Code opens `file://` URLs from that adapter is a manual measurement.
 - The CodeTour extension and Zed ACP port remain unchanged.
 - `readOnlyHint` is an annotation, not a bypass of approval.
 

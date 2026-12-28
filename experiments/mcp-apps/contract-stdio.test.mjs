@@ -125,7 +125,9 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
     assert.equal(id, tourId(root, "sample.tour"));
     assert.equal(first.structuredContent?.selectedIndex, 0);
     assert.equal(first.structuredContent?.step?.title, "Beginning");
-    assert.equal(first.structuredContent?.step?.target, "src/first.ts");
+    // Since ticket #468 the target is the Tour Anchor spelled by the shared
+    // display decision, anchor line included (same assertion as the HTTP suite).
+    assert.equal(first.structuredContent?.step?.target, "src/first.ts:1");
 
     // Next, then Previous: quick navigation without any model involved.
     const second = await client.callTool({
@@ -134,7 +136,7 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
     assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1);
     assert.equal(second.structuredContent?.step?.title, "Next");
-    assert.equal(second.structuredContent?.step?.target, "src/second.ts");
+    assert.equal(second.structuredContent?.step?.target, "src/second.ts:2");
     const previous = await client.callTool({
       name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
     });
