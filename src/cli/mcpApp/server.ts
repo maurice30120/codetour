@@ -540,7 +540,7 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   // a Step displays, and ask explicitly for an analysis of the chosen
   // comments. All three tools are app-only like every reading tool: the model
   // neither sees nor calls them, and reading or writing a comment starts no
-  // probe, no agent and no process — only the explicit analysis action sends
+  // probe, agent or model call — only the explicit analysis action sends
   // anything, through the shared conversation composition (ADR 0042, ADR 0043).
   registerAppTool(server, "codetour_review_comments", {
     title: "List the review comments of the current CodeTour step",

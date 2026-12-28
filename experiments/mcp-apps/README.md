@@ -106,8 +106,8 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   reopening of the reader and two workspaces never mix theirs; each attaches
   to the target the reading displays — the Step's file, the reader's line or
   the resolved Tour Anchor line, and the comparison a diff Step shows. Reading
-  and writing comments start no probe, no agent and no process; only the
-  explicit analysis action sends anything, through the shared #465
+  and writing comments start no probe, agent or model call; only the explicit
+  analysis action sends anything, through the shared #465
   conversation composition, which grounds the demand in the same Step Context
   the reading displays (ADR 0043, via the one shared
   `buildReviewAnalysisDemand` and `buildStepQuestionGrounding`). A failed or

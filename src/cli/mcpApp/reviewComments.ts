@@ -9,8 +9,8 @@
  * reopening of the reader that wrote them and two workspaces never mix theirs.
  *
  * Reading and writing comments is model-free: `list` and `add` touch only the
- * Core store and the shared Step resolution, and start no probe, no agent and
- * no process. The one action that sends anything is `ask`: it validates that
+ * Core store and the shared Step resolution, with no probe, agent or model
+ * call. The one action that sends anything is `ask`: it validates that
  * every selected comment belongs to this workspace and to the Step the reading
  * displays — a comment attached to another target is refused, never sent — and
  * then hands the demand to the Tour Step conversation composition of ticket
@@ -21,6 +21,7 @@
  * Nothing here converses by itself: the MCP App server's app-only tools are
  * the seam, and navigation stays model-free.
  */
+import { lstatSync } from "node:fs";
 import * as path from "node:path";
 import type { StepConversationView } from "../../agent/stepConversations";
 import type { FrozenTourRefs } from "../../core/codeProvenance";
@@ -40,15 +41,23 @@ import type { McpAppConversation } from "./conversation";
  * The file a workspace's review comments are retained in: under the
  * workspace's own Git directory, beside the Step Diff Link mirror (ADR 0048),
  * so the retention is never part of what `git status` sees and each worktree
- * of a repository keeps its own. A workspace without a Git directory keeps its
- * comments beside its Tours.
+ * of a repository keeps its own. Only a workspace without Git metadata uses
+ * the fallback beside its Tours; a broken Git workspace is refused rather than
+ * silently moving its retention somewhere a later reopen will not find.
  */
 export function reviewCommentsPath(workspace: string): string {
   try {
-    return path.join(workspaceGitDirectory(workspace), "codetour", "review-comments.json");
-  } catch {
-    return path.join(workspace, ".tours", "review-comments.json");
+    // A linked worktree has a .git file rather than a directory; lstat accepts
+    // either and still reports permission failures instead of treating them as
+    // an absent Git workspace.
+    lstatSync(path.join(workspace, ".git"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return path.join(workspace, ".tours", "review-comments.json");
+    }
+    throw error;
   }
+  return path.join(workspaceGitDirectory(workspace), "codetour", "review-comments.json");
 }
 
 /** The production Core store, wired to the retention location above. */
@@ -77,24 +86,36 @@ export interface McpAppReviewCommentsOptions {
 export interface McpAppReviewComments {
   /**
    * The review comments attached to the Step the session displays, oldest
-   * first. Model-free: reads the Core retention and starts nothing.
+   * first. Model-free: reads the Core retention and starts no agent.
    */
   list(session: ReadingSession): ReviewComment[];
   /**
    * Creates one comment attached to the target the reading displays: the
    * Step's file, the reader's line or the resolved Tour Anchor line, and the
    * comparison a diff Step shows. Model-free: writes the Core retention and
-   * starts nothing.
+   * starts no agent.
    */
   add(session: ReadingSession, input: { body: string; line?: number; endLine?: number }): ReviewComment;
   /**
    * The explicit action: sends the selected comments, with the Step Context
    * the conversation grounds them in, to the answering agent. Every selected
-   * comment must belong to this workspace and to the displayed Step — anything
-   * else is refused, never sent. Resolves with the Step's conversation once
-   * the answer settles.
+   * comment must belong to this workspace and to the displayed Step and target
+   * — anything else is refused, never sent. Resolves with the Step's
+   * conversation once the answer settles.
    */
   ask(session: ReadingSession, input: { commentIds: readonly string[]; question?: string }): Promise<StepConversationView>;
+}
+
+/** Whether two retained comparisons name the same paths and frozen commits. */
+function sameComparison(
+  left: ReviewCommentTarget["comparison"],
+  right: ReviewCommentTarget["comparison"]
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.baseFile === right.baseFile &&
+    left.baseRef === right.baseRef &&
+    left.file === right.file &&
+    left.ref === right.ref;
 }
 
 /**
@@ -160,7 +181,7 @@ export function createMcpAppReviewComments(options: McpAppReviewCommentsOptions)
     },
 
     async ask(session, input) {
-      const { selection } = selectedStepOf(session);
+      const { selection, step } = selectedStepOf(session);
       // Only the comments of the displayed Step may be sent: an identity the
       // store never held, or a comment attached to another target, is refused
       // rather than transmitted (ticket #469).
@@ -168,18 +189,42 @@ export function createMcpAppReviewComments(options: McpAppReviewCommentsOptions)
       if (ids.length === 0) {
         throw new Error("A review analysis needs at least one selected review comment.");
       }
-      const comments = ids.map(id => {
-        const comment = store.get(session.workspace, id);
-        if (!comment) {
+      // Read one retention snapshot and filter it in retention order. The
+      // reader's checkbox order must never reorder the oldest-first demand,
+      // and separate get calls could otherwise observe different writes.
+      const retained = store.list(session.workspace);
+      const retainedById = new Map(retained.map(comment => [comment.id, comment]));
+      for (const id of ids) {
+        if (!retainedById.has(id)) {
           throw new Error(`Unknown review comment: ${id}`);
         }
+      }
+      const selected = new Set(ids);
+      const comments = retained.filter(comment => selected.has(comment.id));
+      for (const comment of comments) {
         if (comment.target.tourId !== selection.tour.id || comment.target.stepIndex !== selection.stepIndex) {
           throw new Error(
-            `Review comment ${id} is attached to another Tour Step; select that Step before analyzing it.`
+            `Review comment ${comment.id} is attached to another Tour Step; select that Step before analyzing it.`
           );
         }
-        return comment;
-      });
+      }
+      // A Tour file can change while its Tour and Step identities stay the
+      // same. Do not pair a retained comment from the old file or comparison
+      // with the Step Context of the target displayed now. Reader-selected
+      // line ranges remain valid; the file and comparison identities may not drift.
+      const context = resolveReadonlyStepContext(
+        session.workspace,
+        selection.tour,
+        step,
+        refsFor(session.workspace, selection.tour)
+      );
+      for (const comment of comments) {
+        if (comment.target.file !== step.file || !sameComparison(comment.target.comparison, context.comparison)) {
+          throw new Error(
+            `Review comment ${comment.id} is attached to another target; select the Step and target it annotates before analyzing it.`
+          );
+        }
+      }
       // The demand travels through the shared conversation composition, which
       // grounds it in the Step Context the reading displays (ADR 0043) and owns
       // the session lifecycle (ADR 0042): the first message of a Step carries

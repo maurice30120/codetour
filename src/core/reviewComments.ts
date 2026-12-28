@@ -14,8 +14,8 @@
  * Tour ids included — never mix their comments.
  *
  * A comment that cannot attach to a real target is refused rather than stored
- * loosely: the body must say something, the Tour and Step must exist as
- * declared, a file target must stay inside the workspace, a line range must
+ * loosely: the body must say something, the Tour and Step identities must be
+ * well-formed, a file target must stay inside the workspace, a line range must
  * be sane, and a comparison must name the two commits it compares. An
  * unreadable store is reported, never silently emptied or overwritten, so a
  * damaged file cannot destroy the comments it holds.
@@ -82,12 +82,13 @@ function unreadableStore(file: string, reason: string): Error {
 /**
  * Whether a declared target path stays inside the workspace: relative, with no
  * parent segment. Git paths are POSIX-separated on every platform, so both
- * separator spellings are checked against escape rather than trusted.
+ * separator spellings are checked against escape rather than trusted. Any
+ * drive-qualified spelling is refused, including a drive-relative `C:file`.
  */
 function isWorkspaceRelative(file: string): boolean {
   if (file.length === 0) return false;
   const normalized = file.replace(/\\/g, "/");
-  if (normalized.startsWith("/") || /^[a-zA-Z]:\//.test(normalized) || normalized.startsWith("//")) {
+  if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized) || normalized.startsWith("//")) {
     return false;
   }
   return !normalized.split("/").some(segment => segment === "..");
@@ -134,20 +135,37 @@ function validateTarget(target: ReviewCommentTarget): ReviewCommentTarget {
   };
 }
 
-/** Whether a parsed value holds the shape of one stored comment. */
+/** Whether a parsed value holds the complete shape of one stored comment. */
 function isStoredComment(value: unknown): value is ReviewComment {
   if (typeof value !== "object" || value === null) return false;
   const comment = value as Record<string, unknown>;
   const target = comment.target as Record<string, unknown> | undefined;
-  return (
-    typeof comment.id === "string" &&
-    typeof comment.body === "string" &&
-    typeof comment.createdAt === "string" &&
-    typeof target === "object" &&
-    target !== null &&
-    typeof target.tourId === "string" &&
-    typeof target.stepIndex === "number"
-  );
+  if (
+    typeof comment.id !== "string" ||
+    comment.id.trim().length === 0 ||
+    typeof comment.body !== "string" ||
+    comment.body.trim().length === 0 ||
+    typeof comment.createdAt !== "string" ||
+    typeof target !== "object" ||
+    target === null ||
+    typeof target.tourId !== "string" ||
+    typeof target.stepIndex !== "number"
+  ) {
+    return false;
+  }
+  const created = Date.parse(comment.createdAt);
+  if (!Number.isFinite(created) || new Date(created).toISOString() !== comment.createdAt) {
+    return false;
+  }
+  try {
+    // A syntactically valid JSON document can still hold a target the writer
+    // would have refused. Treat that as an unreadable store too, rather than
+    // listing it or sending its absolute paths and invalid lines to an agent.
+    validateTarget(target as unknown as ReviewCommentTarget);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

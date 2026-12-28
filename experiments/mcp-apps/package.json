@@ -16,7 +16,7 @@
     "test:clean-install": "node --test clean-install.test.mjs",
     "test:contract": "npm run build && node --test contract.test.mjs contract-stdio.test.mjs",
     "test:session": "node --import tsx --test reading-session.test.ts",
-    "test:ui": "node --import tsx --test diagramView.test.mjs"
+    "test:ui": "node --import tsx --test diagramView.test.mjs reviewSelection.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "2.2.0",

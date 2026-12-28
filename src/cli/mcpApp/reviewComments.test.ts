@@ -10,7 +10,12 @@ import { ReadingSessionManager } from "../readingSession";
 import { discoverWorkspaceTours } from "../workspaceTours";
 import { createCodeTourAppServer } from "./server";
 import { createMcpAppConversation, type McpAppConversation } from "./conversation";
-import { createMcpAppReviewComments, createReviewCommentStore, type McpAppReviewComments } from "./reviewComments";
+import {
+  createMcpAppReviewComments,
+  createReviewCommentStore,
+  reviewCommentsPath,
+  type McpAppReviewComments
+} from "./reviewComments";
 import { workspace } from "../../test/acpHost";
 import { processAlive, recordsOf } from "../../test/fakeAgentJournal";
 
@@ -608,8 +613,9 @@ test("only the explicit action sends the selected comments, with the Step Contex
     assert.equal(sessionsOpened(session.log), 2, "the explicit action opens the Step's one technical session");
 
     // A second explicit action on the same Step sends only its demand: the
-    // session already holds the conversation (ADR 0042).
-    const again = await session.reviewAsk([firstId, secondId]);
+    // session already holds the conversation (ADR 0042). Checkbox order is not
+    // retention order: reversing the selected identities still sends oldest first.
+    const again = await session.reviewAsk([secondId, firstId]);
     assert.notEqual(again.result.isError, true);
     const all = promptBlocksOf(session.log);
     assert.equal(all.length, 2);
@@ -621,8 +627,8 @@ test("only the explicit action sends the selected comments, with the Step Contex
         "2. src/pipeline.ts:88-92 — Should this be a separate function?"
     ], "a later analysis on the same Step sends only its demand");
 
-    // Refusals send nothing: no selection, an unknown identity, a comment
-    // attached to another Step.
+    // Refusals send nothing: no selection, an unknown identity, or a comment
+    // attached to another Step or to another target of the same Step.
     const empty = await session.reviewAsk([]);
     assert.equal(empty.result.isError, true, "an empty selection is refused");
     const unknown = await session.reviewAsk(["never-written"]);
@@ -632,6 +638,12 @@ test("only the explicit action sends the selected comments, with the Step Contex
     await session.selectStep(0);
     const foreign = await session.reviewAsk([otherStepComment.shape.comment?.id!]);
     assert.equal(foreign.result.isError, true, "a comment attached to another Step is refused here");
+    const otherTarget = createReviewCommentStore().add(session.root, {
+      target: { tourId: session.tourId, stepIndex: 0, file: "src/other.ts", line: 70 },
+      body: "A comment retained against another file."
+    });
+    const drifted = await session.reviewAsk([otherTarget.id]);
+    assert.equal(drifted.result.isError, true, "a comment attached to another file is refused here");
     assert.equal(promptBlocksOf(session.log).length, 2, "no refusal reached the agent");
   } finally {
     await session.cleanup();
@@ -713,5 +725,28 @@ test("an interrupted analysis preserves the comments and never enters the histor
     assert.ok(!reopened.join("\n").includes("This loop looks quadratic."), "the interrupted demand is not replayed");
   } finally {
     await session.cleanup();
+  }
+});
+
+test("the retention path falls back only for a workspace without Git metadata", () => {
+  const parent = mkdtempSync(path.join(os.tmpdir(), "codetour-review-path-"));
+  try {
+    const plain = path.join(parent, "plain");
+    mkdirSync(plain);
+    assert.equal(
+      reviewCommentsPath(plain),
+      path.join(plain, ".tours", "review-comments.json"),
+      "a workspace without Git metadata keeps comments beside its Tours"
+    );
+
+    const broken = path.join(parent, "broken");
+    mkdirSync(path.join(broken, ".git"), { recursive: true });
+    assert.throws(
+      () => reviewCommentsPath(broken),
+      /git/i,
+      "a broken Git workspace is refused instead of silently moving retention to the fallback"
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
   }
 });

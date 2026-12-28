@@ -1,5 +1,10 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { enhanceDiagrams } from "./diagramView";
+import {
+  reconcileReviewSelection,
+  setReviewCommentChecked,
+  type ReviewSelectionState
+} from "./reviewSelection";
 
 type StepLabel = { index: number; title: string };
 type TourLabel = { id: string; title: string; steps: StepLabel[] };
@@ -123,7 +128,7 @@ let reviewSequence = 0;
 let sessionId: string | null = null;
 let lastRevision = -1;
 /** The review comments the reader checked for the explicit analysis action. */
-const reviewChecked = new Set<string>();
+let reviewSelection: ReviewSelectionState = { known: new Set(), checked: new Set() };
 const app = new App({ name: "CodeTour MCP App", version: "0.1.0" });
 
 function fillSelect(select: HTMLSelectElement, items: { value: string; label: string }[], selected: string) {
@@ -475,28 +480,23 @@ function spellReviewTarget(comment: ReviewComment): string {
 
 /**
  * Paints the displayed Step's review comments (ticket #469). Bodies render as
- * text, never interpolated HTML. Every comment starts checked; the reader
- * unchecks what the explicit analysis action should not send.
+ * text, never interpolated HTML. New comments start checked; refreshing the
+ * same list preserves what the reader unchecked for the explicit action.
  */
 function renderReview(comments: ReviewComment[], hasStep: boolean) {
   reviewSection.hidden = !hasStep;
   reviewAdd.disabled = !hasStep;
   reviewAsk.disabled = !hasStep;
-  const ids = new Set(comments.map(comment => comment.id));
-  for (const comment of comments) reviewChecked.add(comment.id);
-  for (const id of [...reviewChecked]) {
-    if (!ids.has(id)) reviewChecked.delete(id);
-  }
+  reviewSelection = reconcileReviewSelection(reviewSelection, comments.map(comment => comment.id));
   reviewEmpty.hidden = comments.length > 0;
   reviewList.replaceChildren(...comments.map(comment => {
     const row = document.createElement("label");
     row.className = "review-comment";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.checked = reviewChecked.has(comment.id);
+    checkbox.checked = reviewSelection.checked.has(comment.id);
     checkbox.addEventListener("change", () => {
-      if (checkbox.checked) reviewChecked.add(comment.id);
-      else reviewChecked.delete(comment.id);
+      reviewSelection = setReviewCommentChecked(reviewSelection, comment.id, checkbox.checked);
     });
     const body = document.createElement("span");
     body.textContent = comment.body;
@@ -568,7 +568,7 @@ async function addReview() {
  */
 async function askReview() {
   if (!sessionId) return;
-  const commentIds = [...reviewChecked];
+  const commentIds = [...reviewSelection.checked];
   if (commentIds.length === 0) return;
   const question = reviewQuestion.value.trim();
   const current = ++sequence;

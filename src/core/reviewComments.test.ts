@@ -159,6 +159,7 @@ test('a comment that cannot attach to a real target is refused, and nothing is w
       () => store.add(workspace, { target: { ...TARGET, stepIndex: -1 }, body: 'Negative step.' }),
       () => store.add(workspace, { target: { ...TARGET, stepIndex: 1.5 }, body: 'Fractional step.' }),
       () => store.add(workspace, { target: { ...TARGET, file: '/etc/passwd' }, body: 'Absolute path.' }),
+      () => store.add(workspace, { target: { ...TARGET, file: 'C:outside.ts' }, body: 'Drive-relative path.' }),
       () => store.add(workspace, { target: { ...TARGET, file: '../outside.ts' }, body: 'Escaping path.' }),
       () => store.add(workspace, { target: { ...TARGET, file: 'src/../../outside.ts' }, body: 'Escaping nested path.' }),
       () => store.add(workspace, { target: { ...TARGET, line: 0 }, body: 'Line zero.' }),
@@ -224,6 +225,42 @@ test('the persistence shape is one versioned JSON document, written without left
       ['review-comments.json'],
       'an atomic write leaves no temporary fragment behind'
     );
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('a semantically malformed store is refused without being overwritten', () => {
+  const workspace = root('codetour-review-malformed-');
+  try {
+    const directory = join(workspace, '.git', 'codetour');
+    const file = join(directory, 'review-comments.json');
+    mkdirSync(directory, { recursive: true });
+    const valid = {
+      id: 'c1',
+      body: 'A retained comment.',
+      createdAt: '2026-12-28T10:00:00.000Z',
+      target: TARGET
+    };
+    const malformed: unknown[] = [
+      { ...valid, id: '' },
+      { ...valid, body: '   ' },
+      { ...valid, createdAt: 'not-a-date' },
+      { ...valid, target: { ...TARGET, file: '/etc/passwd' } },
+      { ...valid, target: { ...TARGET, stepIndex: -1 } }
+    ];
+    const store = storeAt(workspace);
+    for (const comment of malformed) {
+      const raw = JSON.stringify({ version: 1, comments: [comment] });
+      writeFileSync(file, raw);
+      assert.throws(() => store.list(workspace), /unreadable/i, `accepted malformed comment: ${raw}`);
+      assert.throws(
+        () => store.add(workspace, { target: TARGET, body: 'Would overwrite.' }),
+        /unreadable/i,
+        `overwrote malformed comment: ${raw}`
+      );
+      assert.equal(readFileSync(file, 'utf8'), raw, 'the malformed document is left untouched');
+    }
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
