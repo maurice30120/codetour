@@ -11,7 +11,10 @@
  * The server is reading-only (ADR 0038 reading-only exception): Tour
  * discovery, titles, step selection, descriptions, code and diffs. Generation
  * stays with the skill and the local creation commands, and no write
- * capability is exposed here.
+ * capability over the workspace's Tours is exposed here. The one writing
+ * surface is the reader's own review comments (ticket #469), retained by the
+ * Core under the workspace's Git directory — never in the Tours — and sent to
+ * an agent only on the reader's explicit action.
  *
  * The reading selection is not held here either: the shared reading-session
  * manager (src/cli/readingSession.ts, ticket #464) is the authority for the
@@ -44,6 +47,7 @@ import { ReadingSessionManager, type ReadingSession } from "../readingSession";
 import type { FrozenTourRefs } from "../../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../../store";
 import { createMcpAppConversation, type McpAppConversation } from "./conversation";
+import { createMcpAppReviewComments, type McpAppReviewComments } from "./reviewComments";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js); a
 // compiled test, the experiment or another embedder runs without it.
@@ -71,6 +75,13 @@ export interface CodeTourAppServerOptions {
    * code a question sends is the code the reading displays (ADR 0043).
    */
   readonly conversation?: McpAppConversation;
+  /**
+   * The review-comment composition (ticket #469); the default when absent is
+   * derived from the conversation composition in use, sharing this module's
+   * frozen-refs resolution so a comment attaches to the target the reading
+   * displays and an explicit analysis is grounded in the code it shows.
+   */
+  readonly reviewComments?: McpAppReviewComments;
 }
 
 function workspaceRoot(): string {
@@ -120,6 +131,29 @@ const stepConversations = createMcpAppConversation({ refsFor });
 /** The module-level default conversation composition (ticket #465). */
 export function defaultAppConversation(): McpAppConversation {
   return stepConversations;
+}
+
+/**
+ * The default review-comment compositions, one per conversation composition in
+ * use and held above the server instance like the conversation composition
+ * itself (ticket #469): the HTTP transport builds a fresh McpServer per
+ * request, so the wiring must not be per-instance. A Host that injects its own
+ * conversation composition gets a review composition wired to that same
+ * composition — the only path from a comment to an agent is the reader's
+ * explicit analysis action through the conversation in use — and every default
+ * shares this module's frozen-refs resolution, so a comment attaches to the
+ * target the reading displays (ADR 0043). Importing this module starts no
+ * probe, no agent and no process.
+ */
+const defaultReviews = new WeakMap<McpAppConversation, McpAppReviewComments>();
+
+function defaultReviewFor(conversation: McpAppConversation): McpAppReviewComments {
+  let review = defaultReviews.get(conversation);
+  if (!review) {
+    review = createMcpAppReviewComments({ conversation, refsFor });
+    defaultReviews.set(conversation, review);
+  }
+  return review;
 }
 
 /**
@@ -287,6 +321,7 @@ function answer(reading: Awaited<ReturnType<typeof renderReading>>) {
 export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   const sessions = options.readingSessions ?? readingSessions;
   const conversation = options.conversation ?? stepConversations;
+  const review = options.reviewComments ?? defaultReviewFor(conversation);
   const server = new McpServer({ name: "codetour", version: cliVersion() });
 
   // Ticket #463, spec #457 decision 4: experimental, DEFAULT-OFF fallback for
@@ -498,6 +533,108 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
           : "No open reading session under that identity."
       }],
       structuredContent: { sessionId, closed }
+    };
+  });
+
+  // The reader's review comments (ticket #469): annotate the code or the diff
+  // a Step displays, and ask explicitly for an analysis of the chosen
+  // comments. All three tools are app-only like every reading tool: the model
+  // neither sees nor calls them, and reading or writing a comment starts no
+  // probe, no agent and no process — only the explicit analysis action sends
+  // anything, through the shared conversation composition (ADR 0042, ADR 0043).
+  registerAppTool(server, "codetour_review_comments", {
+    title: "List the review comments of the current CodeTour step",
+    description: "Read the review comments attached to the selected step in the interactive reader without an LLM call.",
+    inputSchema: z.object({ sessionId: z.string().optional() }),
+    annotations: { readOnlyHint: true },
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    // Observe a selection applied through another adapter before listing, so
+    // the Step left behind cannot keep its technical session alive.
+    conversation.select(session);
+    const comments = review.list(session);
+    return {
+      content: [{
+        type: "text" as const,
+        text: comments.length === 0
+          ? "No review comments on this step."
+          : comments.length === 1
+            ? "1 review comment on this step."
+            : `${comments.length} review comments on this step.`
+      }],
+      structuredContent: { sessionId: session.id, revision: session.revision, comments }
+    };
+  });
+
+  registerAppTool(server, "codetour_review_comment", {
+    title: "Annotate the current CodeTour step",
+    description: "Attach a review comment to the target the selected step displays, without an LLM call.",
+    inputSchema: z.object({
+      sessionId: z.string().optional(),
+      body: z.string(),
+      line: z.number().int().positive().optional(),
+      endLine: z.number().int().positive().optional()
+    }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId, body, line, endLine }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    conversation.select(session);
+    // The comment attaches to the target the reading displays — the Step's
+    // file, the reader's line or the resolved Tour Anchor line, and the
+    // comparison a diff Step shows — retained by the Core under this
+    // workspace's own Git directory (ticket #469).
+    const comment = review.add(session, {
+      body,
+      ...(line !== undefined ? { line } : {}),
+      ...(endLine !== undefined ? { endLine } : {})
+    });
+    return {
+      content: [{ type: "text" as const, text: "Review comment recorded on this step." }],
+      structuredContent: { sessionId: session.id, revision: session.revision, comment }
+    };
+  });
+
+  registerAppTool(server, "codetour_review_ask", {
+    title: "Analyze the selected review comments",
+    description: "Send the selected review comments of the current step, with the context the reading displays, to the answering agent — only on this explicit action.",
+    inputSchema: z.object({
+      sessionId: z.string().optional(),
+      commentIds: z.array(z.string()),
+      question: z.string().optional()
+    }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId, commentIds, question }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    conversation.select(session);
+    // The selection identity this analysis is captured at, as a question is
+    // (ADR 0049): a change of Tour or Step while it streams bumps the
+    // revision, and the response carries the revision it was captured at.
+    const revision = session.revision;
+    // The one action that sends anything to an agent: the selected comments,
+    // each validated against the displayed Step, plus the Step Context the
+    // shared conversation composition grounds them in (ADR 0043).
+    const view = await review.ask(session, {
+      commentIds,
+      ...(question !== undefined ? { question } : {})
+    });
+    const latest = view.exchanges[view.exchanges.length - 1];
+    return {
+      content: [{
+        type: "text" as const,
+        text: latest?.answer ||
+          (view.responding ? "The answer is still in progress." : "The analysis was recorded.")
+      }],
+      structuredContent: { sessionId: session.id, revision, conversation: view }
     };
   });
 

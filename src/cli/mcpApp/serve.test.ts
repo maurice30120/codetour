@@ -224,10 +224,22 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       // generation tool is served. Ticket #461 added the View's own app-only
       // data tool (codetour_reading) beside the opening and navigation tools;
       // ticket #465 added the app-only conversation tools (codetour_ask,
-      // codetour_stop, codetour_close).
+      // codetour_stop, codetour_close); ticket #469 added the app-only review
+      // comment tools (codetour_review_comments, codetour_review_comment,
+      // codetour_review_ask).
       assert.deepEqual(
         tools.map(tool => tool.name).sort(),
-        ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"]
+        [
+          "codetour_ask",
+          "codetour_close",
+          "codetour_reading",
+          "codetour_review_ask",
+          "codetour_review_comment",
+          "codetour_review_comments",
+          "codetour_step",
+          "codetour_stop",
+          "show_codetour"
+        ]
       );
       const opening = tools.find(tool => tool.name === "show_codetour");
       const selection = tools.find(tool => tool.name === "codetour_step");
@@ -242,8 +254,16 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       assert.deepEqual(uiOf(reading)?.visibility, ["app"]);
       assert.equal(uiOf(reading)?.entrypoints, undefined);
       // Ticket #465: the conversation tools stay app-only with no Entrypoint,
-      // so the model neither sees nor calls them.
-      for (const name of ["codetour_ask", "codetour_stop", "codetour_close"]) {
+      // so the model neither sees nor calls them. Ticket #469: the review
+      // comment tools stay app-only too.
+      for (const name of [
+        "codetour_ask",
+        "codetour_stop",
+        "codetour_close",
+        "codetour_review_comments",
+        "codetour_review_comment",
+        "codetour_review_ask"
+      ]) {
         const tool = tools.find(candidate => candidate.name === name);
         assert.ok(tool, name + " ships in the bundle");
         assert.deepEqual(uiOf(tool)?.visibility, ["app"], name + " stays app-only");
@@ -325,7 +345,17 @@ test("the experimental model-opening opt-in is default-off in the shipped bundle
       const tools = (await client.listTools()).tools;
       assert.deepEqual(
         tools.map(tool => tool.name).sort(),
-        ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"]
+        [
+          "codetour_ask",
+          "codetour_close",
+          "codetour_reading",
+          "codetour_review_ask",
+          "codetour_review_comment",
+          "codetour_review_comments",
+          "codetour_step",
+          "codetour_stop",
+          "show_codetour"
+        ]
       );
       const opening = tools.find(tool => tool.name === "show_codetour");
       const selection = tools.find(tool => tool.name === "codetour_step");

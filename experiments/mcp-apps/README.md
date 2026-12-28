@@ -95,6 +95,24 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   start no probe, no agent and no process, and no context is sent unless the
   reader asks. The ACP façade gained the same close release on `session/close`
   (its `StepConversation` port grew an optional `close`).
+- **Review comments are implemented** (ticket #469): three app-only tools —
+  `codetour_review_comments` (list the selected Step's comments),
+  `codetour_review_comment` (annotate the displayed code or diff) and
+  `codetour_review_ask` (the explicit action that sends the selected comments
+  for analysis) — driven by the View's own review section, never by the model
+  and never automatically. Comments are created and reread through the Core
+  retention (`src/core/reviewComments.ts`) under the workspace's own Git
+  directory beside the Step Diff Link mirror (ADR 0048), so they survive the
+  reopening of the reader and two workspaces never mix theirs; each attaches
+  to the target the reading displays — the Step's file, the reader's line or
+  the resolved Tour Anchor line, and the comparison a diff Step shows. Reading
+  and writing comments start no probe, no agent and no process; only the
+  explicit analysis action sends anything, through the shared #465
+  conversation composition, which grounds the demand in the same Step Context
+  the reading displays (ADR 0043, via the one shared
+  `buildReviewAnalysisDemand` and `buildStepQuestionGrounding`). A failed or
+  interrupted analysis touches the conversation, never the retained comments,
+  and never enters the history a later analysis replays (ADR 0042).
 - Code reading **is** implemented (ticket #468): the target, the Tour Anchor,
   the Code Provenance, the shared Step Context code preview or complete diff,
   and the Step Diff Link all come from the production seams
@@ -776,3 +794,50 @@ hosting in Zed). Full evidence, exact commands and limits:
 [experiments/mcp-apps/ZED.md](ZED.md); decision record: ADR 0055.
 The verified Zed path remains the ACP façade (`zed-acp`, ADR 0052), whose
 editor navigation via adapter exists independently of this verdict.
+
+## Ticket #469 verification record (2026-12-28, macOS arm64, Node 24.18.0 / npm 12.0.1)
+
+**Automated** — all through the real wires, no internal structures asserted:
+
+- Root compiled suite `node scripts/run-compiled-tests.js dist/test` —
+  **882 tests: 872 pass, 0 fail, 10 skipped** (pre-existing skips), including
+  the new `src/core/reviewComments.test.ts` (**8/8**: create and reread after
+  reopening through a fresh store, exact-target filtering, two workspaces with
+  identical Tour ids isolated, one workspace answering under every spelling,
+  canonical storage path, refusal of unattachable comments, diff-comparison
+  retention, versioned atomic persistence, unreadable store refused) and the
+  new `src/cli/mcpApp/reviewComments.test.ts` (**7/7**), which drives the
+  production `createCodeTourAppServer` with the official MCP client over a
+  linked in-memory transport, the real Agent Controller and the deterministic
+  fake ACP agent as a real child process: app-only discovery and
+  explicit-session refusal with zero agent records on list/create; attachment
+  to the displayed Step's target (file, resolved Tour Anchor line, reader
+  range, diff comparison) and reread after a full reopen (fresh manager, store
+  and server over the same workspace); two workspaces with identical Tour ids
+  keeping their comments apart; the explicit action sending exactly the
+  selected comments — the Step Context block, then the demand last, the
+  unselected comment nowhere — and a later analysis on the same Step sending
+  only its demand (ADR 0042); refusals (empty selection, unknown identity,
+  another Step's comment) sending nothing; a failed and an interrupted
+  analysis preserving every comment and never entering the history a later
+  analysis replays.
+- `npm run test:contract --prefix experiments/mcp-apps` — **33/33**, including
+  the new spawned-server E2E: the server launched as a real process
+  (`tsx main.ts --http`) with `CODETOUR_ACP_COMMAND`/`CODETOUR_ACP_ARGS`
+  pointed at the built fake agent, observed over Streamable HTTP through the
+  official MCP client: model-free annotate and list (empty agent journal),
+  exact target attachment, the explicit analysis prompt asserted block by
+  block (Step Context, demand last, unselected comment absent), the bundle
+  carrying the review section ids, and a close/reopen rereading the retained
+  comments from disk.
+- `npm run test:session` **2/2**, `npm run test:ui` **5/5**,
+  `npm run test:clean-install` **1/1**, experiment `npm run typecheck` clean;
+  root script tests **124/124**, `npm run test:standalone` **12/12**,
+  `packages/agent-management` **101/101**, `npm run check:fast` **20/0**.
+
+**Not run**: no real Host painting of the review section (basic-host, VS Code
+Stable/Insiders + Copilot remain manual gates per the #463/#470 matrix); the
+View's review painting is verified through the server seam and the bundle
+content assertions only. Linux/Windows were not run locally. The annotation
+input attaches to the resolved Tour Anchor line (a reader-named line travels
+through the tool schema, not through a line picker in the View).
