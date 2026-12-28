@@ -917,18 +917,18 @@ run by anyone.
 
 ### Parity matrix (ticket #470 AC1)
 
-| Capability — expected behavior of the removed reader | basic-host (Streamable HTTP) | VS Code Stable (stdio) | VS Code Insiders (stdio) |
-|---|---|---|---|
-| **Navigation** — Previous/Next/direct selection, position N/M, Tour and Step switch, model-free | **A+M** — contract navigation test; live: Next 1/4→2/4, Previous, Tour switch, selectors, position updates; no agent journal until the first question | **—** not separately executed this pass (user decision, stated inline below: real Insiders stands in for the Stable target; no distinct Stable pass claimed) | **A+P** — stdio contract navigation test (this ticket); live inline Next/Previous worked in the real Copilot view (parent, **P**) |
-| **Restoration** — close/reopen restores the still-valid selection of the same session; an opening without identity starts isolated (#464) | **A+M** — contract: reopen with the session identity restores the selection, a refused step leaves it intact; live: close sent the teardown and released both agent processes; thread-Entrypoint reopen called `show_codetour` with `{}` and started a **new isolated session** (basic-host does not replay the opaque sessionId — host limit, #464 design, not a regression) | **—** (same decision as above) | **A** — stdio contract restores the selection on reopen (this ticket); live close/reopen in Copilot remains open (**P** gap) |
-| **Markdown** — headings, lists, links, code blocks through the shared ADR 0007 pipeline, sanitized under CSP | **A+M** — contract rich-Markdown and hostile-markup/CSP tests; live: h1, link, list and code block rendered in the sandbox | **—** | **A+P** — same bundle over stdio (this ticket); the real inline render showed the rich description (parent, **P**) |
-| **Images** — embedded images inlined as `data:` URIs; an unavailable image leaves text and navigation usable | **A+M** — contract image and unavailable-image tests; live: `img "Architecture"` rendered | **—** | **A** — same bundle (this ticket); live image painting in Copilot not explicitly recorded (**P** gap) |
-| **Mermaid** — existing fences drawn as sanitized SVG with zoom/pan/reset; invalid fence diagnostic; hostile fence sandboxed; zero LLM call | **A+M** — contract Mermaid tests (display, controls, invalid syntax, malicious fence) + diagram view-state unit tests; live: captioned figure with Zoom in/out/Reset clicked without error | **—** | **A** — same bundle (this ticket); live diagram painting in Copilot not explicitly recorded (**P** gap) |
-| **Code** — target, Tour Anchor, Code Provenance, numbered window; invalid anchor and unavailable code keep the description visible | **A+M** — contract #468 file-step tests; live: `src/first.ts:1`, provenance « Local changes », numbered window, Open-in-editor button | **—** | **A+P** — same bundle + stdio adapter contract (this ticket); the real inline render showed target `src/first.ts:1`, « Local changes » provenance and the code preview (parent, **P**) |
-| **Diffs** — Changes Tour diffs and Step Diff Links from the persisted snapshots despite local modifications; never substituted (ADR 0018/0043) | **A+M** — contract Changes Tour tests (modified/created/deleted/renamed, inaccessible commit); live: the complete unified diff of the snapshots rendered, **not** the deliberately wrong worktree content; created side named; provenance « Comparison 0b8089d → 15fc0bc » | **—** | **A** — same bundle (this ticket); live diff painting and diff-side opening in Copilot remain open (**P** gap) |
-| **Editor opening** — open the target or diff side through the declared per-surface adapter when available, else state the limit (ADR 0056) | **A** — contract: Host file URL with the limit stated for non-openable targets; adapter path pinned by the automated fake-CLI contracts; live click not exercised (**M** gap) | **—** | **A+P** — stdio adapter contract (this ticket); real-host verified by the parent (**P**): `code-insiders --goto …/src/second.ts:2` exited 0 showing Ln 2 Col 1, and the user confirmed Next → Open in editor through merge `5ed664c` with the declared adapter |
-| **Conversations** — first message carries the Step Context (description, code/diff, provenance, completed history) with the question last; follow-ups send only the question; return finds the Step's exchanges; stop/error/late responses excluded; one technical session per reader; two workspaces isolated | **A+M** — wire tests (real Agent Controller + fake ACP agent) and the spawned-server E2E; live: question and answer painted; the journal shows the Step Context **identical to the displayed version** (same provenance, same code window) then the question last, `mcpServers: []` (the reader server is not relayed), the later analysis demand alone on the same session, and both agent processes released on close | **—** | **A+P** — the same wire suites run against the production server, transport-independent (this ticket); the real inline render showed the Conversation section with Ask/Stop painted (parent, **P**); a live Copilot question, return and conversation restoration remain open (**P** gap) |
-| **Review** — comments retained per workspace and Step across reopen; reading/writing starts no agent; only the explicit analysis sends the selected comments with the Step Context; failed/interrupted analyses preserve them | **A+M** — Core retention tests, wire tests and the spawned-server E2E; live: annotate started no agent (journal unchanged), the comment listed with its target `src/first.ts:1`, the analysis painted in the Step's conversation with a demand-only prompt, and the comment still listed in a **new** session after close (retention survives; the new session's conversation is correctly empty) | **—** | **A+P** — the same suites (this ticket); the real inline render showed the Review section with Annotate/Analyze selected painted (parent, **P**); live comment creation and explicit analysis in Copilot remain open (**P** gap) |
+| Capability — expected behavior of the removed reader | basic-host (Streamable HTTP) | VS Code Stable (stdio) | VS Code Insiders (stdio) | Vibe App Server boundary (stdio) |
+|---|---|---|---|---|
+| **Navigation** — Previous/Next/direct selection, position N/M, Tour and Step switch, model-free | **A+M** — contract navigation test; live: Next 1/4→2/4, Previous, Tour switch, selectors, position updates; no agent journal until the first question | **—** not separately executed this pass (user decision, stated inline below: real Insiders stands in for the Stable target; no distinct Stable pass claimed) | **A+P** — stdio contract navigation test (this ticket); live inline Next/Previous worked in the real Copilot view (parent, **P**) | **A** — spec #490 boundary run: A→B→A through `session/mcpApp/callTool` (revisions 0→1→2), still working after a failed model turn; no client painting (see [VIBE.md](VIBE.md)) |
+| **Restoration** — close/reopen restores the still-valid selection of the same session; an opening without identity starts isolated (#464) | **A+M** — contract: reopen with the session identity restores the selection, a refused step leaves it intact; live: close sent the teardown and released both agent processes; thread-Entrypoint reopen called `show_codetour` with `{}` and started a **new isolated session** (basic-host does not replay the opaque sessionId — host limit, #464 design, not a regression) | **—** (same decision as above) | **A** — stdio contract restores the selection on reopen (this ticket); live close/reopen in Copilot remains open (**P** gap) | **A** — spec #490 boundary run: refused selections (unknown identity, out-of-workspace Tour) leave the selection intact (revision unchanged); same-session restore pinned by the #464 contract; no client reopen driven |
+| **Markdown** — headings, lists, links, code blocks through the shared ADR 0007 pipeline, sanitized under CSP | **A+M** — contract rich-Markdown and hostile-markup/CSP tests; live: h1, link, list and code block rendered in the sandbox | **—** | **A+P** — same bundle over stdio (this ticket); the real inline render showed the rich description (parent, **P**) | **A** — spec #490 boundary run: the sanitized `descriptionHtml` travels in every reading; no client painting |
+| **Images** — embedded images inlined as `data:` URIs; an unavailable image leaves text and navigation usable | **A+M** — contract image and unavailable-image tests; live: `img "Architecture"` rendered | **—** | **A** — same bundle (this ticket); live image painting in Copilot not explicitly recorded (**P** gap) | **—** not exercised at the boundary this pass (spec #490) |
+| **Mermaid** — existing fences drawn as sanitized SVG with zoom/pan/reset; invalid fence diagnostic; hostile fence sandboxed; zero LLM call | **A+M** — contract Mermaid tests (display, controls, invalid syntax, malicious fence) + diagram view-state unit tests; live: captioned figure with Zoom in/out/Reset clicked without error | **—** | **A** — same bundle (this ticket); live diagram painting in Copilot not explicitly recorded (**P** gap) | **—** not exercised at the boundary this pass (spec #490) |
+| **Code** — target, Tour Anchor, Code Provenance, numbered window; invalid anchor and unavailable code keep the description visible | **A+M** — contract #468 file-step tests; live: `src/first.ts:1`, provenance « Local changes », numbered window, Open-in-editor button | **—** | **A+P** — same bundle + stdio adapter contract (this ticket); the real inline render showed target `src/first.ts:1`, « Local changes » provenance and the code preview (parent, **P**) | **A** — spec #490 boundary run: target, anchor line, Code Provenance and the numbered code window verified in the step A/B readings |
+| **Diffs** — Changes Tour diffs and Step Diff Links from the persisted snapshots despite local modifications; never substituted (ADR 0018/0043) | **A+M** — contract Changes Tour tests (modified/created/deleted/renamed, inaccessible commit); live: the complete unified diff of the snapshots rendered, **not** the deliberately wrong worktree content; created side named; provenance « Comparison 0b8089d → 15fc0bc » | **—** | **A** — same bundle (this ticket); live diff painting and diff-side opening in Copilot remain open (**P** gap) | **—** not exercised at the boundary this pass (spec #490) |
+| **Editor opening** — open the target or diff side through the declared per-surface adapter when available, else state the limit (ADR 0056) | **A** — contract: Host file URL with the limit stated for non-openable targets; adapter path pinned by the automated fake-CLI contracts; live click not exercised (**M** gap) | **—** | **A+P** — stdio adapter contract (this ticket); real-host verified by the parent (**P**): `code-insiders --goto …/src/second.ts:2` exited 0 showing Ln 2 Col 1, and the user confirmed Next → Open in editor through merge `5ed664c` with the declared adapter | **—** not exercised (no client link handling driven; spec #490) |
+| **Conversations** — first message carries the Step Context (description, code/diff, provenance, completed history) with the question last; follow-ups send only the question; return finds the Step's exchanges; stop/error/late responses excluded; one technical session per reader; two workspaces isolated | **A+M** — wire tests (real Agent Controller + fake ACP agent) and the spawned-server E2E; live: question and answer painted; the journal shows the Step Context **identical to the displayed version** (same provenance, same code window) then the question last, `mcpServers: []` (the reader server is not relayed), the later analysis demand alone on the same session, and both agent processes released on close | **—** | **A+P** — the same wire suites run against the production server, transport-independent (this ticket); the real inline render showed the Conversation section with Ask/Stop painted (parent, **P**); a live Copilot question, return and conversation restoration remain open (**P** gap) | **—** not exercised (no question asked; the #490 scope is no-LLM reading; spec #490) |
+| **Review** — comments retained per workspace and Step across reopen; reading/writing starts no agent; only the explicit analysis sends the selected comments with the Step Context; failed/interrupted analyses preserve them | **A+M** — Core retention tests, wire tests and the spawned-server E2E; live: annotate started no agent (journal unchanged), the comment listed with its target `src/first.ts:1`, the analysis painted in the Step's conversation with a demand-only prompt, and the comment still listed in a **new** session after close (retention survives; the new session's conversation is correctly empty) | **—** | **A+P** — the same suites (this ticket); the real inline render showed the Review section with Annotate/Analyze selected painted (parent, **P**); live comment creation and explicit analysis in Copilot remain open (**P** gap) | **—** not exercised this pass (spec #490) |
 
 **Opening-mode caveat for the VS Code columns.** Entrypoints are absent from
 the installed Insiders build, so the parent's live Insiders session opened
@@ -936,6 +936,21 @@ the reader through the documented experimental opt-in
 (`CODETOUR_EXPERIMENTAL_MODEL_OPENING=1`) — a **model-mediated** opening, not
 model-free opening. Model-free opening is verified only in basic-host
 (**A+M**, this ticket); the opt-in does not validate it (spec #457 decision 4).
+
+**Vibe column caveat (spec #490).** The Vibe column records evidence at the
+**Vibe App Server boundary** (`session/mcpApp/readResource` and
+`session/mcpApp/callTool` over stdio, driven against the distributed
+vibe-app-server 3.2.9 with no model call) — the public boundary a graphical
+client uses, not a painted client view. The **Vibe terminal 3.2.9 cannot
+render `ui://` resources at all** (static binary inspection: zero
+`mcpServerApps`/`session/mcpApp`/`ui://`/`resourceUri` strings; NO-GO as a
+reader host — use the terminal reader), and **Vibe Desktop was not installed**
+(not verified; it declares `mcpServerApps` per the App Server's own source
+comments, DSK-2287). No Entrypoints support exists in Vibe 3.2.9, so opening
+from a client UI without a model call remains an open gate; full
+compatibility (the five capabilities in one real client) is **not claimed**
+for any Vibe client. Full record, procedure and the five-capability matrix:
+[VIBE.md](VIBE.md).
 
 ### Path verification (ticket #470 AC2 — Step Context version, interruption, return, isolation)
 
@@ -1120,3 +1135,65 @@ checks below were rerun on the merged tree with Node 24.18.0 / npm 12.0.1:
 
 No real Host run, push, GitHub mutation or real host-settings change was
 performed for the merge; the live gates listed above remain open.
+
+## Spec #490 verification record — Mistral Vibe compatibility (2026-12-28, macOS arm64)
+
+**Scope.** Add Mistral Vibe to the host compatibility matrix: a reproducible
+procedure from server registration to A → B → A and back, the five
+capabilities evaluated separately, and an honest verdict per Vibe client.
+Docs-only delta (this record, the matrix column above, [VIBE.md](VIBE.md) and
+the USER-GUIDE section); no source change, no new test bench. Base:
+integration tip `3527253`, bundle built with the pinned Node 24.18.0.
+
+**Witness (official-client contract, same bundle).** `npm run test:contract
+--prefix experiments/mcp-apps` **34/34 pass** on this exact tree — the bundle
+meets the common contract, so host-side results isolate to the host.
+
+**Verified live at the Vibe App Server boundary** (distributed
+vibe-app-server 3.2.9 over its public stdio JSON-RPC, temporary `VIBE_HOME`,
+scrubbed environment, `VIBE_TEST_DISABLE_KEYRING=1`, invalid model key so the
+model is demonstrably unreachable; no turn enqueued unless stated):
+
+- Registration: `vibe mcp add codetour --transport stdio … --arg=--stdio
+  --env CODETOUR_WORKSPACE=…` writes the `[[mcp_servers]]` entry.
+- Discovery: server `enabled`, **10 tools**, all `enabled: false`
+  (model-invisible); `session/mcpApp/readResource` serves
+  `ui://codetour/reader` (282,508 chars, `text/html;profile=mcp-app`, source
+  fingerprint `7219b8b1…`).
+- Opening call without model: `session/mcpApp/callTool show_codetour {}` →
+  minimal acknowledgement + opaque `sessionId`, no reading data.
+- Navigation without model: `codetour_reading` / `codetour_step` A → B → A
+  (revisions 0→1→2, titles/targets/code windows correct at each step).
+- Refusals without mutation: unknown tool, invalid arguments, unknown session
+  identity, out-of-workspace Tour id — all refused; the selection never moved.
+- Model unavailable: one explicit turn failed 401 `model_unauthorized`; the
+  log holds **exactly one** model-call line (that turn) — zero during
+  discovery/opening/navigation; navigation still worked after the failure.
+- `capabilities.mcp_server_apps: true` changes nothing at the boundary;
+  with `CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` only `show_codetour` becomes
+  model-visible (`enabled: true`), the other nine stay app-only.
+
+**Verdicts.** App Server boundary: **GO** (all five capability areas hold
+there). Vibe terminal 3.2.9 as reader host: **NO-GO** (binary inspection: no
+`mcpServerApps`/`session/mcpApp`/`ui://`/`resourceUri`; MCP server management
+only) — the terminal reader (`codetour --renderer terminal`) is the reading
+path there, **verified** on the same Tour (paints step 1/2, target, title,
+description, code window; arrow keys A → B → A). Vibe Desktop: **not
+verified** (not installed; declares `mcpServerApps` per source comments,
+DSK-2287). No Entrypoints support in Vibe 3.2.9; opening from a client UI
+without a model call remains an open gate; **full compatibility is not
+claimed** for any Vibe client.
+
+**Isolation findings.** A temporary `VIBE_HOME` alone does not isolate
+OS-keyring credentials (a real account `whoami_cache.json` appeared without
+`VIBE_TEST_DISABLE_KEYRING=1`); a credential-less `session/start` is refused
+("Missing MISTRAL_API_KEY") in 3.2.9 — the model-unavailable state uses an
+invalid key. No existing session, configuration or installation was modified.
+
+**Observation for the #457 owner (out of #490 scope, not fixed):** the
+reading payload's `message` field reads "This Tour has no steps." even when a
+step is selected (`renderReading`, `src/cli/mcpApp/server.ts`); benign — the
+text fallback uses it only when no step summary exists.
+
+Full evidence, exact request/response shapes, the five-capability matrix and
+the not-run list: [VIBE.md](VIBE.md).
