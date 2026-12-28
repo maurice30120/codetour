@@ -9,7 +9,12 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
 ## Scope of this initial commit
 
 - One standard MCP Apps UI resource: `ui://codetour/reader`.
-- One model-visible entry tool: `show_codetour`.
+- One app-only opening tool: `show_codetour`, declared with `visibility:
+  ["app"]` and `entrypoints: [{ "type": "global" }, { "type": "thread" }]`
+  (ticket #460, spec #457 decision 2). The model neither sees nor calls it:
+  the reader opens on an explicit **user action** from the Host's own UI —
+  globally (app list) or inside a thread — with no arguments. ACP never forces
+  an opening; no ACP code path references this server or its tools.
 - One app-only, read-only tool: `codetour_step`, called directly by the View
   for previous/next and selectors without spending LLM tokens.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
@@ -85,7 +90,13 @@ artifact, rebuilds from zero and boots the server against the official MCP
 client; `npm run test:contract --prefix experiments/mcp-apps` runs the full
 protocol contract (discovery, metadata, resource read, initial selection,
 navigation on a real two-step Tour, and refused invalid or out-of-workspace
-selections leaving the current selection intact). Since ticket #466 the
+selections leaving the current selection intact). Since ticket #460 the
+contract also pins the opening metadata on `show_codetour` (app-only
+visibility, global and thread Entrypoints, no required input), a
+self-contained bundle, Next/Previous/direct selection with close and reopen,
+empty-Tour and no-Tours workspaces, and a refusal matrix (foreign Tour,
+arbitrary paths, invalid step indices) that never mutates the selection.
+Since ticket #466 the
 contract also verifies, through the official client on a real Tour fixture:
 rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
 filtering of scripts, event-handler attributes and dangerous URIs; the served
@@ -112,8 +123,11 @@ SERVERS='["http://127.0.0.1:3001/mcp"]' npm run start
 
 Open http://localhost:8080. The explicit IPv4 loopback endpoint matches the
 CodeTour server bound to `127.0.0.1` (and avoids a localhost IPv6 mismatch).
-The host can also default to `http://localhost:3001/mcp`. Call
-`show_codetour` to open the View.
+The host can also default to `http://localhost:3001/mcp`. Since ticket #460 the
+model-facing tool list stays empty (both tools are app-only): open the reader
+by clicking **Show CodeTour** under **Apps** (global Entrypoint) or under
+**In this conversation** (thread Entrypoint). The Host calls `show_codetour`
+with `{}` on that click and renders `ui://codetour/reader` in its sandbox.
 
 Expected manual checks:
 
@@ -125,12 +139,69 @@ Expected manual checks:
    report safe UI states or explicit errors.
 5. The same View loads in a second MCP Apps-compliant host unchanged.
 
+## Ticket #460 verification record (2026-12-28, macOS 26.6.2 arm64)
+
+**Automated** (Node 24.18.0, the pinned toolchain): `npm run typecheck`,
+`npm run test:contract` (6 protocol tests through the official MCP client
+2.3.1 over Streamable HTTP) and `npm run test:clean-install` all pass. The
+contract suite pins: discovery and the #460 opening metadata on
+`show_codetour` (Entrypoints global + thread, `visibility: ["app"]`,
+resource `ui://codetour/reader`, no required input), the resource read, a
+self-contained bundle (no external origin loaded), initial selection,
+Next/Previous/direct selection on a real two-step Tour, close and reopen
+with the selection restored, empty-Tour and no-Tours workspaces, and
+refusal of out-of-workspace, arbitrary-path and invalid-step selections
+without mutating the current selection.
+
+**Manual Host run — VERIFIED** with the unmodified upstream
+`basic-host` 2.2.0 (`@modelcontextprotocol/ext-apps-basic-host`), ext-apps
+repo commit `28501ce` cloned 2026-12-28, served with bun 1.3.10 against this
+server (SDK `@modelcontextprotocol/ext-apps` 2.2.0, `server` 2.3.1,
+`client` 2.3.1) on Node 24.18.0, driven in Chromium 159 via Playwright
+against a real two-step Git fixture plus a zero-step Tour:
+
+- The Host connected over **Streamable HTTP** to `http://127.0.0.1:3001/mcp`
+  and discovered `show_codetour`, `codetour_step` and `ui://codetour/reader`.
+- Both Entrypoints rendered as user actions: **Apps** (global) and **In this
+  conversation** (thread). The model-facing tool list stayed **empty**
+  (app-only visibility respected by the Host).
+- Clicking the global Entrypoint called `show_codetour` with `{}` and rendered
+  the reader in the Host's double-iframe sandbox: Tour/Step selectors,
+  position **1 / 2**, title, target `src/first.ts:1`, description.
+- Next → 2 / 2 (`src/second.ts:1`, Next disabled), Previous → 1 / 2, direct
+  Step selection → 2 / 2, Tour switch → zero-step Tour showed "No steps" /
+  "This Tour has no steps." — all without any model or ACP session.
+- Closing the call (×) sent the teardown; reopening via the **thread**
+  Entrypoint restored the exact selection (Demo Tour, step 2 / 2).
+- Evidence: Playwright accessibility snapshots and the Host console log
+  (`[HOST] Connected via Streamable HTTP transport`, `Calling tool
+  show_codetour with input {}`, `Reading UI resource: ui://codetour/reader`).
+  The only console error was a benign `favicon.ico` 404. No screenshot file
+  was saved: the Playwright output root is the off-limits main checkout.
+- Limitation: the shared Playwright browser was navigated away once mid-run
+  by another local session (a transient foreign server on port 8457); the
+  run was repeated and the results above come from the repeated run.
+
+**Not run**: VS Code Stable/Insiders with Copilot (ticket #463) and Zed
+(ticket #473). No LLM token or host-permission measurement was taken; the
+basic-host has no model, so "no LLM call" here means no model exists in the
+Host, not a metered zero.
+
+**Post-merge addendum (integration tip `6aa19cf`, ticket #466 merged)**: the
+#466 merge was resolved on `ticket/457-460` preserving both behaviors — the
+#460 app-only global/thread Entrypoints above and #466's sanitized rich
+HTML/CSP. The contract suite was consolidated onto one shared fixture helper
+(9 tests: the 6 #460 tests plus #466's rich-Markdown, hostile-markup/CSP and
+unavailable-image tests, assertions unchanged) and typecheck, contract and
+clean-install suites were re-run green on the merged tree.
+
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
 The automated suites exercise the **official MCP Client SDK** over loopback
 HTTP but do not render a browser iframe; they run in CI on Linux, Windows and
-macOS (ticket #459). The official basic-host browser test remains a distinct
-required acceptance check. **No manual VS Code, Zed, or basic-host run has yet
-been performed as part of this change.**
+macOS (ticket #459). The official basic-host browser test is a distinct
+required acceptance check: **performed and VERIFIED on 2026-12-28 for ticket
+#460** (see the verification record above). **No manual VS Code or Zed run has
+yet been performed** (tickets #463 and #473).
 
 ## Next gate: Zed
 
