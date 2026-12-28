@@ -4,7 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import * as acp from "@agentclientprotocol/sdk";
-import { messageOf } from "codetour-agent-management";
+import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME, messageOf } from "codetour-agent-management";
 import { codetourLauncher, isPortableLauncher, verifyLauncher } from "./agentIntegrations";
 import type { SelectionSession } from "./agentSelection";
 import { repositoryRoot } from "./workspaceTours";
@@ -240,8 +240,10 @@ function proposalBase(proposal: HostRegistrationProposal) {
 // The VS Code MCP Apps reader: the workspace-root `.mcp.json` server entry the
 // Host reads, launching the shipped `codetour mcp-app serve --stdio` entry
 // (ticket #471) against this workspace. The shape matches the documented
-// template in experiments/mcp-apps/VSCODE.md.
-const VSCODE_MCP_SERVER_KEY = "codetourApp";
+// template in experiments/mcp-apps/VSCODE.md. The registration key is the one
+// canonical server name shared with the #461 relay guard and the Copilot
+// launch entry (spec #457 follow-up) — never a duplicated literal.
+const VSCODE_MCP_SERVER_KEY = CODETOUR_GRAPHICAL_MCP_SERVER_NAME;
 
 function vscodeMcpEntry(workspaceRoot: string): Record<string, unknown> {
   const launcher = codetourLauncher();
