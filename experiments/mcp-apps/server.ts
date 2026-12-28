@@ -24,20 +24,62 @@ function workspaceRoot(): string {
   }
 }
 
+interface ReadingSelection {
+  tourId: string;
+  stepIndex: number;
+}
+
+/**
+ * One current reading selection per workspace, held above the server instance:
+ * the HTTP transport builds a fresh McpServer per request, so per-instance
+ * state would not survive between calls. Only a fully validated selection is
+ * ever written — a refused Tour or Step throws before touching this store, so
+ * an invalid step leaves the selection intact (ticket #459).
+ */
+const readingSelections = new Map<string, ReadingSelection>();
+
+function stepIndexValid(tour: { steps: unknown[] }, index: number): boolean {
+  return tour.steps.length === 0
+    ? index === 0
+    : Number.isSafeInteger(index) && index >= 0 && index < tour.steps.length;
+}
+
 async function currentReading(tourId?: string, requestedIndex = 0) {
   const workspace = workspaceRoot();
   const tours = await discoverWorkspaceTours(workspace);
-  const selected = tourId === undefined ? tours[0] : tours.find(tour => tour.id === tourId);
-  if (tourId !== undefined && !selected) {
-    throw new Error("Requested Tour is no longer available in this workspace.");
+  let selected: (typeof tours)[number] | undefined;
+  let index: number;
+  if (tourId === undefined) {
+    // Opening the reader restores the workspace's current selection when it
+    // is still valid; otherwise reading starts at the first Tour's first step.
+    const remembered = readingSelections.get(workspace);
+    const rememberedTour = remembered
+      ? tours.find(tour => tour.id === remembered.tourId)
+      : undefined;
+    if (remembered && rememberedTour && stepIndexValid(rememberedTour, remembered.stepIndex)) {
+      selected = rememberedTour;
+      index = remembered.stepIndex;
+    } else {
+      selected = tours[0];
+      index = 0;
+    }
+    if (selected) {
+      readingSelections.set(workspace, { tourId: selected.id, stepIndex: index });
+    }
+  } else {
+    selected = tours.find(tour => tour.id === tourId);
+    if (!selected) {
+      throw new Error("Requested Tour is no longer available in this workspace.");
+    }
+    if (!Number.isSafeInteger(requestedIndex) || requestedIndex < 0) {
+      throw new Error("Step index must be a non-negative integer.");
+    }
+    if (selected.steps.length && requestedIndex >= selected.steps.length) {
+      throw new Error("Requested Step is no longer available in this Tour.");
+    }
+    index = selected.steps.length ? requestedIndex : 0;
+    readingSelections.set(workspace, { tourId: selected.id, stepIndex: index });
   }
-  if (!Number.isSafeInteger(requestedIndex) || requestedIndex < 0) {
-    throw new Error("Step index must be a non-negative integer.");
-  }
-  if (selected && selected.steps.length && requestedIndex >= selected.steps.length) {
-    throw new Error("Requested Step is no longer available in this Tour.");
-  }
-  const index = selected?.steps.length ? requestedIndex : 0;
   const step = selected?.steps[index];
   return {
     tours: tours.map(tour => ({

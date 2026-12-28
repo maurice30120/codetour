@@ -441,7 +441,8 @@ Use Edit in the CodeTour tree or comment toolbar. The extension opens an untitle
 CodeTour uses **one MCP App interface** for every compatible host. Browser
 playback no longer has a custom CodeTour HTTP reader or a static HTML export.
 The CLI options `--renderer web`, `--renderer html` and `--no-open` have
-been removed (issue #457).
+been removed (issue #457); the CLI accepts only `--renderer terminal` (the
+default) and `--renderer vscode`, and refuses the removed names.
 
 To read a Tour in VS Code, connect the CodeTour MCP Apps server to Copilot
 and invoke `show_codetour`. See
@@ -453,9 +454,36 @@ server in local HTTP mode and connect it to the upstream
 The browser itself is not a host: basic-host supplies the generic sandbox and
 MCP bridge. See [browser setup](experiments/mcp-apps/README.md).
 
+### Building and running from a clean checkout
+
+The server imports CodeTour's production TypeScript, whose `codetour-*`
+package imports resolve to each package's built `dist/`. The experiment's
+build compiles every transitive workspace package before the UI bundle, so a
+clean checkout needs no pre-existing artifacts (ticket #459):
+
+```bash
+# From the repository root
+npm ci
+npm ci --prefix packages/description-renderer
+npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund
+npm run build --prefix experiments/mcp-apps   # renderer + agent-management + UI bundle
+CODETOUR_WORKSPACE=/absolute/path/to/worktree npm run start --prefix experiments/mcp-apps -- --http
+```
+
+`npm run start` (and `start:stdio`) rebuilds first, so the reader is
+executable from a clean install without a separate build step. The server
+listens on `127.0.0.1:3001/mcp` by default (`PORT` overrides). Two automated
+suites guard this flow on Linux, Windows and macOS in CI:
+`test:clean-install` (rebuild from zero artifacts, then boot and discover)
+and `test:contract` (official MCP client: tool discovery, resource read,
+real Tour Step selection, and refused invalid or out-of-workspace selections
+leaving the current selection intact).
+
 The MCP Apps reader is experimental. It currently provides Tour and Step
 selectors, previous/next navigation, and the step description as source text.
 Full Markdown/Mermaid rendering, code/diff navigation, and Step conversations
 have not yet been validated in the new UI; those features are not promised
 by this initial migration. Terminal playback and the VS Code extension remain
-separate non-browser integrations.
+separate non-browser integrations. The automated contract suites run in CI on
+all three desktop operating systems; no manual basic-host, VS Code or Zed host
+run has been performed yet — see issue #457 for that evidence when it lands.

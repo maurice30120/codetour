@@ -15,6 +15,18 @@ retain it as an Actions artifact.
 
 The compiled test job also runs the agent-management package tests on each OS.
 
+The `mcp-apps` job validates the experimental MCP Apps reader
+(`experiments/mcp-apps/`) on Linux, Windows and macOS (`macos-15-intel`, same
+runner-acquisition constraint as above). After the root and description-renderer
+installs it runs two suites: `test:clean-install` deletes every build artifact
+and proves the experiment's `npm run build` recompiles the transitive workspace
+packages (`codetour-description-renderer`, `codetour-agent-management`) before
+the server boots, and `test:contract` drives the server with the official MCP
+v2 client over loopback HTTP (tool discovery, resource read, Tour Step
+navigation, refused selections leaving the current selection intact). These
+protocol suites do not substitute for the manual upstream basic-host and VS
+Code host checks recorded in issue #457.
+
 To download an installable VSIX, publish a GitHub release. The Release workflow
 checks out its tag and, on five runners (`darwin-arm64`, `darwin-x64`,
 `linux-x64`, `linux-arm64`, `win32-x64`), packages the platform VSIX and the
