@@ -145,7 +145,7 @@ async function readManagedFile(target: string): Promise<string | undefined> {
 // and probing its own script would run it again. Without the marker the
 // documented portable command is recorded, and `verifyLauncher` has nothing to
 // prove.
-function codetourLauncher(): { command: string; args: string[] } {
+export function codetourLauncher(): { command: string; args: string[] } {
   const entry = process.env.CODETOUR_CLI_ENTRY;
   const script = entry ? path.resolve(entry) : undefined;
   // A published entry that is not a script file describes no launchable CLI:
@@ -158,11 +158,11 @@ function codetourLauncher(): { command: string; args: string[] } {
   return { command: "codetour", args: [] };
 }
 
-function isPortableLauncher(launcher: { command: string; args: string[] }): boolean {
+export function isPortableLauncher(launcher: { command: string; args: string[] }): boolean {
   return launcher.command === "codetour" && launcher.args.length === 0;
 }
 
-function verifyLauncher(agent: string): void {
+export function verifyLauncher(agent: string, reinstallCommand?: string): void {
   const launcher = codetourLauncher();
   // Nothing was observed about this process, so there is nothing to prove; the
   // portable command is verified by the session that runs it.
@@ -178,7 +178,7 @@ function verifyLauncher(agent: string): void {
     throw new Error(
       `The CodeTour launch contract could not be verified ('${[launcher.command, ...launcher.args].join(" ")}'). ` +
       (detail ? `${detail} ` : "") +
-      `Keep the CLI at this path, or re-run 'codetour --install ${agent}' from the installation to use.`
+      `Keep the CLI at this path, or re-run '${reinstallCommand ?? `codetour --install ${agent}`}' from the installation to use.`
     );
   }
 }

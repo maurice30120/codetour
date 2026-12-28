@@ -244,6 +244,13 @@ that ships in the archive — one server, two launch entries. The experimental
 model-opening opt-in above works identically through the installed entry
 (`CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` in `env`).
 
+**Automated alternative (ticket #472):** from the Git worktree to register,
+`codetour host setup vscode` proposes exactly this `.mcp.json` entry, displays
+it, and writes it only after an interactive approval; `codetour host remove
+vscode` deletes only the entry this CLI wrote. `codetour host list` shows the
+state of every proposal. See ADR 0054 and `USER-GUIDE.md` §"Registering a Host
+from the CLI".
+
 > **Ticket #460 changed the opening flow, and ticket #463 recorded the VS Code
 > outcome.** `show_codetour` is app-only (`visibility: ["app"]`) with `global`
 > and `thread` Entrypoints, so a model no longer sees or calls it by default:

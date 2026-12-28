@@ -486,6 +486,38 @@ declaration; a Host launches the command itself. The single-file UI ships as
 [the standalone distribution notes](src/cli/standalone-distribution.md) for the
 full contract.
 
+### Registering a Host from the CLI (ticket #472)
+
+Instead of hand-writing the Host configuration, the installed CLI can propose
+it, show the exact changes, and apply them only after your approval:
+
+```bash
+codetour host list            # every proposal and its state; writes nothing
+codetour host setup vscode    # propose the workspace .mcp.json MCP entry
+codetour host setup zed       # propose the user settings.json ACP entry
+codetour host remove vscode   # remove only the entries this CLI owns
+```
+
+`host setup` prints the target file, the key path and the exact JSON entry,
+then asks one approval in an interactive terminal. Any answer but an explicit
+`y`/`yes` — including pressing Enter or Ctrl-D — refuses, and nothing is
+written; without a terminal the plan is displayed but cannot be approved.
+Today the supported proposals are the VS Code MCP Apps reader (workspace-root
+`.mcp.json`, `mcpServers.codetourApp` launching `codetour mcp-app serve
+--stdio` for the current Git worktree) and the Zed ACP agent (user
+`settings.json`, `agent_servers.CodeTour` launching `codetour acp serve`).
+Capabilities a Host does not have are reported and never written (VS Code has
+no documented external-ACP surface; Zed MCP Apps is still under evaluation),
+and a key that already holds a different entry is reported as a conflict and
+left untouched. Configuration files are read as strict JSON: a file with
+comments (JSONC, common in Zed settings) is refused untouched — edit it by
+hand in that case. Re-running an approved setup changes nothing, and each
+applied entry is launch-verified by completing the MCP or ACP handshake the
+Host would perform. `host remove` deletes only an entry that still matches
+exactly what this CLI wrote — user edits, other installations and all
+third-party settings are preserved and reported. See ADR 0054 for the decision
+record.
+
 ### Building and running from a clean checkout
 
 The server imports CodeTour's production TypeScript, whose `codetour-*`
