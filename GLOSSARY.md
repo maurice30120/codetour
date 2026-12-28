@@ -155,7 +155,7 @@ The one object a Playback Surface owns to select, probe, launch and release the 
 _Avoid_: Conversation controller, agent manager, agent stack
 
 **ACP Session**:
-One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash or a change of agent releases the session with its process.
+One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash, a change of agent or the reader's close releases the session with its process.
 _Avoid_: Chat session, Step Chat session, ACP connection
 
 **Host Session**:

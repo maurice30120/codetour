@@ -32,6 +32,22 @@ type Step = {
   diffLink?: DiffLink;
   targetUrl?: string;
 };
+/** One exchange of the Step's Tour Step Conversation, as the engine stores it. */
+type ConversationExchange = {
+  question: string;
+  answer: string;
+  activity?: string;
+  pending?: boolean;
+  interrupted?: boolean;
+  failed?: boolean;
+  contextDiagnostic?: string;
+};
+/** The selected Step's Tour Step Conversation (ticket #465). */
+type Conversation = {
+  exchanges: ConversationExchange[];
+  responding: boolean;
+  capturedProvenance?: string;
+};
 type Reading = {
   /** The reading-session identity the server issued (ticket #464). */
   sessionId: string;
@@ -41,6 +57,8 @@ type Reading = {
   selectedTourId: string | null;
   selectedIndex: number;
   step: Step | null;
+  /** The selected Step's conversation, when the reader has asked anything. */
+  conversation?: Conversation;
   message?: string;
 };
 
@@ -70,6 +88,12 @@ const openArrival = element<HTMLButtonElement>("openArrival");
 const openBase = element<HTMLButtonElement>("openBase");
 const diffLinkCommand = element<HTMLParagraphElement>("diffLinkCommand");
 const diffLinkLimit = element<HTMLParagraphElement>("diffLinkLimit");
+const conversationSection = element<HTMLDivElement>("conversationSection");
+const conversationList = element<HTMLDivElement>("conversation");
+const conversationEmpty = element<HTMLParagraphElement>("conversationEmpty");
+const questionInput = element<HTMLInputElement>("question");
+const askButton = element<HTMLButtonElement>("ask");
+const stopButton = element<HTMLButtonElement>("stop");
 const error = element<HTMLParagraphElement>("error");
 
 let reading: Reading | null = null;
@@ -116,6 +140,51 @@ async function openViaHost(url: string, limit: HTMLElement): Promise<void> {
     limit.textContent = "The host could not open the link: " +
       (cause instanceof Error ? cause.message : String(cause));
   }
+}
+
+/**
+ * Paints the selected Step's Tour Step Conversation (ticket #465). Exchanges
+ * render as text, never interpolated HTML — the agent's answer is untrusted
+ * too. A Step nobody asked about shows the empty hint and stays askable; the
+ * Stop button follows the engine's own response-in-progress flag.
+ */
+function renderConversation(conversation: Conversation | undefined, hasStep: boolean) {
+  conversationSection.hidden = !hasStep;
+  askButton.disabled = !hasStep;
+  const exchanges = conversation?.exchanges ?? [];
+  conversationEmpty.hidden = exchanges.length > 0;
+  conversationList.replaceChildren(...exchanges.map(exchange => {
+    const row = document.createElement("div");
+    row.className = "exchange";
+    const question = document.createElement("p");
+    question.className = "exchange-question";
+    question.textContent = "Q: " + exchange.question;
+    const answer = document.createElement("p");
+    answer.className = "exchange-answer";
+    answer.textContent = "A: " + (exchange.answer || exchange.activity || "…");
+    row.append(question, answer);
+    const state = exchange.pending
+      ? "Answer in progress…"
+      : exchange.interrupted
+        ? "Interrupted — excluded from the history a later question replays."
+        : exchange.failed
+          ? "Failed — excluded from the history a later question replays."
+          : "";
+    if (state) {
+      const stateLine = document.createElement("p");
+      stateLine.className = "exchange-state";
+      stateLine.textContent = state;
+      row.append(stateLine);
+    }
+    if (exchange.contextDiagnostic) {
+      const diagnostic = document.createElement("p");
+      diagnostic.className = "exchange-diagnostic";
+      diagnostic.textContent = exchange.contextDiagnostic;
+      row.append(diagnostic);
+    }
+    return row;
+  }));
+  stopButton.disabled = !conversation?.responding;
 }
 
 function render(value: Reading) {
@@ -193,6 +262,9 @@ function render(value: Reading) {
   // shared renderer) gain zoom, pan and reset controls. A no-op when the
   // description carries no diagram.
   enhanceDiagrams(description);
+  // Ticket #465: the selected Step's conversation travels with the reading,
+  // so a return to a visited Step finds its exchanges.
+  renderConversation(value.conversation, value.step !== null);
   error.textContent = "";
 }
 
@@ -287,6 +359,84 @@ async function refresh() {
   }
 }
 
+/**
+ * The conversation a question or stop tool result carries (ticket #465):
+ * the session identity, the selection revision the answer was captured at,
+ * and the Step's conversation.
+ */
+function conversationResult(result: { structuredContent?: unknown; isError?: boolean }): {
+  sessionId?: string;
+  revision?: number;
+  conversation?: Conversation;
+} {
+  if (result.isError) {
+    throw new Error("The CodeTour MCP tool returned an error.");
+  }
+  const value = result.structuredContent;
+  if (!value || typeof value !== "object") {
+    throw new Error("The host did not provide CodeTour structuredContent");
+  }
+  return value as { sessionId?: string; revision?: number; conversation?: Conversation };
+}
+
+/**
+ * Whether a conversation result may repaint this view (ticket #465): it must
+ * belong to the session this view holds and to the selection revision last
+ * painted. A late answer of a Step the reader left carries an older revision
+ * and is ignored, exactly like a stale reading (ticket #464).
+ */
+function adoptConversation(value: { sessionId?: string; revision?: number; conversation?: Conversation }): boolean {
+  return value.sessionId === sessionId && value.revision === lastRevision && value.conversation !== undefined;
+}
+
+/**
+ * Asks an explicit question about the displayed Step (ticket #465). Nothing
+ * is sent until the reader asks: navigation never attaches context, and the
+ * first question of a Step is what opens the reader's technical session.
+ */
+async function ask() {
+  const question = questionInput.value.trim();
+  if (!question || !sessionId) return;
+  const current = ++sequence;
+  error.textContent = "";
+  askButton.disabled = true;
+  // An answer may now be in flight: offer the stop until the response says
+  // otherwise.
+  stopButton.disabled = false;
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_ask",
+      arguments: { sessionId, question }
+    });
+    if (current !== sequence) return;
+    const value = conversationResult(result);
+    if (adoptConversation(value)) renderConversation(value.conversation, true);
+    questionInput.value = "";
+  } catch (cause) {
+    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    if (current === sequence) askButton.disabled = false;
+  }
+}
+
+/** Stops the answer in flight on the displayed Step (ticket #465). */
+async function stop() {
+  if (!sessionId) return;
+  const current = ++sequence;
+  error.textContent = "";
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_stop",
+      arguments: { sessionId }
+    });
+    if (current !== sequence) return;
+    const value = conversationResult(result);
+    if (adoptConversation(value)) renderConversation(value.conversation, true);
+  } catch (cause) {
+    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
 tourSelect.addEventListener("change", () => void change(tourSelect.value, 0));
 stepSelect.addEventListener("change", () => void change(tourSelect.value, Number(stepSelect.value)));
 previous.addEventListener("click", () => {
@@ -294,6 +444,11 @@ previous.addEventListener("click", () => {
 });
 next.addEventListener("click", () => {
   if (reading?.selectedTourId) void change(reading.selectedTourId, reading.selectedIndex + 1);
+});
+askButton.addEventListener("click", () => void ask());
+stopButton.addEventListener("click", () => void stop());
+questionInput.addEventListener("keydown", event => {
+  if (event.key === "Enter") void ask();
 });
 
 // Register the tool result handler before connect so no Host delivery is
@@ -322,7 +477,22 @@ app.ontoolresult = result => {
   }
 };
 app.onerror = cause => { error.textContent = String(cause); };
-app.onteardown = async () => ({});
+// Ticket #465: the reader ends — close the reading session so its
+// conversation reader and every agent process it started are released.
+// Best-effort: the Host may tear the view down without waiting, and a close
+// the Host already forgot is not an error.
+app.onteardown = async () => {
+  const id = sessionId;
+  sessionId = null;
+  if (id) {
+    try {
+      await app.callServerTool({ name: "codetour_close", arguments: { sessionId: id } });
+    } catch {
+      // Teardown must not fail on a close the connection already dropped.
+    }
+  }
+  return {};
+};
 const connected = app.connect().catch(cause => {
   error.textContent = cause instanceof Error ? cause.message : String(cause);
 });

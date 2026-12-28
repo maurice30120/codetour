@@ -19,7 +19,7 @@ import {
 const HTML_FILE = fileURLToPath(new URL("./dist/mcp-app.html", import.meta.url));
 
 export function createCodeTourAppServer(
-  options: Pick<CodeTourAppServerOptions, "readingSessions"> = {}
+  options: Pick<CodeTourAppServerOptions, "readingSessions" | "conversation"> = {}
 ) {
   return createProductionCodeTourAppServer({
     loadReaderHtml: () => fs.readFile(HTML_FILE, "utf8"),

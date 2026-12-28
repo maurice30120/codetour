@@ -7,10 +7,12 @@ import {
   type AgentProfile,
   type StepChatContext
 } from "codetour-agent-management";
+import type { StepConversationGrounding } from "../agent/stepConversations";
+import type { FrozenTourRefs } from "../core/codeProvenance";
 import { comparisonPaths } from "../core/stepContextDiff";
 import { stepSourceCode } from "../core/stepContextWindow";
-import type { CodeTourStep } from "../store";
-import type { ReadonlyStepContext } from "./stepContext";
+import type { CodeTour, CodeTourStep } from "../store";
+import { resolveReadonlyStepContext, type ReadonlyStepContext } from "./stepContext";
 
 /**
  * The terminal's explanation when no ACP agent is installed on the machine:
@@ -138,6 +140,45 @@ export function buildStepChatContext(
     ...(target ? { path: target } : {}),
     ...(context.diagnostic ? { diagnostic: context.diagnostic } : {}),
     description
+  };
+}
+
+/**
+ * The grounding of one Step question, as the shared conversation engine
+ * consumes it (ADR 0027, ADR 0042): the Step Context the message that opens a
+ * session carries — the code the reader displays, through the same resolution
+ * every reader uses, with its Code Provenance reference — and the workspace
+ * the agent answers in. Every reading surface grounds a question through this
+ * one composition, so the bytes a question sends are the bytes the reading
+ * displays (ADR 0043).
+ */
+export function buildStepQuestionGrounding(input: {
+  workspaceRoot: string;
+  tour: CodeTour;
+  step: CodeTourStep;
+  refs: FrozenTourRefs;
+}): StepConversationGrounding {
+  const { workspaceRoot, tour, step, refs } = input;
+  return {
+    workspaceRoot,
+    // The Step Context is captured once, for the message that opens the
+    // Step's session: the author's description and the code the reader
+    // displays. Nothing of the whole document travels, and a target that
+    // cannot be resolved is reported instead of substituted (ADR 0019,
+    // ADR 0043).
+    context: () => {
+      const displayed = resolveReadonlyStepContext(workspaceRoot, tour, step, refs);
+      const context = buildStepChatContext(step, displayed);
+      return displayed.provenance && displayed.readFile
+        ? {
+            context,
+            reference: {
+              provenance: displayed.provenance,
+              readFile: displayed.readFile
+            }
+          }
+        : context;
+    }
   };
 }
 

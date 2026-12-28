@@ -72,8 +72,29 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   re-rendered client-side). An invalid fence shows the shared compact warning
   inline without blocking the description or navigation, and a hostile fence
   is neutralized by the renderer's strict mode plus `sanitizeSvg` beneath the
-  bundle CSP. CodeTour Step conversations are intentionally *not* implemented
-  in this wiring experiment.
+  bundle CSP.
+- **Explicit Tour Step questions are implemented** (ticket #465, spec #457
+  decision 6): three app-only tools — `codetour_ask` (an explicit question
+  about the selected Step), `codetour_stop` (stop the answer in flight) and
+  `codetour_close` (end the reading session) — driven by the View's own
+  question box, never by the model and never automatically. They reuse the
+  shared `StepConversations` engine (`src/agent/stepConversations.ts`, ADR
+  0027/0042) through a per-reading-session composition
+  (`src/cli/mcpApp/conversation.ts`) over the real Agent Controller: the
+  first question of a Step opens the reader's one technical ACP session with
+  the Step Context — full description, code window or diff, Code Provenance
+  and the Step's completed exchanges in order (ADR 0043, via the one shared
+  `buildStepQuestionGrounding` every reader uses) — and every later question
+  on that Step sends only the question. Changing Step or Tour, a stop, an
+  error or the close releases the session and its child process; interrupted
+  and failed exchanges never enter the history a later session replays; a
+  late answer carries the revision it was captured at, so the View ignores it
+  rather than painting it over the Step the reader moved to. Readings carry
+  the selected Step's conversation, so a return to a visited Step finds its
+  exchanges. Navigation itself stays model-free: opening and walking the Tour
+  start no probe, no agent and no process, and no context is sent unless the
+  reader asks. The ACP façade gained the same close release on `session/close`
+  (its `StepConversation` port grew an optional `close`).
 - Code reading **is** implemented (ticket #468): the target, the Tour Anchor,
   the Code Provenance, the shared Step Context code preview or complete diff,
   and the Step Diff Link all come from the production seams
@@ -555,6 +576,67 @@ human run with signed-in Copilot remains the next gate) and **no Zed run** has
 been performed (ticket #473). The basic-host browser check was also
 **re-verified for ticket #461** (minimal opening result, View self-fetch,
 empty model-facing tool list — see the #461 record above).
+
+## Ticket #465 verification record (2026-12-28, macOS arm64, Node 24.18.0 / npm 12.0.1)
+
+**Automated** — all through the real wires, no internal structures asserted:
+
+- Root compiled suite `node scripts/run-compiled-tests.js dist/test` —
+  **860 tests: 850 pass, 0 fail, 10 skipped** (pre-existing skips), including
+  the new `src/cli/mcpApp/conversation.test.ts` (**9/9**) and the new ACP
+  façade close test in `src/cli/acp/conversation.test.ts` (16/16 in that
+  file). The 9 drive the production `createCodeTourAppServer` with the
+  official MCP client over a linked in-memory transport, the real Agent
+  Controller and the deterministic fake ACP agent as a real child process,
+  asserting on the tool results the View observes plus the agent's journal:
+  app-only discovery and explicit-session refusal; opening and navigation
+  starting no probe/process; the first question's Step Context with Code
+  Provenance and the question last; a follow-up sending only the question on
+  the same session; a Step change releasing the left Step's process with the
+  return finding its exchanges and reinjecting them once; a stop interrupting
+  with the interrupted exchange excluded; a Step change during an answer
+  ignoring the late response (stale revision) and excluding the interrupted
+  exchange; an error releasing the session with the failed exchange excluded;
+  close releasing the process and the session; two workspaces with identical
+  Tour ids keeping their conversations apart.
+- `npm run test:contract --prefix experiments/mcp-apps` — **32/32**, including
+  the new spawned-server E2E: the server launched as a real process
+  (`tsx main.ts --http`) with `CODETOUR_ACP_COMMAND`/`CODETOUR_ACP_ARGS`
+  pointed at the built fake agent, observed over Streamable HTTP through the
+  official client — A question (Step Context + Code Provenance + question
+  last), follow-up A (question only, same session), B (own grounding, no A
+  history), return A (reading carries A's conversation; next question
+  reinjects the completed history once), close (agent released, identity
+  refused afterwards).
+- Root script tests **124/124**, `npm run test:standalone` **12/12**
+  (catalogue assertions updated for the three new app-only tools),
+  `npm test --prefix packages/agent-management` **101/101**, `npm run
+  check:fast` clean, root `npm run build` and `npx tsc -p tsconfig.test.json`
+  clean.
+- Experiment `npm run typecheck` clean, `npm run test:session` **2/2**,
+  `npm run test:ui` **5/5**, `npm run test:clean-install` **1/1**.
+
+**Red-first and mutation evidence**: the new suite failed at compile time
+before `src/cli/mcpApp/conversation.ts` and the server tools existed. Three
+mutation checks confirmed the tests bite: removing `conversation.select` from
+`codetour_step` failed exactly the two navigation-release tests (6 pass /
+2 fail); dropping the conversation field from readings failed exactly the two
+return-A tests; capturing the ask revision after the answer settled failed
+exactly the late-response test; removing the ACP façade's conversation close
+failed exactly the new close test. All restored to green.
+
+**Manual Host run — NOT RUN for #465.** The View's question box, conversation
+painting and teardown close are verified through the server seam (official
+client) only; painting them in a real Host (basic-host, VS Code) belongs to
+the #463/#470 host matrix. The MCP App view does not stream answer fragments
+mid-call — a tool result paints when the call settles; the Stop button follows
+the engine's response-in-progress flag. Agent-change release is covered at
+the engine seam (`src/agent/stepConversationsAcp.test.ts`): neither the MCP
+App view nor the ACP wire exposes an agent picker (the catalogue decides, ADR
+0042), so no reader-level agent-change path exists. The MCP App composition
+relays no MCP server configuration to the answering agent (the reader server
+knows none of its Host's), so #461's graphical-reader exclusion holds by
+construction there. Linux/Windows: NOT RUN locally (CI matrix).
 
 ## Next gate: Zed
 

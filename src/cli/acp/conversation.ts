@@ -20,8 +20,8 @@ import type { AgentController, AgentProfile } from "codetour-agent-management";
 import { StepConversations } from "../../agent/stepConversations";
 import type { CodeTour } from "../../store";
 import type { FrozenTourRefs } from "../../core/codeProvenance";
-import { freezeReadonlyTourRefs, resolveReadonlyStepContext } from "../stepContext";
-import { buildStepChatContext, createReaderAgentController } from "../stepChatSupport";
+import { freezeReadonlyTourRefs } from "../stepContext";
+import { buildStepQuestionGrounding, createReaderAgentController } from "../stepChatSupport";
 import type { StepConversation, StepQuestion, StepSelection } from "./agent";
 import { FIRST_VISIT, type StepVisit } from "./session";
 
@@ -31,6 +31,8 @@ import { FIRST_VISIT, type StepVisit } from "./session";
  * probe the controller started behind the first question.
  */
 interface Reader {
+  readonly hostSession: string;
+  readonly workspace: string;
   readonly controller: AgentController;
   readonly conversations: StepConversations;
 }
@@ -87,6 +89,8 @@ export function createAcpStepConversation(
       mcpServers
     });
     const reader: Reader = {
+      hostSession,
+      workspace,
       controller,
       // The engine opens the one ACP Session of a Step at its first question
       // and closes it on every boundary it owns (ADR 0042).
@@ -139,27 +143,10 @@ export function createAcpStepConversation(
       const view = await reader.conversations.ask(
         key,
         text,
-        {
-          workspaceRoot: workspace,
-          // The Step Context is built once, for the message that opens the
-          // Step's session: the author's description and the code the reader
-          // displays, through the same resolution every reader uses. Nothing
-          // of the whole document travels, and a target that cannot be resolved
-          // is reported instead of substituted (ADR 0019, ADR 0043).
-          context: () => {
-            const displayed = resolveReadonlyStepContext(workspace, tour, step, refs);
-            const context = buildStepChatContext(step, displayed);
-            return displayed.provenance && displayed.readFile
-              ? {
-                  context,
-                  reference: {
-                    provenance: displayed.provenance,
-                    readFile: displayed.readFile
-                  }
-                }
-              : context;
-          }
-        }
+        // The Step Context is built once, for the message that opens the
+        // Step's session, through the one grounding composition every reader
+        // shares (ADR 0043).
+        buildStepQuestionGrounding({ workspaceRoot: workspace, tour, step, refs })
       );
       const asked = text.trim();
       const exchange = view.exchanges[view.exchanges.length - 1];
@@ -200,6 +187,21 @@ export function createAcpStepConversation(
       existingReader(selection.hostSession, selection.workspace)?.conversations.stop(
         keyOf(selection.tour, selection.stepIndex)
       );
+    },
+
+    async close(hostSession: acp.SessionId): Promise<void> {
+      // The Host Session ended: every reader it held — one per workspace it
+      // asked in — is released with its agent processes, and the exchanges it
+      // held go with it (ticket #465, ADR 0042). A Host Session that never
+      // asked anything holds no reader and is not an error.
+      const open = [...readers.entries()].filter(([, reader]) => reader.hostSession === hostSession);
+      for (const [key] of open) {
+        readers.delete(key);
+      }
+      for (const [, reader] of open) {
+        await reader.conversations.dispose();
+        await reader.controller.dispose();
+      }
     },
 
     async dispose(): Promise<void> {

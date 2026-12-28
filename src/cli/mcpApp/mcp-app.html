@@ -57,6 +57,17 @@
     .diagram-viewport img { display: block; max-width: 100%; height: auto; transform-origin: 0 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
     .diagram-viewport img:active { cursor: grabbing; }
     #error { color: #b84d4d; min-height: 1em; }
+    /* Ticket #465: the Step's Tour Step Conversation. Exchanges render as
+       text, never interpolated HTML — the agent's answer is untrusted too. */
+    #conversationSection h3 { font-size: 13px; margin: 0; opacity: .8; }
+    #conversation { display: grid; gap: 8px; }
+    #conversation .exchange { padding: 8px 10px; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); }
+    #conversation .exchange p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    #conversation .exchange-question { font-weight: 600; }
+    #conversation .exchange-state { font-size: 12px; opacity: .8; }
+    #conversation .exchange-diagnostic { font-size: 12px; opacity: .8; }
+    #conversationEmpty { font-size: 12px; margin: 0; opacity: .8; }
+    #question { flex: 1; font: inherit; padding: 7px; color: inherit; background: var(--color-background-secondary, Canvas); border: 1px solid var(--color-border-primary, GrayText); border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -90,6 +101,18 @@
       </div>
       <p id="diffLinkCommand"></p>
       <p id="diffLinkLimit"></p>
+    </div>
+    <!-- Ticket #465: explicit questions about the displayed Step. Nothing is
+         sent until the reader asks; navigation never attaches context. -->
+    <div id="conversationSection" hidden>
+      <h3>Conversation on this step</h3>
+      <div id="conversation"></div>
+      <p id="conversationEmpty">No question asked on this step yet.</p>
+      <div class="controls">
+        <input id="question" type="text" placeholder="Ask about this step…" aria-label="Question about this step" />
+        <button id="ask" type="button">Ask</button>
+        <button id="stop" type="button" disabled>Stop</button>
+      </div>
     </div>
     <p id="error" role="status"></p>
   </main>

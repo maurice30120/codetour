@@ -43,6 +43,7 @@ import { renderMarkdownToHtml } from "../../player/markdown";
 import { ReadingSessionManager, type ReadingSession } from "../readingSession";
 import type { FrozenTourRefs } from "../../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../../store";
+import { createMcpAppConversation, type McpAppConversation } from "./conversation";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js); a
 // compiled test, the experiment or another embedder runs without it.
@@ -64,6 +65,12 @@ export interface CodeTourAppServerOptions {
    * the ACP façade and this server — injects it here.
    */
   readonly readingSessions?: ReadingSessionManager;
+  /**
+   * The Tour Step conversation composition (ticket #465); the module-level
+   * default when absent, sharing this module's frozen-refs resolution so the
+   * code a question sends is the code the reading displays (ADR 0043).
+   */
+  readonly conversation?: McpAppConversation;
 }
 
 function workspaceRoot(): string {
@@ -98,6 +105,32 @@ function refsFor(workspace: string, tour: CodeTour): FrozenTourRefs {
   frozenRefs.set(key, refs);
   return refs;
 }
+
+/**
+ * The default conversation composition, held above the server instance like
+ * the reading-session authority: the HTTP transport builds a fresh McpServer
+ * per request, so the readers and the agent processes they start must not be
+ * per-instance (ticket #465). It shares this module's frozen-refs resolution,
+ * so the code a question sends is the code the reading displays (ADR 0043).
+ * No reader exists until a question is asked: importing this module starts no
+ * probe, no agent and no process.
+ */
+const stepConversations = createMcpAppConversation({ refsFor });
+
+/** The module-level default conversation composition (ticket #465). */
+export function defaultAppConversation(): McpAppConversation {
+  return stepConversations;
+}
+
+/**
+ * The refusal an app-only call without the session identity earns (ticket
+ * #464): with reading sessions open the association is ambiguous, so the
+ * server asks for it explicitly rather than guessing which reader the call
+ * belongs to.
+ */
+const EXPLICIT_SESSION_REQUIRED =
+  "An explicit reading session is required: open the reader with show_codetour and pass " +
+  "the sessionId it returned. The server never infers a reader from the thread.";
 
 /**
  * The code section of a Step reading, decided by the one shared resolution
@@ -214,11 +247,15 @@ async function readStep(workspace: string, tour: CodeTour, step: CodeTourStep, i
 /**
  * Renders one held session as the reading the view paints. The selection, the
  * Tour Workspace and the revision come from the manager's snapshot (ticket
- * #464); the Step itself is rendered by the shared pipelines above.
+ * #464); the Step itself is rendered by the shared pipelines above. The
+ * selected Step's Tour Step Conversation travels beside it (ticket #465) when
+ * the reader has asked anything there — so a return to a visited Step finds
+ * its exchanges — and starts nothing when it has not.
  */
-async function renderReading(session: ReadingSession) {
+async function renderReading(session: ReadingSession, conversation: McpAppConversation) {
   const selected = session.selection;
   const step = selected?.tour.steps[selected.stepIndex];
+  const stepConversation = selected ? conversation.view(session) : undefined;
   return {
     sessionId: session.id,
     revision: session.revision,
@@ -231,6 +268,7 @@ async function renderReading(session: ReadingSession) {
     selectedTourId: selected?.tour.id ?? null,
     selectedIndex: selected?.stepIndex ?? 0,
     step: step && selected ? await readStep(session.workspace, selected.tour, step, selected.stepIndex) : null,
+    ...(stepConversation ? { conversation: stepConversation } : {}),
     message: selected ? "This Tour has no steps." : "No Tours in this workspace."
   };
 }
@@ -248,6 +286,7 @@ function answer(reading: Awaited<ReturnType<typeof renderReading>>) {
 
 export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   const sessions = options.readingSessions ?? readingSessions;
+  const conversation = options.conversation ?? stepConversations;
   const server = new McpServer({ name: "codetour", version: cliVersion() });
 
   // Ticket #463, spec #457 decision 4: experimental, DEFAULT-OFF fallback for
@@ -322,13 +361,14 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
       // With reading sessions open the association is ambiguous: the server
       // asks for it explicitly rather than guessing which reader this call
       // belongs to (ticket #464).
-      throw new Error(
-        "An explicit reading session is required: open the reader with show_codetour and pass " +
-        "the sessionId it returned. The server never infers a reader from the thread."
-      );
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
-    return answer(await renderReading(session));
+    // Bind the engine to the Step the reading displays (ticket #465): a
+    // selection another adapter moved releases the Step left behind, and a
+    // reader that never asked anything starts nothing.
+    conversation.select(session);
+    return answer(await renderReading(session, conversation));
   });
 
   registerAppTool(server, "codetour_step", {
@@ -346,16 +386,111 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
       // With reading sessions open the association is ambiguous: the server
       // asks for it explicitly rather than guessing which reader this call
       // belongs to (ticket #464).
-      throw new Error(
-        "An explicit reading session is required: open the reader with show_codetour and pass " +
-        "the sessionId it returned. The server never infers a reader from the thread."
-      );
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     // The manager validates the selection against the Tours discovered now in
     // the session's own canonical workspace; a refused selection changes
     // nothing, and an identity held for another workspace is refused.
     const session = await sessions.select({ sessionId, workspace: workspaceRoot(), tourId, stepIndex });
-    return answer(await renderReading(session));
+    // The reading moved: the engine binds to the new Step and releases the
+    // one left behind, with its technical session and child process
+    // (ADR 0042). A reader that never asked anything starts nothing —
+    // navigation stays model-free (ticket #465).
+    conversation.select(session);
+    return answer(await renderReading(session, conversation));
+  });
+
+  // The reader's explicit question about the Step it is reading (ticket #465,
+  // spec #457 decision 6). App-only like every reading tool: the model neither
+  // sees nor calls it, and nothing is sent until the reader asks. The first
+  // question of a Step opens the reader's one technical session with the Step
+  // Context — description, code or diff, Code Provenance and the Step's
+  // completed exchanges in order (ADR 0042, ADR 0043); every later question on
+  // that Step sends only the question.
+  registerAppTool(server, "codetour_ask", {
+    title: "Ask about the current CodeTour step",
+    description: "Ask an explicit question about the selected step in the interactive reader.",
+    inputSchema: z.object({ sessionId: z.string().optional(), question: z.string() }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId, question }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    const selection = session.selection;
+    if (!selection || !selection.tour.steps[selection.stepIndex]) {
+      throw new Error("This reading session has no Tour Step selected to ask about.");
+    }
+    // The selection identity this answer is captured at: a change of Tour or
+    // Step while it streams bumps the manager's revision, and the response
+    // carries the revision it was captured at, so the View ignores a late
+    // answer instead of painting it over the Step the reader moved to
+    // (ADR 0049).
+    const revision = session.revision;
+    const view = await conversation.ask(session, question);
+    const latest = view.exchanges[view.exchanges.length - 1];
+    return {
+      content: [{
+        type: "text" as const,
+        text: latest?.answer ||
+          (view.responding ? "The answer is still in progress." : "The question was recorded.")
+      }],
+      structuredContent: { sessionId: session.id, revision, conversation: view }
+    };
+  });
+
+  // The reader's stop of the answer in flight (ticket #465): it reaches the
+  // selected Step's conversation alone — the Tour and the Step stay selected —
+  // and the interrupted exchange never enters the history a later question
+  // replays (ADR 0042).
+  registerAppTool(server, "codetour_stop", {
+    title: "Stop the current CodeTour answer",
+    description: "Stop the answer in flight on the selected step in the interactive reader.",
+    inputSchema: z.object({ sessionId: z.string().optional() }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    const view = conversation.stop(session);
+    return {
+      content: [{
+        type: "text" as const,
+        text: view?.responding ? "The answer is still in progress." : "No answer in flight."
+      }],
+      structuredContent: {
+        sessionId: session.id,
+        revision: session.revision,
+        ...(view ? { conversation: view } : {})
+      }
+    };
+  });
+
+  // The reader's close (ticket #465): the reading session ends, its
+  // conversation reader and every agent process it started are released, and
+  // the manager drops the session. Idempotent, like the ACP façade's
+  // session/close: an identity the server does not hold is not an error.
+  registerAppTool(server, "codetour_close", {
+    title: "Close the CodeTour reader",
+    description: "Close the reading session and release its conversation agents.",
+    inputSchema: z.object({ sessionId: z.string().optional() }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const closed = sessions.close(sessionId);
+    await conversation.close(sessionId);
+    return {
+      content: [{
+        type: "text" as const,
+        text: closed
+          ? "CodeTour reader closed. Its conversation agents were released."
+          : "No open reading session under that identity."
+      }],
+      structuredContent: { sessionId, closed }
+    };
   });
 
   registerAppResource(server, READER_RESOURCE_URI, READER_RESOURCE_URI, { mimeType: RESOURCE_MIME_TYPE },
