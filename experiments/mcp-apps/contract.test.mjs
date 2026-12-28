@@ -264,9 +264,16 @@ test("sentinel data stays out of the model-facing catalogue and the opening resu
     // app-only, so a compliant Host presents none of them to the model.
     const tools = (await client.listTools()).tools;
     const graphical = tools.filter(t => t._meta?.ui?.resourceUri === "ui://codetour/reader");
-    assert.ok(graphical.length >= 3, "the opening, reading and step tools are discovered");
+    assert.deepEqual(
+      graphical.map(tool => tool.name).sort(),
+      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"],
+      "the sentinel observes the complete graphical catalogue, including all conversation tools"
+    );
     for (const tool of graphical) {
       assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only");
+      if (tool.name !== "show_codetour") {
+        assert.equal(tool._meta?.ui?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+      }
     }
 
     // Opening observation: the opening result carries no sentinel data.

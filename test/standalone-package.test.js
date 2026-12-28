@@ -273,6 +273,12 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
       tools.find(tool => tool.name === "codetour_reading")?._meta?.ui?.visibility,
       ["app"]
     );
+    for (const tool of tools) {
+      assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only in the archive");
+      if (tool.name !== "show_codetour") {
+        assert.equal(tool._meta?.ui?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+      }
+    }
 
     const resource = await client.readResource({ uri: "ui://codetour/reader" });
     assert.equal(resource.contents[0]?.mimeType, RESOURCE_MIME_TYPE);

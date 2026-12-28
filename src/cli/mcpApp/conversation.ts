@@ -175,10 +175,15 @@ export function createMcpAppConversation(
 
     select(session) {
       // Only a reading that already exists can be moved: a Step change must
-      // start no probe and no process (ADR 0042).
+      // start no probe and no process (ADR 0042). Losing the selected Tour is
+      // a boundary too: bind to no Step and release the session left behind.
       const reader = existingReader(session.id);
+      if (!reader) return;
       const selection = session.selection;
-      if (!reader || !selection) return;
+      if (!selection) {
+        reader.conversations.deactivate();
+        return;
+      }
       reader.conversations.activate(keyOf(selection.tour, selection.stepIndex));
     },
 

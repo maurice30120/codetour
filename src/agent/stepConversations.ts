@@ -212,6 +212,19 @@ export class StepConversations {
   }
 
   /**
+   * Binds the engine to no Tour Step: the selected Tour disappeared or the
+   * workspace has no Tours left. This is a reading boundary too, so any answer
+   * in flight is interrupted and the open session and its child are released;
+   * the stored Step Conversations stay available if a Tour returns (ADR 0042).
+   * No session is opened here.
+   */
+  deactivate(): void {
+    if (this.active === undefined && this.session === undefined) return;
+    this.active = undefined;
+    this.release();
+  }
+
+  /**
    * The agent the reader's open session proved effective, or the preselection
    * before any session: what a painter names as the answering agent. Undefined
    * before the reader asked anything.

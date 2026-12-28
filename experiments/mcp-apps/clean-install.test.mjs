@@ -100,8 +100,17 @@ test("clean install: the build compiles transitive workspace packages before the
       client = await connectEventually("http://127.0.0.1:" + port + "/mcp", () => stderr);
 
       const tools = (await client.listTools()).tools;
-      assert.ok(tools.some(tool => tool.name === "show_codetour"), "show_codetour is discovered");
-      assert.ok(tools.some(tool => tool.name === "codetour_step"), "codetour_step is discovered");
+      assert.deepEqual(
+        tools.map(tool => tool.name).sort(),
+        ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"],
+        "the clean-install launch discovers the complete reader catalogue"
+      );
+      for (const tool of tools) {
+        assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only");
+        if (tool.name !== "show_codetour") {
+          assert.equal(tool._meta?.ui?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+        }
+      }
 
       const resource = await client.readResource({ uri: "ui://codetour/reader" });
       assert.equal(resource.contents[0]?.mimeType, RESOURCE_MIME_TYPE);

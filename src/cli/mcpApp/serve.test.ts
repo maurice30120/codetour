@@ -323,11 +323,20 @@ test("the experimental model-opening opt-in is default-off in the shipped bundle
     try {
       await client.connect(transport);
       const tools = (await client.listTools()).tools;
+      assert.deepEqual(
+        tools.map(tool => tool.name).sort(),
+        ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"]
+      );
       const opening = tools.find(tool => tool.name === "show_codetour");
       const selection = tools.find(tool => tool.name === "codetour_step");
       assert.deepEqual(uiOf(opening)?.visibility, ["model", "app"]);
       assert.deepEqual(uiOf(selection)?.visibility, ["app"]);
       assert.deepEqual(uiOf(opening)?.entrypoints, [{ type: "global" }, { type: "thread" }]);
+      for (const tool of tools) {
+        if (tool.name === "show_codetour") continue;
+        assert.deepEqual(uiOf(tool)?.visibility, ["app"], tool.name + " stays app-only under the opt-in");
+        assert.equal(uiOf(tool)?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+      }
     } finally {
       await client.close().catch(() => {});
       rmSync(root, { recursive: true, force: true });

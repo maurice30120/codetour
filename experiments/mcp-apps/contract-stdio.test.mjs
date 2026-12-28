@@ -109,6 +109,17 @@ async function openAndRead(client, sessionId) {
 test("stdio transport discovers the same app tools, Entrypoints and UI resource as HTTP (ticket #463)", { timeout: 60000 }, async () => {
   await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client }) => {
     const tools = (await client.listTools()).tools;
+    assert.deepEqual(
+      tools.map(tool => tool.name).sort(),
+      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"],
+      "stdio discovers the complete reader catalogue"
+    );
+    for (const tool of tools) {
+      assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only by default");
+      if (tool.name !== "show_codetour") {
+        assert.equal(tool._meta?.ui?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+      }
+    }
     const opening = tools.find(t => t.name === "show_codetour");
     const selection = tools.find(t => t.name === "codetour_step");
     const reading = tools.find(t => t.name === "codetour_reading");
@@ -228,6 +239,15 @@ test("the experimental opt-in exposes only show_codetour to the model on stdio (
     // Navigation stays app-only: the model never sees codetour_step.
     assert.deepEqual(selection?._meta?.ui?.visibility, ["app"]);
     assert.equal(selection?._meta?.ui?.entrypoints, undefined);
+    assert.deepEqual(
+      tools.map(tool => tool.name).sort(),
+      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"]
+    );
+    for (const tool of tools) {
+      if (tool.name === "show_codetour") continue;
+      assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " stays app-only under the opt-in");
+      assert.equal(tool._meta?.ui?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+    }
 
     // Ticket #461: even under the opt-in, the model-called opening returns only
     // a minimal acknowledgement — no reading data and no structuredContent — so

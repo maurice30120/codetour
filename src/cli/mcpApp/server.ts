@@ -417,6 +417,10 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
       throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    // Observe a selection applied through another adapter before validating or
+    // asking. In particular, losing every Tour releases the old Step even when
+    // this question is refused because no Step remains selected.
+    conversation.select(session);
     const selection = session.selection;
     if (!selection || !selection.tour.steps[selection.stepIndex]) {
       throw new Error("This reading session has no Tour Step selected to ask about.");
@@ -453,6 +457,10 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
       throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    // Restore can apply a selection another adapter made through the shared
+    // manager. Observe that boundary before stopping the newly selected Step,
+    // so the Step left behind cannot keep its technical session alive.
+    conversation.select(session);
     const view = conversation.stop(session);
     return {
       content: [{

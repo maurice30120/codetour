@@ -372,10 +372,17 @@ test("opening and navigation start no agent; the first question opens one techni
     assert.equal(first[first.length - 1], "Why does it read line 70?", "the question comes last");
     assert.ok(!first.join("\n").includes(session.root), "no absolute workspace path travels");
 
-    // Exactly one technical session was opened, on demand: the probe's own
-    // session, then the Step's conversation session, and no other.
+    // Exactly one technical session was opened, on demand: the bounded probe's
+    // own session, then the Step's conversation session, and no other. The
+    // probe process is gone once it has answered; only the Step's one technical
+    // session remains active for this reader.
     assert.equal(sessionsOpened(session.log), 2, "the first question opens the Step's one session");
-    assert.equal(launches(session.log).length, 2, "one process for the probe, one for the conversation");
+    const [probeAgent, conversationAgent, ...extraLaunches] = launches(session.log);
+    assert.ok(probeAgent !== undefined && conversationAgent !== undefined, "probe and conversation launched");
+    assert.deepEqual(extraLaunches, [], "no other agent process launched");
+    await waitUntil(() => !processAlive(probeAgent), "the bounded Agent Probe kept its process alive");
+    assert.ok(processAlive(conversationAgent), "the Step's conversation agent remains active");
+    assert.equal(launches(session.log).filter(pid => processAlive(pid)).length, 1, "one active agent process per reader");
   } finally {
     await session.cleanup();
   }
@@ -395,6 +402,7 @@ test("a follow-up question on the same Step sends only the question on the same 
     const sessionIds = promptSessionIds(session.log);
     assert.equal(sessionIds[0], sessionIds[1], "the same technical session answers both");
     assert.equal(sessionsOpened(session.log), 2, "no new session was opened for the follow-up");
+    assert.equal(launches(session.log).length, 2, "no new agent process was launched for the follow-up");
 
     const exchanges = shape.conversation?.exchanges ?? [];
     assert.equal(exchanges.length, 2, "both exchanges stay with the Step's conversation");
@@ -622,6 +630,74 @@ test("closing the reader releases its agent process and its reading session", { 
     });
     assert.notEqual(again.isError, true);
     assert.equal(((again.structuredContent ?? {}) as { closed?: boolean }).closed, false);
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("losing the selected Tour releases its active conversation session", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What happens when this Tour disappears?");
+    const agent = launches(session.log)[1];
+    assert.ok(agent !== undefined && processAlive(agent), "the question started an agent");
+
+    // Discovery no longer lists the selected Tour. Restoring the reading moves
+    // the session to no selection; that is a Tour boundary too, not a reason
+    // for the old Tour Step's ACP Session and child process to stay alive.
+    rmSync(path.join(session.root, ".tours", "architecture.tour"));
+    const emptied = await session.reading();
+    assert.equal(emptied.selectedTourId, null);
+    await waitUntil(
+      () => !processAlive(agent),
+      "losing the selected Tour kept its conversation agent process alive"
+    );
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a question refused after Tour loss still releases the old conversation session", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("First question");
+    const agent = launches(session.log)[1];
+    assert.ok(agent !== undefined && processAlive(agent), "the first Step holds its agent");
+
+    rmSync(path.join(session.root, ".tours", "architecture.tour"));
+    const refused = await session.ask("There is no selected Step now");
+    assert.equal(refused.result.isError, true, "the empty reading refuses the question");
+    await waitUntil(
+      () => !processAlive(agent),
+      "the refused question bypassed the Tour boundary and kept the old agent alive"
+    );
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("stop observes a Step changed through the shared reading manager", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("First Step question");
+    const leftAgent = launches(session.log)[1];
+    assert.ok(leftAgent !== undefined && processAlive(leftAgent), "the first Step holds its agent");
+
+    // Another adapter moves the one authoritative reading selection. The next
+    // MCP tool must observe that boundary before acting on the new Step; it
+    // must not leave the old Step's technical session running behind it.
+    await session.manager.select({
+      sessionId: session.sessionId,
+      workspace: session.root,
+      tourId: session.tourId,
+      stepIndex: 1
+    });
+    const stopped = await session.stop();
+    assert.deepEqual(stopped.conversation?.exchanges, [], "stop targets the newly selected Step");
+    await waitUntil(
+      () => !processAlive(leftAgent),
+      "stop bypassed the shared selection change and kept the old Step's agent alive"
+    );
   } finally {
     await session.cleanup();
   }
