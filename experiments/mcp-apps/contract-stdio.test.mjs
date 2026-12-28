@@ -111,7 +111,7 @@ test("stdio transport discovers the same app tools, Entrypoints and UI resource 
     const tools = (await client.listTools()).tools;
     assert.deepEqual(
       tools.map(tool => tool.name).sort(),
-      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
+      ["codetour_agent", "codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
       "stdio discovers the complete reader catalogue"
     );
     for (const tool of tools) {
@@ -241,7 +241,7 @@ test("the experimental opt-in exposes only show_codetour to the model on stdio (
     assert.equal(selection?._meta?.ui?.entrypoints, undefined);
     assert.deepEqual(
       tools.map(tool => tool.name).sort(),
-      ["codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"]
+      ["codetour_agent", "codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"]
     );
     for (const tool of tools) {
       if (tool.name === "show_codetour") continue;

@@ -488,10 +488,12 @@ test("the written MCP registration launches from the host configuration", { time
         // The reader's catalogue includes the app-only codetour_reading tool
         // added by ticket #461, the app-only conversation tools added by
         // ticket #465 and the app-only review comment tools added by ticket
-        // #469 (integrated after this test was written).
+        // #469 (integrated after this test was written), plus the app-only
+        // agent picker added by the spec #457 follow-up.
         assert.deepEqual(
           tools.map(tool => tool.name).sort(),
           [
+            "codetour_agent",
             "codetour_ask",
             "codetour_close",
             "codetour_reading",

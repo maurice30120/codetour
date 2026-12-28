@@ -65,6 +65,21 @@ type ReviewComment = {
     endLine?: number;
   };
 };
+/** One Agent Profile as the picker's tool result carries it (spec #457 follow-up). */
+type AgentProfileState = {
+  name: string;
+  state: string;
+  detail?: string;
+  selected: boolean;
+  selectable: boolean;
+  signIn: boolean;
+};
+/** The catalogue state the agent picker paints, from the Agent Controller. */
+type AgentCatalogue = {
+  agents: AgentProfileState[];
+  settled: boolean;
+  unavailable: boolean;
+};
 type Reading = {
   /** The reading-session identity the server issued (ticket #464). */
   sessionId: string;
@@ -108,6 +123,11 @@ const diffLinkLimit = element<HTMLParagraphElement>("diffLinkLimit");
 const conversationSection = element<HTMLDivElement>("conversationSection");
 const conversationList = element<HTMLDivElement>("conversation");
 const conversationEmpty = element<HTMLParagraphElement>("conversationEmpty");
+const agentOpen = element<HTMLButtonElement>("agentOpen");
+const agentCurrent = element<HTMLSpanElement>("agentCurrent");
+const agentPicker = element<HTMLDivElement>("agentPicker");
+const agentSelect = element<HTMLSelectElement>("agentSelect");
+const agentNotice = element<HTMLParagraphElement>("agentNotice");
 const questionInput = element<HTMLInputElement>("question");
 const askButton = element<HTMLButtonElement>("ask");
 const stopButton = element<HTMLButtonElement>("stop");
@@ -124,9 +144,13 @@ let reading: Reading | null = null;
 let sequence = 0;
 /** The review list's own guard, so a list fetch never invalidates a question. */
 let reviewSequence = 0;
+/** The agent picker's own guard, so opening it never invalidates a question in flight. */
+let agentSequence = 0;
 /** The session this view is associated with, and the newest revision painted. */
 let sessionId: string | null = null;
 let lastRevision = -1;
+/** The session the agent picker was painted for, so a new session never inherits stale catalogue state. */
+let agentSessionId: string | null = null;
 /** The review comments the reader checked for the explicit analysis action. */
 let reviewSelection: ReviewSelectionState = { known: new Set(), checked: new Set() };
 const app = new App({ name: "CodeTour MCP App", version: "0.1.0" });
@@ -217,6 +241,16 @@ function renderConversation(conversation: Conversation | undefined, hasStep: boo
 
 function render(value: Reading) {
   reading = value;
+  // A new reading session never inherits the picker state of the one it
+  // replaces: the catalogue is fetched again on the next explicit opening.
+  if (agentSessionId !== null && agentSessionId !== value.sessionId) {
+    agentSessionId = null;
+    agentPicker.hidden = true;
+    agentOpen.setAttribute("aria-expanded", "false");
+    agentSelect.replaceChildren();
+    agentCurrent.textContent = "";
+    agentNotice.textContent = "";
+  }
   const tour = value.tours.find(item => item.id === value.selectedTourId);
   fillSelect(tourSelect, value.tours.map(item => ({ value: item.id, label: item.title })), tour?.id ?? "");
   fillSelect(stepSelect, (tour?.steps ?? []).map(item => ({ value: String(item.index), label: item.title })), String(value.selectedIndex));
@@ -468,6 +502,130 @@ async function stop() {
   }
 }
 
+/** The agent picker's tool result, as the View reads it (spec #457 follow-up). */
+function agentResult(result: { structuredContent?: unknown; isError?: boolean }): {
+  sessionId?: string;
+  revision?: number;
+  agents?: AgentCatalogue;
+  requested?: string;
+  changed?: boolean;
+  conversation?: Conversation;
+} {
+  if (result.isError) {
+    throw new Error("The CodeTour MCP tool returned an error.");
+  }
+  const value = result.structuredContent;
+  if (!value || typeof value !== "object") {
+    throw new Error("The host did not provide CodeTour structuredContent");
+  }
+  return value as {
+    sessionId?: string;
+    revision?: number;
+    agents?: AgentCatalogue;
+    requested?: string;
+    changed?: boolean;
+    conversation?: Conversation;
+  };
+}
+
+/** The text fallback of a tool result, for the picker's honest notice. */
+function resultText(result: { content?: unknown }): string {
+  const blocks = (result.content ?? []) as Array<{ type?: string; text?: string }>;
+  return blocks.find(block => block.type === "text")?.text ?? "";
+}
+
+/**
+ * Paints the catalogue the Agent Controller reported (spec #457 follow-up).
+ * Every profile is listed in rank order with its availability and detail — a
+ * failing profile stays visible instead of being hidden — and the selected
+ * one is marked. A profile that is not installed cannot be picked.
+ */
+function paintAgents(catalogue: AgentCatalogue, notice: string) {
+  const selected = catalogue.agents.find(agent => agent.selected);
+  const options = catalogue.agents.map(agent => {
+    const option = document.createElement("option");
+    option.value = agent.name;
+    option.textContent = `${agent.name} — ${agent.state}${agent.detail ? ": " + agent.detail : ""}`;
+    option.disabled = !agent.selectable;
+    return option;
+  });
+  if (!selected) {
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "No agent selected";
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    options.unshift(placeholder);
+  }
+  agentSelect.replaceChildren(...options);
+  if (selected) agentSelect.value = selected.name;
+  agentCurrent.textContent = selected
+    ? `Answering: ${selected.name}${selected.detail ? " — " + selected.detail : ""}`
+    : catalogue.unavailable
+      ? "No agent profile can answer here."
+      : catalogue.settled
+        ? "No agent profile is selected."
+        : "Probing the agent profiles…";
+  agentNotice.textContent = notice;
+}
+
+/**
+ * Opens the agent picker on the reader's explicit action (spec #457
+ * follow-up). This call is what settles the catalogue — reading and
+ * navigation never make it, so they start no probe and no agent.
+ */
+async function openAgentPicker() {
+  if (!sessionId) return;
+  const current = ++agentSequence;
+  error.textContent = "";
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_agent",
+      arguments: { sessionId }
+    });
+    if (current !== agentSequence) return;
+    const value = agentResult(result);
+    if (value.sessionId !== sessionId || !value.agents) return;
+    agentSessionId = sessionId;
+    agentPicker.hidden = false;
+    agentOpen.setAttribute("aria-expanded", "true");
+    paintAgents(value.agents, "");
+  } catch (cause) {
+    if (current === agentSequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+/**
+ * Chooses the answering agent on the reader's explicit action (spec #457
+ * follow-up). The response carries the honest state: a refused choice —
+ * unknown, not installed, already selected, or made while an answer streams —
+ * repaints the real selection and says so in the notice, never pretending.
+ */
+async function chooseAgent() {
+  const name = agentSelect.value;
+  if (!name || !sessionId) return;
+  const current = ++agentSequence;
+  error.textContent = "";
+  try {
+    const result = await app.callServerTool({
+      name: "codetour_agent",
+      arguments: { sessionId, name }
+    });
+    if (current !== agentSequence) return;
+    const value = agentResult(result);
+    if (value.sessionId !== sessionId || !value.agents) return;
+    agentSessionId = sessionId;
+    // The tool's own text says exactly what happened; the select repaints
+    // from the honest state, so a refused choice snaps back visibly.
+    paintAgents(value.agents, resultText(result));
+    if (value.conversation && adoptConversation(value)) {
+      renderConversation(value.conversation, true);
+    }
+  } catch (cause) {
+    if (current === agentSequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
 /** The target of a review comment, spelled as the reading displays it. */
 function spellReviewTarget(comment: ReviewComment): string {
   let spelled = comment.target.file ?? "this step";
@@ -603,6 +761,8 @@ next.addEventListener("click", () => {
 });
 askButton.addEventListener("click", () => void ask());
 stopButton.addEventListener("click", () => void stop());
+agentOpen.addEventListener("click", () => void openAgentPicker());
+agentSelect.addEventListener("change", () => void chooseAgent());
 questionInput.addEventListener("keydown", event => {
   if (event.key === "Enter") void ask();
 });

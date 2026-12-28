@@ -102,7 +102,7 @@ test("clean install: the build compiles transitive workspace packages before the
       const tools = (await client.listTools()).tools;
       assert.deepEqual(
         tools.map(tool => tool.name).sort(),
-        ["codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
+        ["codetour_agent", "codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
         "the clean-install launch discovers the complete reader catalogue"
       );
       for (const tool of tools) {

@@ -25,7 +25,7 @@
  * the reader server knows none of its Host's, so the graphical-reader
  * exclusion of ticket #461 holds by construction.
  */
-import type { AgentController, AgentProfile } from "codetour-agent-management";
+import type { AgentController, AgentControllerState, AgentProfile } from "codetour-agent-management";
 import { StepConversations, type StepConversationView } from "../../agent/stepConversations";
 import type { FrozenTourRefs } from "../../core/codeProvenance";
 import type { CodeTour } from "../../store";
@@ -56,6 +56,16 @@ export interface McpAppConversationOptions {
   readonly refsFor?: (workspace: string, tour: CodeTour) => FrozenTourRefs;
 }
 
+/** What the reader's agent picker call settled on. */
+export interface McpAppAgentChoice {
+  /** The catalogue state the picker paints, as the Agent Controller reports it. */
+  readonly state: AgentControllerState;
+  /** True when a requested name took effect: the selection moved to it. */
+  readonly changed: boolean;
+  /** The selected Step's conversation, when the reader has asked anything there. */
+  readonly conversation?: StepConversationView;
+}
+
 /** The Tour Step conversations of the MCP App reader, as its tools drive them. */
 export interface McpAppConversation {
   /**
@@ -83,6 +93,24 @@ export interface McpAppConversation {
    * fetch starts nothing.
    */
   view(session: ReadingSession): StepConversationView | undefined;
+  /**
+   * The reader's agent picker (spec #457 follow-up to #465): the catalogue
+   * state the selector paints, from the Agent Controller's own state — no
+   * Agent Profile name is hardcoded anywhere in this path. This is an
+   * explicit reader action: reading and navigation never call it, so they
+   * start no probe and no agent. The reader is created on demand here,
+   * exactly as its first question creates it, and opening the selector asks
+   * the controller to settle what it lists (ADR 0033).
+   *
+   * With a name, the reader's choice: the controller releases the old agent's
+   * sessions and the engine drops its own, so the next question opens on the
+   * chosen agent with the Step Context and the completed history exactly once
+   * (ADR 0042). A name the catalogue refuses — unknown, not installed — a
+   * choice that changes nothing, or one made while an answer streams, leaves
+   * the selection and the engine's session where they were, and `changed`
+   * reports it honestly.
+   */
+  agent(session: ReadingSession, name?: string): Promise<McpAppAgentChoice>;
   /**
    * The reading session closed: its reader and every agent process it started
    * are released. A session with no reader is not an error.
@@ -199,6 +227,42 @@ export function createMcpAppConversation(
       const selection = session.selection;
       if (!reader || !selection) return undefined;
       return reader.conversations.view(keyOf(selection.tour, selection.stepIndex));
+    },
+
+    async agent(session, name) {
+      // The picker opens only on this explicit action: a reader is created on
+      // demand here and nowhere in reading or navigation.
+      const reader = readerFor(session);
+      if (name === undefined) {
+        // Opening the selector asks the controller to settle what it lists
+        // (ADR 0033): the profiles still unverified are probed once, so the
+        // catalogue the picker paints is the one the probe established.
+        await reader.controller.probeUnverified();
+        return { state: reader.controller.state(), changed: false };
+      }
+      const before = reader.controller.state().agents.find(agent => agent.selected)?.name;
+      reader.controller.chooseAgent(name);
+      const state = reader.controller.state();
+      const after = state.agents.find(agent => agent.selected)?.name;
+      // Honest outcome: a name the catalogue refuses (unknown, not installed),
+      // a choice that changes nothing, or one made while an answer streams
+      // leaves the selection where it was — and then the engine's session
+      // stays too, so a refused choice releases nothing.
+      const changed = after === name && before !== name;
+      if (changed) {
+        // Both calls are required (ADR 0042): the controller releases the old
+        // agent's sessions, and the engine drops its own session so the next
+        // question opens on the chosen agent with the Step Context and the
+        // completed history exactly once. Either call alone would let the next
+        // question reach the new agent without its context or its history.
+        reader.conversations.agentChanged();
+      }
+      const selection = session.selection;
+      const step = selection?.tour.steps[selection.stepIndex];
+      const conversation = selection && step
+        ? reader.conversations.view(keyOf(selection.tour, selection.stepIndex))
+        : undefined;
+      return { state, changed, ...(conversation ? { conversation } : {}) };
     },
 
     async close(sessionId) {
