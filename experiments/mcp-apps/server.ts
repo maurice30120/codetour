@@ -4,6 +4,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -11,6 +12,7 @@ import { z } from "zod";
 import { discoverWorkspaceTours, repositoryRoot } from "../../src/cli/workspaceTours";
 import { stepTitle } from "../../src/cli/displayedStep";
 import { renderStepDescriptionMarkdown } from "../../src/cli/stepDescription";
+import { renderMarkdownToHtml } from "../../src/player/markdown";
 
 const RESOURCE_URI = "ui://codetour/reader";
 const HTML_FILE = fileURLToPath(new URL("./dist/mcp-app.html", import.meta.url));
@@ -81,6 +83,14 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
     readingSelections.set(workspace, { tourId: selected.id, stepIndex: index });
   }
   const step = selected?.steps[index];
+  // One shared pipeline (ADR 0007): the prepared Markdown of
+  // renderStepDescriptionMarkdown, converted to sanitized HTML by the same
+  // renderMarkdownToHtml every extension-owned HTML surface uses. The bundle
+  // never instantiates its own Markdown engine or sanitizer; the sanitized
+  // HTML travels beside the prepared Markdown, which stays the text fallback.
+  const description = step
+    ? await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+    : null;
   return {
     tours: tours.map(tour => ({
       id: tour.id,
@@ -89,11 +99,12 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
     })),
     selectedTourId: selected?.id ?? null,
     selectedIndex: index,
-    step: step ? {
+    step: step && description !== null ? {
       title: stepTitle(step, index),
       target: step.file || step.uri || step.directory || step.view || "",
       line: step.line ?? null,
-      description: await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+      description,
+      descriptionHtml: renderMarkdownToHtml(description)
     } : null,
     message: selected ? "This Tour has no steps." : "No Tours in this workspace."
   };
@@ -130,14 +141,32 @@ export function createCodeTourAppServer() {
   }, async ({ tourId, stepIndex }) => answer(await currentReading(tourId, stepIndex)));
 
   registerAppResource(server, RESOURCE_URI, RESOURCE_URI, { mimeType: RESOURCE_MIME_TYPE },
-    async () => ({
-      contents: [{
-        uri: RESOURCE_URI,
-        mimeType: RESOURCE_MIME_TYPE,
-        text: await fs.readFile(HTML_FILE, "utf8")
-        // No network access or external origin is required by this bundled UI.
-      }]
-    })
+    async () => {
+      // One fresh nonce per resource read (ticket #466): the CSP meta and the
+      // inlined module script carry the same nonce, so script-src needs no
+      // 'unsafe-inline' and inline event-handler attributes stay blocked by
+      // the policy itself. vite does not preserve extra attributes when it
+      // inlines the script, so the nonce is stamped on the built tag here.
+      const nonce = randomBytes(16).toString("base64url");
+      const html = (await fs.readFile(HTML_FILE, "utf8")).replaceAll("__CSP_NONCE__", nonce);
+      const stamped = html.replace(
+        '<script type="module" crossorigin>',
+        `<script type="module" crossorigin nonce="${nonce}">`
+      );
+      if (stamped === html) {
+        // Fail closed: without the nonce on its only script the bundle cannot
+        // run under its own policy, and the contract test guards the shape.
+        throw new Error("The built bundle's module script tag changed shape; cannot stamp the CSP nonce.");
+      }
+      return {
+        contents: [{
+          uri: RESOURCE_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: stamped
+          // No network access or external origin is required by this bundled UI.
+        }]
+      };
+    }
   );
 
   return server;
