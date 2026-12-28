@@ -513,7 +513,10 @@ Today the supported proposals are the VS Code MCP Apps reader (workspace-root
 --stdio` for the current Git worktree) and the Zed ACP agent (user
 `settings.json`, `agent_servers.CodeTour` launching `codetour acp serve`).
 The VS Code proposal also displays the trusted `CODETOUR_EDITOR_ADAPTER`
-declaration (`vscode-cli`, `code`, `["--goto"]` by default). Run
+declaration (`vscode-cli`, `code`, `["--goto"]` by default) and records the
+approving shell's `PATH` in the entry's `env`, so the reader's agent picker
+discovers and spawns the installed agent CLIs even when VS Code was launched
+from the Dock or Spotlight with the minimal GUI PATH. Run
 `CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode` — or set that
 variable to an absolute CLI path — to record Insiders explicitly. Older entries
 without the declaration are conflicts and remain untouched; Zed is unchanged.
