@@ -245,12 +245,24 @@ const VSCODE_MCP_SERVER_KEY = "codetourApp";
 
 function vscodeMcpEntry(workspaceRoot: string): Record<string, unknown> {
   const launcher = codetourLauncher();
+  // A GUI-launched Host (VS Code from the Dock or Spotlight) spawns this
+  // server with the minimal launchd PATH, on which no agent CLI lives: the
+  // Agent Catalogue resolves its fixed commands on PATH, so every profile
+  // would report not-installed and no agent could ever be spawned. The
+  // registration therefore records the PATH of the shell that performed the
+  // setup — displayed in full, PATH included, before approval — so the
+  // Host-launched server discovers and spawns the same agents a terminal
+  // launch would. No machine path is hardcoded here: whatever PATH the
+  // approving shell had is what is recorded, and the catalogue's commands,
+  // arguments and read-only confinement are unchanged.
+  const setupPath = process.env.PATH;
   return {
     type: "stdio",
     command: launcher.command,
     args: [...launcher.args, "mcp-app", "serve", "--stdio"],
     env: {
       CODETOUR_WORKSPACE: workspaceRoot,
+      ...(setupPath !== undefined ? { PATH: setupPath } : {}),
       // Trusted Host configuration alone declares the per-surface editor
       // adapter. Stable uses `code`; Insiders can be recorded explicitly with
       // CODETOUR_VSCODE_CLI=code-insiders (or an absolute CLI path) at setup.
