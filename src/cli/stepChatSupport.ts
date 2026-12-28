@@ -1,3 +1,4 @@
+import type * as acp from "@agentclientprotocol/sdk";
 import {
   AGENT_CATALOGUE,
   agentCatalogueLabel,
@@ -28,11 +29,17 @@ export const NO_AGENT_INSTALLED_MESSAGE =
  */
 export function createReaderAgentController(
   root: string,
-  options: { profiles?: readonly AgentProfile[]; env?: NodeJS.ProcessEnv } = {}
+  options: {
+    profiles?: readonly AgentProfile[];
+    env?: NodeJS.ProcessEnv;
+    /** Relayed to answering agents; the graphical reader is excluded (#461). */
+    mcpServers?: readonly acp.McpServer[];
+  } = {}
 ): AgentController {
   return createAgentController({
     workspaceRoot: root,
-    profiles: options.profiles ?? terminalAgentProfiles(options.env ?? process.env)
+    profiles: options.profiles ?? terminalAgentProfiles(options.env ?? process.env),
+    mcpServers: options.mcpServers
   });
 }
 

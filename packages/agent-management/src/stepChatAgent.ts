@@ -1,3 +1,4 @@
+import type * as acp from "@agentclientprotocol/sdk";
 import type { AcpAgentProcess } from "./acpAgentProcess";
 import { spawnAcpAgent } from "./acpAgentProcess";
 import type { AskSession, TourStepContext } from "./acpSession";
@@ -29,6 +30,12 @@ export interface AcpStepChatResponderHooks {
    */
   onProcess?(agent: AcpAgentProcess): void;
   startupTimeoutMs?: number;
+  /**
+   * The MCP server configurations relayed to the answering agent on
+   * `session/new`. The graphical CodeTour reader server is always excluded
+   * (ticket #461) and every other server is preserved; absent, none relayed.
+   */
+  mcpServers?: readonly acp.McpServer[];
   /**
    * The reader's model choice for this Agent Profile, as the panel remembers
    * it: read when a session opens and written back with what the agent
@@ -126,6 +133,7 @@ export function createAcpStepChatResponder(
         modeId: entry.modeId,
         useDefaultMode: entry.useDefaultMode,
         startupTimeoutMs: hooks.startupTimeoutMs,
+        mcpServers: hooks.mcpServers,
         requestedModel: hooks.model?.modelFor(),
         // The agent is the only source of truth for the model displayed: a
         // change it reports is followed, whoever asked for it.

@@ -208,6 +208,20 @@ function readResult(result: { structuredContent?: unknown; isError?: boolean }) 
 }
 
 /**
+ * The session identity a minimal opening acknowledgement carries (ticket
+ * #461): the opening result holds no reading data, only the opaque handle the
+ * View presents back on every app-only call (ticket #464). `null` when the
+ * result carries no identity.
+ */
+function openingSessionId(result: { structuredContent?: unknown }): string | null {
+  const value = result.structuredContent;
+  if (value && typeof value === "object" && typeof (value as { sessionId?: unknown }).sessionId === "string") {
+    return (value as { sessionId: string }).sessionId;
+  }
+  return null;
+}
+
+/**
  * Whether a result may repaint this view (ticket #464): a response that
  * settled against an older selection revision belongs to a selection the
  * reader has left, so it is ignored; a different session identity is a new
@@ -244,6 +258,35 @@ async function change(tourId: string, stepIndex: number) {
   }
 }
 
+// Ticket #461: the opening result carries no reading data, so the View fetches
+// the current reading itself through the app-only codetour_reading tool — on
+// connect and whenever the Host delivers the opening acknowledgement. The
+// session identity is presented explicitly on every call (ticket #464); when
+// the View holds none yet it opens a session to obtain one.
+async function refresh() {
+  const current = ++sequence;
+  error.textContent = "";
+  try {
+    await connected;
+    if (!sessionId) {
+      const opened = await app.callServerTool({ name: "show_codetour", arguments: {} });
+      const id = openingSessionId(opened);
+      if (!id) throw new Error("The opening result carried no session identity.");
+      sessionId = id;
+      lastRevision = -1;
+    }
+    const result = await app.callServerTool({
+      name: "codetour_reading",
+      arguments: { sessionId }
+    });
+    if (current !== sequence) return;
+    const value = readResult(result);
+    if (adopt(value)) render(value);
+  } catch (cause) {
+    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
 tourSelect.addEventListener("change", () => void change(tourSelect.value, 0));
 stepSelect.addEventListener("change", () => void change(tourSelect.value, Number(stepSelect.value)));
 previous.addEventListener("click", () => {
@@ -253,17 +296,36 @@ next.addEventListener("click", () => {
   if (reading?.selectedTourId) void change(reading.selectedTourId, reading.selectedIndex + 1);
 });
 
-// Register initial tool result handler before connect to avoid losing the opening data.
+// Register the tool result handler before connect so no Host delivery is
+// missed. A delivered result is either the minimal opening acknowledgement
+// (#461: the session identity only, no reading data) — adopt the identity and
+// fetch the reading — or a full reading the Host relayed, painted directly.
 app.ontoolresult = result => {
-  try {
-    const value = readResult(result);
-    if (adopt(value)) render(value);
-  } catch (cause) {
-    error.textContent = cause instanceof Error ? cause.message : String(cause);
+  const value = result.structuredContent;
+  const isFullReading = value !== null && typeof value === "object" && "tours" in value;
+  if (isFullReading) {
+    try {
+      const reading = readResult(result);
+      if (adopt(reading)) render(reading);
+    } catch (cause) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
+    return;
+  }
+  const id = openingSessionId(result);
+  if (id) {
+    if (id !== sessionId) {
+      sessionId = id;
+      lastRevision = -1;
+    }
+    void refresh();
   }
 };
 app.onerror = cause => { error.textContent = String(cause); };
 app.onteardown = async () => ({});
-void app.connect().catch(cause => {
+const connected = app.connect().catch(cause => {
   error.textContent = cause instanceof Error ? cause.message : String(cause);
 });
+// Fetch on connect as well: a Host that opens the View without delivering a
+// tool result still leaves the View with the current reading (#461).
+void connected.then(() => refresh());

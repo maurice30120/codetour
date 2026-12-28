@@ -84,13 +84,40 @@ async function withMcpAppServerStdio(tourFiles, fn, env = {}) {
   }
 }
 
+/**
+ * The reading flow of the View since ticket #461: a user action opens the
+ * reader (`show_codetour`, whose minimal result carries no reading data), then
+ * the View fetches the current reading itself through the app-only
+ * `codetour_reading` tool. Returns the reading result the View renders.
+ */
+async function openAndRead(client, sessionId) {
+  const opened = await client.callTool({
+    name: "show_codetour",
+    arguments: sessionId ? { sessionId } : {}
+  });
+  assert.notEqual(opened.isError, true);
+  // The opening result is the minimal acknowledgement (#461): the opaque
+  // session identity, not reading data. The View fetches the reading itself
+  // through the app-only codetour_reading tool (#464 explicit session).
+  const id = opened.structuredContent?.sessionId;
+  assert.ok(id, "the minimal opening returned a session identity");
+  const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId: id } });
+  assert.notEqual(reading.isError, true);
+  return reading;
+}
+
 test("stdio transport discovers the same app tools, Entrypoints and UI resource as HTTP (ticket #463)", { timeout: 60000 }, async () => {
   await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client }) => {
     const tools = (await client.listTools()).tools;
     const opening = tools.find(t => t.name === "show_codetour");
     const selection = tools.find(t => t.name === "codetour_step");
+    const reading = tools.find(t => t.name === "codetour_reading");
     assert.ok(opening, "show_codetour is discovered over stdio");
     assert.ok(selection, "codetour_step is discovered over stdio");
+    // Ticket #461: the View's own data tool is discovered too, and app-only.
+    assert.ok(reading, "codetour_reading is discovered over stdio");
+    assert.deepEqual(reading._meta?.ui?.visibility, ["app"]);
+    assert.equal(reading._meta?.ui?.entrypoints, undefined);
     assert.equal(opening._meta?.ui?.resourceUri, "ui://codetour/reader");
     assert.deepEqual(opening._meta?.ui?.entrypoints, [{ type: "global" }, { type: "thread" }]);
     assert.deepEqual(opening._meta?.ui?.visibility, ["app"]);
@@ -118,9 +145,9 @@ test("stdio transport discovers the same app tools, Entrypoints and UI resource 
 
 test("stdio transport navigates a real two-step Tour, restores the selection on reopen and refuses invalid steps without mutation (ticket #463)", { timeout: 60000 }, async () => {
   await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client, root }) => {
-    // Opening on a user action selects the first Tour's first step.
-    const first = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(first.isError, true);
+    // Opening on a user action selects the first Tour's first step; the View
+    // fetches the reading itself through the app-only codetour_reading tool (#461).
+    const first = await openAndRead(client);
     const id = first.structuredContent?.selectedTourId;
     const sessionId = first.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "sample.tour"));
@@ -151,8 +178,7 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
       name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(direct.isError, true);
-    const reopened = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(reopened.isError, true);
+    const reopened = await openAndRead(client, sessionId);
     assert.equal(reopened.structuredContent?.selectedTourId, id);
     assert.equal(reopened.structuredContent?.selectedIndex, 1);
     assert.equal(reopened.structuredContent?.step?.title, "Next");
@@ -162,8 +188,7 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
       name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 123 }
     });
     assert.equal(missing.isError, true);
-    const afterMissing = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(afterMissing.isError, true);
+    const afterMissing = await openAndRead(client, sessionId);
     assert.equal(afterMissing.structuredContent?.selectedTourId, id);
     assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
     assert.equal(afterMissing.structuredContent?.step?.title, "Next");
@@ -204,13 +229,24 @@ test("the experimental opt-in exposes only show_codetour to the model on stdio (
     assert.deepEqual(selection?._meta?.ui?.visibility, ["app"]);
     assert.equal(selection?._meta?.ui?.entrypoints, undefined);
 
-    // The model-called opening path works and returns the reading.
+    // Ticket #461: even under the opt-in, the model-called opening returns only
+    // a minimal acknowledgement — no reading data and no structuredContent — so
+    // the model gains nothing graphical from calling it. The reading reaches the
+    // View alone, through the app-only codetour_reading tool.
     const opened = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(opened.isError, true);
-    const id = opened.structuredContent?.selectedTourId;
+    // The model-called opening returns only the opaque session identity — no
+    // reading data — so the model gains nothing graphical (#461). The reading
+    // reaches the View alone, through the app-only codetour_reading tool.
     const sessionId = opened.structuredContent?.sessionId;
+    assert.ok(sessionId, "the model-called opening returns the session identity");
+    assert.equal(opened.structuredContent?.selectedTourId, undefined, "the model-called opening leaks no reading data");
+    assert.equal(opened.structuredContent?.step, undefined, "no step data in the model-called opening");
+    const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.notEqual(reading.isError, true);
+    const id = reading.structuredContent?.selectedTourId;
     assert.equal(id, tourId(root, "sample.tour"));
-    assert.equal(opened.structuredContent?.step?.title, "Beginning");
+    assert.equal(reading.structuredContent?.step?.title, "Beginning");
     // App-side navigation is unchanged under the opt-in.
     const next = await client.callTool({
       name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }

@@ -258,12 +258,20 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
   try {
     await client.connect(transport);
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map(tool => tool.name).sort(), ["codetour_step", "show_codetour"]);
+    // Ticket #461 added the View's own app-only data tool (codetour_reading).
+    assert.deepEqual(
+      tools.map(tool => tool.name).sort(),
+      ["codetour_reading", "codetour_step", "show_codetour"]
+    );
     // Ticket #460 ships in the archive too: the opening tool is app-only
     // with global and thread Entrypoints.
     const opening = tools.find(tool => tool.name === "show_codetour");
     assert.deepEqual(opening?._meta?.ui?.visibility, ["app"]);
     assert.deepEqual(opening?._meta?.ui?.entrypoints, [{ type: "global" }, { type: "thread" }]);
+    assert.deepEqual(
+      tools.find(tool => tool.name === "codetour_reading")?._meta?.ui?.visibility,
+      ["app"]
+    );
 
     const resource = await client.readResource({ uri: "ui://codetour/reader" });
     assert.equal(resource.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
@@ -276,13 +284,19 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     assert.ok(nonce, "script-src requires a nonce");
     assert.ok(served.includes(`<script type="module" crossorigin nonce="${nonce}">`));
 
-    const first = await client.callTool({ name: "show_codetour", arguments: {} });
+    // Ticket #461 ships in the archive too: the opening result is a minimal
+    // acknowledgement (only the opaque session identity, no reading data), and
+    // the View fetches the reading itself through the app-only codetour_reading
+    // tool, presenting that identity (ticket #464).
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    assert.deepEqual(Object.keys(opened.structuredContent ?? {}), ["sessionId"], "the opening result carries only the session identity, no reading data");
+    const sessionId = opened.structuredContent?.sessionId;
+    assert.equal(typeof sessionId, "string");
+    const first = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
     assert.notEqual(first.isError, true);
     const id = first.structuredContent?.selectedTourId;
-    // Ticket #464 ships in the archive too: the opening issues the
-    // reading-session identity every selection presents explicitly.
-    const sessionId = first.structuredContent?.sessionId;
-    assert.equal(typeof sessionId, "string");
+    assert.equal(first.structuredContent?.sessionId, sessionId);
     assert.equal(typeof id, "string");
     assert.equal(first.structuredContent?.step?.title, "Beginning");
     // Ticket #468 ships in the archive too: the step carries the shared Step
@@ -410,6 +424,7 @@ test("the artifact ships the reading-only MCP App and no generation server", () 
   }
   const bundle = fs.readFileSync(path.join(shared.artifact, "dist", "cli.js"), "utf8");
   assert.match(bundle, /show_codetour/);
+  assert.match(bundle, /codetour_reading/, "ticket #461's data tool ships in the bundle");
   assert.match(bundle, /ui:\/\/codetour\/reader/);
   // The critical-review pack travels inside the bundle, so a created critical
   // Changes Tour has its method offline.

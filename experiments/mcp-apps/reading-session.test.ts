@@ -59,6 +59,22 @@ function contentOf(result: { structuredContent?: unknown }): ReadingContent {
   return (result.structuredContent ?? {}) as ReadingContent;
 }
 
+/**
+ * Restores a session and fetches its reading through the app-only
+ * codetour_reading tool (#461 + #464): the opening result is the minimal
+ * acknowledgement carrying only the session identity, so the reading itself
+ * is fetched separately, exactly as the View does.
+ */
+async function viewReading(mcp: Client, sessionId: string): Promise<ReadingContent> {
+  const opened = await mcp.callTool({ name: "show_codetour", arguments: { sessionId } });
+  assert.notEqual(opened.isError, true);
+  const id = contentOf(opened).sessionId;
+  assert.ok(id, "the opening returned the session identity");
+  const reading = await mcp.callTool({ name: "codetour_reading", arguments: { sessionId: id } });
+  assert.notEqual(reading.isError, true);
+  return contentOf(reading);
+}
+
 test("a selection made through the ACP façade is the selection the MCP view reads, and back", { timeout: 30_000 }, async () => {
   const root = workspace({ "architecture.tour": ARCHITECTURE, "changes.tour": CHANGES });
   // One authority, shared by both adapters in this process.
@@ -85,19 +101,15 @@ test("a selection made through the ACP façade is the selection the MCP view rea
     assert.equal(readingSessions.current(session.sessionId)?.revision, 1);
 
     // ...is the selection the MCP view reads when it presents that identity.
-    const viewed = await mcp.callTool({
-      name: "show_codetour",
-      arguments: { sessionId: session.sessionId }
-    });
-    assert.notEqual(viewed.isError, true);
-    assert.equal(contentOf(viewed).sessionId, session.sessionId);
-    assert.equal(contentOf(viewed).selectedIndex, 1, "the MCP view reads the ACP-driven selection");
-    assert.equal(contentOf(viewed).step?.title, "The reader");
-    assert.equal(contentOf(viewed).revision, 1, "the same revision, from the same authority");
-    assert.equal(contentOf(viewed).workspace, held.workspace, "the same canonical Tour Workspace");
+    const viewed = await viewReading(mcp, session.sessionId);
+    assert.equal(viewed.sessionId, session.sessionId);
+    assert.equal(viewed.selectedIndex, 1, "the MCP view reads the ACP-driven selection");
+    assert.equal(viewed.step?.title, "The reader");
+    assert.equal(viewed.revision, 1, "the same revision, from the same authority");
+    assert.equal(viewed.workspace, held.workspace, "the same canonical Tour Workspace");
 
     // A selection made on the MCP wire...
-    const tourId = contentOf(viewed).selectedTourId;
+    const tourId = viewed.selectedTourId;
     const stepped = await mcp.callTool({
       name: "codetour_step",
       arguments: { sessionId: session.sessionId, tourId, stepIndex: 0 }
@@ -122,12 +134,9 @@ test("a selection made through the ACP façade is the selection the MCP view rea
 
     // A second Host Session stays isolated from the first across both wires.
     const other = await openSession(host, root);
-    const otherView = await mcp.callTool({
-      name: "show_codetour",
-      arguments: { sessionId: other.sessionId }
-    });
-    assert.equal(contentOf(otherView).selectedIndex, 0, "a new session starts isolated");
-    assert.equal(contentOf(otherView).revision, 0);
+    const otherView = await viewReading(mcp, other.sessionId);
+    assert.equal(otherView.selectedIndex, 0, "a new session starts isolated");
+    assert.equal(otherView.revision, 0);
   } finally {
     await mcp.close().catch(() => {});
     if (previousWorkspace === undefined) {

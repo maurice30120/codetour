@@ -81,6 +81,28 @@ function readingOf(result: { structuredContent?: unknown }): ReadingShape {
   return (result.structuredContent ?? {}) as ReadingShape;
 }
 
+/**
+ * The reading flow of the View since ticket #461: a user action opens the
+ * reader (`show_codetour`, whose minimal result carries no reading data), then
+ * the View fetches the current reading itself through the app-only
+ * `codetour_reading` tool. Returns the reading the View renders.
+ */
+async function openAndRead(client: Client, sessionId?: string): Promise<ReadingShape> {
+  const opened = await client.callTool({
+    name: "show_codetour",
+    arguments: sessionId ? { sessionId } : {}
+  });
+  assert.notEqual(opened.isError, true);
+  // The opening result is the minimal acknowledgement (#461): the opaque
+  // session identity, not reading data. The reading is fetched through the
+  // app-only codetour_reading tool, presenting that identity (#464).
+  const id = (opened.structuredContent as { sessionId?: string } | undefined)?.sessionId;
+  assert.ok(id, "the minimal opening returned a session identity");
+  const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId: id } });
+  assert.notEqual(reading.isError, true);
+  return readingOf(reading);
+}
+
 /** The text of a resource's first content item (the UI is always text/html). */
 function resourceTextOf(resource: { contents?: unknown }): { mimeType?: string; text: string } {
   const content = ((resource.contents ?? []) as { mimeType?: string; text?: string }[])[0];
@@ -198,11 +220,16 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       await client.connect(transport);
 
       const tools = (await client.listTools()).tools;
-      // The reading-only exception of ADR 0038: the two reader tools and no
-      // generation tool is served.
-      assert.deepEqual(tools.map(tool => tool.name).sort(), ["codetour_step", "show_codetour"]);
+      // The reading-only exception of ADR 0038: the reader tools and no
+      // generation tool is served. Ticket #461 added the View's own app-only
+      // data tool (codetour_reading) beside the opening and navigation tools.
+      assert.deepEqual(
+        tools.map(tool => tool.name).sort(),
+        ["codetour_reading", "codetour_step", "show_codetour"]
+      );
       const opening = tools.find(tool => tool.name === "show_codetour");
       const selection = tools.find(tool => tool.name === "codetour_step");
+      const reading = tools.find(tool => tool.name === "codetour_reading");
       assert.equal(uiOf(opening)?.resourceUri, "ui://codetour/reader");
       // Ticket #460 ships in the bundle too: the opening tool is app-only
       // with global and thread Entrypoints, so the model neither sees nor
@@ -210,6 +237,8 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       assert.deepEqual(uiOf(opening)?.visibility, ["app"]);
       assert.deepEqual(uiOf(opening)?.entrypoints, [{ type: "global" }, { type: "thread" }]);
       assert.deepEqual(uiOf(selection)?.visibility, ["app"]);
+      assert.deepEqual(uiOf(reading)?.visibility, ["app"]);
+      assert.equal(uiOf(reading)?.entrypoints, undefined);
 
       // The single-file UI ships next to the bundle and is served as the resource.
       const resource = await client.readResource({ uri: "ui://codetour/reader" });
@@ -226,9 +255,7 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
         "the inlined module script carries the same nonce as the policy"
       );
 
-      const first = await client.callTool({ name: "show_codetour", arguments: {} });
-      assert.notEqual(first.isError, true);
-      const opened = readingOf(first);
+      const opened = await openAndRead(client);
       const sessionId = opened.sessionId;
       assert.equal(typeof sessionId, "string", "the opening issues the reading-session identity (ticket #464)");
       assert.equal(typeof opened.selectedTourId, "string");
@@ -258,7 +285,7 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
         arguments: { sessionId, tourId: opened.selectedTourId, stepIndex: 123 }
       });
       assert.equal(missing.isError, true);
-      const afterMissing = readingOf(await client.callTool({ name: "show_codetour", arguments: { sessionId } }));
+      const afterMissing = await openAndRead(client, sessionId);
       assert.equal(afterMissing.selectedTourId, opened.selectedTourId);
       assert.equal(afterMissing.selectedIndex, 1);
 
@@ -382,9 +409,8 @@ test("codetour mcp-app serve --http serves the official client on loopback",
       const resourceContent = resourceTextOf(resource);
       assert.equal(resourceContent.mimeType, RESOURCE_MIME_TYPE);
       assert.match(resourceContent.text, /CodeTour MCP App/);
-      const first = await client.callTool({ name: "show_codetour", arguments: {} });
-      assert.notEqual(first.isError, true);
-      assert.equal(readingOf(first).step?.title, "Beginning");
+      const first = await openAndRead(client);
+      assert.equal(first.step?.title, "Beginning");
     } finally {
       await client?.close().catch(() => {});
       child.kill();

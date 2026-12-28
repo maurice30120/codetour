@@ -288,6 +288,46 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     const session = sessionId === undefined
       ? await sessions.open({ workspace })
       : await sessions.restore({ workspace, sessionId });
+    // Minimal opening acknowledgement (ticket #461, spec #457 decision 2): the
+    // opening establishes or restores the reading session, but its result
+    // carries no reading data — only a text fallback for clients without MCP
+    // Apps support and the opaque session identity the View presents back on
+    // every app-only call (ticket #464). The View fetches the reading itself
+    // through the app-only codetour_reading tool, so a Host has nothing
+    // graphical to re-inject into a later model message, structuredContent
+    // included. This matters most under the #463 opt-in above, where the model
+    // may call show_codetour: even then the result leaks no reading data — the
+    // session identity is an opaque handle, not reading content.
+    return {
+      content: [{
+        type: "text" as const,
+        text: "CodeTour reader opened. The reading data stays in the app view and is not added to the model context."
+      }],
+      structuredContent: { sessionId: session.id }
+    };
+  });
+
+  // The View's own data fetch (ticket #461, spec #457 decision 2): the opening
+  // result carries no reading data, so the View retrieves the current reading
+  // itself through this app-only tool, presenting the session identity the
+  // opening issued (ticket #464) — association is explicit, never inferred.
+  registerAppTool(server, "codetour_reading", {
+    title: "Read the current CodeTour reading",
+    description: "Fetch the current reading for the interactive reader without an LLM call.",
+    inputSchema: z.object({ sessionId: z.string().optional() }),
+    annotations: { readOnlyHint: true },
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId }) => {
+    if (sessionId === undefined) {
+      // With reading sessions open the association is ambiguous: the server
+      // asks for it explicitly rather than guessing which reader this call
+      // belongs to (ticket #464).
+      throw new Error(
+        "An explicit reading session is required: open the reader with show_codetour and pass " +
+        "the sessionId it returned. The server never infers a reader from the thread."
+      );
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     return answer(await renderReading(session));
   });
 

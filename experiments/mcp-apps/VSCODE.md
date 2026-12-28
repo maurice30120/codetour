@@ -260,6 +260,18 @@ from the CLI".
 > model-invoked flow exists only through the explicit experimental opt-in
 > documented in the fallback section below — not in the default configuration.
 > A live Copilot session remains not run (see "Not run").
+>
+> **Ticket #461 minimized the opening result and isolated the graphical
+> context.** `show_codetour` now answers with a short text acknowledgement
+> only — no reading data, no `structuredContent` — and the View fetches the
+> reading itself through the app-only `codetour_reading` and `codetour_step`
+> tools, so even the model-invoked opt-in above leaks no reading data. The
+> registration name `codetourApp` above is the **canonical name** the ACP relay
+> guard (`codetour-agent-management` `src/mcpServerGuard.ts`) excludes from MCP
+> server configurations relayed to ACP agents, while every other server is
+> preserved. Keep this registration name unchanged so the exclusion keeps
+> matching; a differently-named registration bypasses the name match (the
+> app-only visibility declaration remains the primary defense).
 
 Expected evidence:
 - Tool metadata has `_meta.ui.resourceUri`.

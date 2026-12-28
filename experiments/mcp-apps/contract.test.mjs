@@ -84,6 +84,29 @@ function tourId(root, name) {
 }
 
 /**
+ * The reading flow of the View since ticket #461: a user action opens the
+ * reader (`show_codetour`, whose minimal result carries no reading data), then
+ * the View fetches the current reading itself through the app-only
+ * `codetour_reading` tool. Returns the reading result the View renders.
+ */
+async function openAndRead(client, sessionId) {
+  const opened = await client.callTool({
+    name: "show_codetour",
+    arguments: sessionId ? { sessionId } : {}
+  });
+  assert.notEqual(opened.isError, true);
+  // The opening result is the minimal acknowledgement (#461): it carries the
+  // opaque session identity, not reading data. The View fetches the reading
+  // itself through the app-only codetour_reading tool, presenting that
+  // identity explicitly (ticket #464).
+  const id = opened.structuredContent?.sessionId;
+  assert.ok(id, "the minimal opening returned a session identity");
+  const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId: id } });
+  assert.notEqual(reading.isError, true);
+  return reading;
+}
+
+/**
  * Boots the MCP App server on Streamable HTTP loopback against a real Git
  * workspace fixture holding `tourFiles` (file name → Tour JSON, or null for a
  * workspace without any Tour) plus optional extra `files` (workspace-relative
@@ -166,6 +189,112 @@ test("show_codetour declares app-only visibility, global and thread Entrypoints 
   });
 });
 
+test("the view fetches the current reading itself through an app-only data tool (ticket #461)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
+    const tools = (await client.listTools()).tools;
+    const reading = tools.find(t => t.name === "codetour_reading");
+    assert.ok(reading, "codetour_reading is discovered");
+    // App-only: the model neither sees nor calls the view's own data tool.
+    assert.deepEqual(reading._meta?.ui?.visibility, ["app"]);
+    assert.equal(reading._meta?.ui?.resourceUri, "ui://codetour/reader");
+    assert.equal(reading._meta?.ui?.entrypoints, undefined);
+    // The view presents the session identity the opening issued (#464); the
+    // schema keeps it optional so the tool stays discoverable, and the server
+    // demands it explicitly at call time rather than inferring a reader.
+    assert.deepEqual(reading.inputSchema?.required ?? [], []);
+
+    // The view's own fetch returns the current reading: the Tour catalogue,
+    // the selection, and the step the view renders. It first opens a session
+    // to obtain the identity, then fetches through the app-only tool (#461).
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    const current = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.notEqual(current.isError, true);
+    assert.equal(current.structuredContent?.selectedTourId, tourId(root, "sample.tour"));
+    assert.equal(current.structuredContent?.selectedIndex, 0);
+    assert.equal(current.structuredContent?.step?.title, "Beginning");
+    // Since ticket #468 the target is spelled with its resolved anchor line.
+    assert.equal(current.structuredContent?.step?.target, "src/first.ts:1");
+    assert.equal(current.structuredContent?.tours?.length, 1);
+    assert.equal(current.structuredContent?.tours?.[0]?.steps?.length, 2);
+  });
+});
+
+test("show_codetour returns a minimal opening acknowledgement with a text fallback and no reading data (ticket #461)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
+    // The opening result itself, not the View's subsequent data fetch.
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    // Text fallback for clients that do not support MCP Apps: the opening
+    // still answers with a readable acknowledgement.
+    const text = opened.content?.find(item => item.type === "text")?.text;
+    assert.equal(typeof text, "string");
+    assert.ok(text.length > 0, "the opening acknowledgement carries a text fallback");
+    // Minimal: no reading data travels in the opening result, so a Host has
+    // nothing graphical to re-inject into a later model message —
+    // structuredContent included. The View fetches the reading itself through
+    // the app-only codetour_reading tool instead.
+    // Minimal: the only structured field is the opaque session identity the
+    // View presents back on every app-only call (#464) — no reading data.
+    assert.deepEqual(Object.keys(opened.structuredContent ?? {}), ["sessionId"], "the opening result carries only the session identity, no reading data");
+    assert.equal(typeof opened.structuredContent?.sessionId, "string");
+    const serialized = JSON.stringify(opened);
+    assert.doesNotMatch(serialized, /Protocol fixture|Beginning|Next|First description|Second description|src\/first\.ts|src\/second\.ts/, "no catalogue, step, description or target data in the opening result");
+    assert.doesNotMatch(serialized, /selectedTourId|selectedIndex|descriptionHtml|"tours"|"step"/, "no reading fields in the opening result");
+  });
+});
+
+test("sentinel data stays out of the model-facing catalogue and the opening result (ticket #461)", { timeout: 20000 }, async () => {
+  // Ticket #461, criterion 3 (MCP seam): with sentinel data planted in a real
+  // Tour, observe the tool catalogue and the opening result. No graphical tool
+  // is model-visible, and the opening result carries nothing a Host could
+  // re-inject into a later model message — structuredContent included.
+  const sentinelTour = {
+    title: "SENTINEL_TOUR_TITLE_7f3a9b",
+    steps: [
+      { title: "SENTINEL_STEP_TITLE_2c4d6e", description: "SENTINEL_DESCRIPTION_8a1b3c", file: "src/sentinel.ts", line: 1 },
+      { title: "SENTINEL_OTHER_STEP_5e7f9a", description: "Second sentinel description.", file: "src/other.ts", line: 2 }
+    ]
+  };
+  await withMcpAppServer({ "sentinel.tour": sentinelTour }, async ({ client }) => {
+    // Catalogue observation: every tool bound to the reader resource is
+    // app-only, so a compliant Host presents none of them to the model.
+    const tools = (await client.listTools()).tools;
+    const graphical = tools.filter(t => t._meta?.ui?.resourceUri === "ui://codetour/reader");
+    assert.ok(graphical.length >= 3, "the opening, reading and step tools are discovered");
+    for (const tool of graphical) {
+      assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only");
+    }
+
+    // Opening observation: the opening result carries no sentinel data.
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    assert.doesNotMatch(JSON.stringify(opened), /SENTINEL_/, "no sentinel data in the opening result");
+    const sessionId = opened.structuredContent?.sessionId;
+
+    // The View's own fetch DOES carry the sentinels — proving they are live
+    // data and the isolation above is not vacuous. These app-only results
+    // travel to the app view, never to the model.
+    const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.notEqual(reading.isError, true);
+    assert.match(JSON.stringify(reading), /SENTINEL_TOUR_TITLE_7f3a9b/);
+    assert.match(JSON.stringify(reading), /SENTINEL_DESCRIPTION_8a1b3c/);
+
+    // Navigation observation: navigating carries sentinels to the view only…
+    const id = reading.structuredContent?.selectedTourId;
+    const navigated = await client.callTool({
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(navigated.isError, true);
+    assert.match(JSON.stringify(navigated), /SENTINEL_OTHER_STEP_5e7f9a/);
+
+    // …and re-opening after navigation still re-injects nothing.
+    const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(reopened.isError, true);
+    assert.doesNotMatch(JSON.stringify(reopened), /SENTINEL_/, "no sentinel data re-injected after navigation");
+  });
+});
+
 test("the served UI bundle is self-contained: no external origin is loaded (ticket #460)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const resource = await client.readResource({ uri: "ui://codetour/reader" });
@@ -187,8 +316,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
   await withMcpAppServer({ "empty.tour": { title: "Empty fixture", steps: [] } }, async ({ client, root }) => {
     // Opening a workspace whose only Tour has no steps is a safe, explicit
     // state — not an error and not a fabricated step.
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const id = opened.structuredContent?.selectedTourId;
     const sessionId = opened.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "empty.tour"));
@@ -207,8 +335,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
 
   await withMcpAppServer(null, async ({ client }) => {
     // A workspace without any Tour says so explicitly.
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     assert.equal(opened.structuredContent?.selectedTourId, null);
     assert.equal(opened.structuredContent?.step, null);
     assert.equal(opened.structuredContent?.message, "No Tours in this workspace.");
@@ -218,7 +345,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
 
 test("selections outside the Tour Workspace are refused without arbitrary access or state change (ticket #460)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
-    const first = await client.callTool({ name: "show_codetour", arguments: {} });
+    const first = await openAndRead(client);
     const id = first.structuredContent?.selectedTourId;
     const sessionId = first.structuredContent?.sessionId;
     await client.callTool({ name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 } });
@@ -267,9 +394,8 @@ test("selections outside the Tour Workspace are refused without arbitrary access
     }
 
     // No refusal mutated the reading selection: reopening the same session
-    // still reads the last validly selected step.
-    const after = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(after.isError, true);
+    // still reads the last validly selected step (#464 restore + #461 fetch).
+    const after = await openAndRead(client, sessionId);
     assert.equal(after.structuredContent?.selectedTourId, id);
     assert.equal(after.structuredContent?.selectedIndex, 1);
     assert.equal(after.structuredContent?.step?.title, "Next");
@@ -278,10 +404,10 @@ test("selections outside the Tour Workspace are refused without arbitrary access
 
 test("official MCP client navigates a real two-step Tour: opening, Next, Previous, direct selection, close and reopen (ticket #460)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
-    // Opening on a user action selects the first Tour's first step and carries
-    // the data the view renders: title, position N/M and file/line target.
-    const first = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(first.isError, true);
+    // Opening on a user action selects the first Tour's first step; the View
+    // then fetches the data it renders itself (#461): title, position N/M and
+    // file/line target.
+    const first = await openAndRead(client);
     const id = first.structuredContent?.selectedTourId;
     const sessionId = first.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "sample.tour"));
@@ -322,8 +448,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
       name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(direct.isError, true);
-    const reopened = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(reopened.isError, true);
+    const reopened = await openAndRead(client, sessionId);
     assert.equal(reopened.structuredContent?.selectedTourId, id);
     assert.equal(reopened.structuredContent?.selectedIndex, 1);
     assert.equal(reopened.structuredContent?.step?.title, "Next");
@@ -335,9 +460,8 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
 
     // A refused step leaves the current selection intact (ticket #459): the
     // next opening of the same session still reads the last validly selected
-    // step — no reset, no mutation by the failed call.
-    const afterMissing = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(afterMissing.isError, true);
+    // step — no reset, no mutation by the failed call (#464 restore + #461 fetch).
+    const afterMissing = await openAndRead(client, sessionId);
     assert.equal(afterMissing.structuredContent?.selectedTourId, id);
     assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
     assert.equal(afterMissing.structuredContent?.step?.title, "Next");
@@ -373,8 +497,7 @@ test("rich Markdown and embedded images reach the reader through the shared ADR 
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const step = opened.structuredContent?.step;
     assert.equal(step?.title, "Rich step");
 
@@ -421,8 +544,7 @@ test("dangerous markup is filtered and the served bundle loads nothing external"
       }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const html = opened.structuredContent?.step?.descriptionHtml ?? "";
     assert.doesNotMatch(html, /<script|onerror=|href="javascript:/i, "scripts, event handlers and dangerous URI hrefs are filtered");
     assert.match(html, /<h1>Safe heading<\/h1>/, "filtering keeps the readable markup");
@@ -482,8 +604,7 @@ test("an existing Mermaid diagram reaches the reader as a sanitized SVG image th
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const step = opened.structuredContent?.step;
     assert.equal(step?.title, "Diagram step");
     const html = step?.descriptionHtml ?? "";
@@ -573,7 +694,7 @@ test("an invalid Mermaid syntax gives a readable diagnostic without blocking the
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const opened = await openAndRead(client);
     assert.notEqual(opened.isError, true, "the invalid diagram does not fail the reading");
     const step = opened.structuredContent?.step;
     assert.equal(step?.title, "Broken diagram step");
@@ -635,7 +756,7 @@ test("a malicious Mermaid diagram is sandboxed: sanitized SVG, no external refer
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const opened = await openAndRead(client);
     assert.notEqual(opened.isError, true, "the hostile diagram does not fail the reading");
     const html = opened.structuredContent?.step?.descriptionHtml ?? "";
     assert.doesNotMatch(html, /<script|onerror=|onclick=|onload=|href="javascript:|href="http/i,
@@ -708,8 +829,7 @@ test("an unavailable image leaves the text and navigation usable without a model
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const html = opened.structuredContent?.step?.descriptionHtml ?? "";
     assert.match(html, /could not be loaded/, "the shared compact warning replaces the image");
     assert.match(html, /Before the image\./, "the text before the image survives");
@@ -755,8 +875,7 @@ test("a file step reading surfaces the target, Tour Anchor, Code Provenance and 
       git(root, "add", "-A");
       git(root, "commit", "-qm", "base");
 
-      const opening = await client.callTool({ name: "show_codetour", arguments: {} });
-      assert.notEqual(opening.isError, true);
+      const opening = await openAndRead(client);
       const step = opening.structuredContent?.step;
       // The cible and the Tour Anchor: the target with the anchor line the
       // shared resolution settled on, spelled the way every reader spells it.
@@ -813,7 +932,7 @@ test("an invalid anchor and unavailable code keep the description visible (ticke
       git(root, "add", "-A");
       git(root, "commit", "-qm", "base");
 
-      const opening = await client.callTool({ name: "show_codetour", arguments: {} });
+      const opening = await openAndRead(client);
       const id = opening.structuredContent?.selectedTourId;
       const sessionId = opening.structuredContent?.sessionId;
       const read = async index => {
@@ -907,7 +1026,7 @@ test("a Changes Tour reads its diffs and Step Diff Links from the persisted snap
       writeFileSync(path.join(root, "src", "removed.ts"), "WRONG RESURRECTED CONTENT\n");
       rmSync(path.join(root, "src", "created.ts"));
 
-      const opening = await client.callTool({ name: "show_codetour", arguments: {} });
+      const opening = await openAndRead(client);
       const id = opening.structuredContent?.selectedTourId;
       const sessionId = opening.structuredContent?.sessionId;
       const read = async index => {
@@ -1030,7 +1149,7 @@ test("an inaccessible commit is reported as unavailable, never substituted, and 
         ]
       }));
 
-      const opening = await client.callTool({ name: "show_codetour", arguments: {} });
+      const opening = await openAndRead(client);
       const sessionId = opening.structuredContent?.sessionId;
       // The broken Tour is discovered and listed; selecting it reads the
       // unavailable comparison rather than failing the whole reading.
@@ -1087,7 +1206,7 @@ test("the step target carries a Host file URL the host adapter can open, and sta
       assert.equal(selection?.annotations?.readOnlyHint, true);
       assert.equal(tools.find(t => t.name === "show_codetour")?._meta?.ui?.resourceUri, "ui://codetour/reader");
 
-      const opening = await client.callTool({ name: "show_codetour", arguments: {} });
+      const opening = await openAndRead(client);
       const id = opening.structuredContent?.selectedTourId;
       const sessionId = opening.structuredContent?.sessionId;
       const read = async index => {
@@ -1154,8 +1273,7 @@ const threeStepTour = {
 
 test("the reader issues an explicit session identity and a selection revision with every reading (ticket #464)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
     assert.equal(typeof sessionId, "string", "the opening carries the reading-session identity");
     assert.ok(sessionId.length > 0);
@@ -1187,7 +1305,7 @@ test("the reader issues an explicit session identity and a selection revision wi
 
 test("a selection without an explicit session association is refused, never inferred (ticket #464)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
     const tourId = opened.structuredContent?.selectedTourId;
 
@@ -1215,8 +1333,7 @@ test("a selection without an explicit session association is refused, never infe
     assert.equal(unknownOpen.isError, true);
 
     // No refusal mutated the reading: the session still holds its selection.
-    const after = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(after.isError, true);
+    const after = await openAndRead(client, sessionId);
     assert.equal(after.structuredContent?.selectedIndex, 0);
     assert.equal(after.structuredContent?.revision, 0);
   });
@@ -1224,8 +1341,8 @@ test("a selection without an explicit session association is refused, never infe
 
 test("two concurrent views on one workspace keep their selections apart (ticket #464)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour, "other.tour": otherTour }, async ({ client }) => {
-    const viewA = await client.callTool({ name: "show_codetour", arguments: {} });
-    const viewB = await client.callTool({ name: "show_codetour", arguments: {} });
+    const viewA = await openAndRead(client);
+    const viewB = await openAndRead(client);
     const sessionA = viewA.structuredContent?.sessionId;
     const sessionB = viewB.structuredContent?.sessionId;
     assert.notEqual(sessionA, sessionB, "each view opens its own reading session");
@@ -1237,13 +1354,12 @@ test("two concurrent views on one workspace keep their selections apart (ticket 
     });
 
     // View B still reads its own first Step, at its own revision.
-    const b = await client.callTool({ name: "show_codetour", arguments: { sessionId: sessionB } });
-    assert.notEqual(b.isError, true);
+    const b = await openAndRead(client, sessionB);
     assert.equal(b.structuredContent?.selectedIndex, 0, "view B's selection is untouched");
     assert.equal(b.structuredContent?.revision, 0);
 
     // View A gets its own selection back when it presents its identity again.
-    const a = await client.callTool({ name: "show_codetour", arguments: { sessionId: sessionA } });
+    const a = await openAndRead(client, sessionA);
     assert.equal(a.structuredContent?.selectedIndex, 1);
     assert.equal(a.structuredContent?.revision, 1);
   });
@@ -1251,7 +1367,7 @@ test("two concurrent views on one workspace keep their selections apart (ticket 
 
 test("reopening without the session identity starts a new, isolated session (ticket #464)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
     const tourId = opened.structuredContent?.selectedTourId;
     await client.callTool({
@@ -1260,14 +1376,13 @@ test("reopening without the session identity starts a new, isolated session (tic
 
     // A new opening presents no identity: it is a new session and reuses no
     // undue state, even though another session holds a non-default selection.
-    const fresh = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(fresh.isError, true);
+    const fresh = await openAndRead(client);
     assert.notEqual(fresh.structuredContent?.sessionId, sessionId);
     assert.equal(fresh.structuredContent?.selectedIndex, 0, "a new session starts at the first Step");
     assert.equal(fresh.structuredContent?.revision, 0);
 
     // The original session still holds its own selection.
-    const restored = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    const restored = await openAndRead(client, sessionId);
     assert.equal(restored.structuredContent?.selectedIndex, 1);
     assert.equal(restored.structuredContent?.revision, 1);
   });
@@ -1275,7 +1390,7 @@ test("reopening without the session identity starts a new, isolated session (tic
 
 test("a target that disappeared reuses no undue state on restore (ticket #464)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "a.tour": { title: "Alpha", steps: twoStepTour.steps }, "b.tour": otherTour }, async ({ client, root }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
     // Discovery sorts by title: "Alpha" opens first.
     assert.equal(opened.structuredContent?.selectedTourId, tourId(root, "a.tour"));
@@ -1283,13 +1398,12 @@ test("a target that disappeared reuses no undue state on restore (ticket #464)",
       name: "codetour_step",
       arguments: { sessionId, tourId: tourId(root, "a.tour"), stepIndex: 1 }
     });
-    const before = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    const before = await openAndRead(client, sessionId);
     assert.equal(before.structuredContent?.selectedIndex, 1);
 
     // The Tour the session was reading disappears from the workspace.
     rmSync(path.join(root, ".tours", "a.tour"), { force: true });
-    const restored = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(restored.isError, true);
+    const restored = await openAndRead(client, sessionId);
     assert.equal(
       restored.structuredContent?.selectedTourId,
       tourId(root, "b.tour"),
@@ -1305,8 +1419,7 @@ test("a target that disappeared reuses no undue state on restore (ticket #464)",
     // When every Tour is gone, the session says so and selects nothing — it
     // does not keep reading a Tour that no longer exists.
     rmSync(path.join(root, ".tours", "b.tour"), { force: true });
-    const emptied = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
-    assert.notEqual(emptied.isError, true);
+    const emptied = await openAndRead(client, sessionId);
     assert.equal(emptied.structuredContent?.selectedTourId, null);
     assert.equal(emptied.structuredContent?.step, null);
     assert.equal(emptied.structuredContent?.message, "No Tours in this workspace.");
@@ -1315,7 +1428,7 @@ test("a target that disappeared reuses no undue state on restore (ticket #464)",
 
 test("concurrent navigation keeps one consistent selection with monotonic revisions (ticket #464)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": threeStepTour }, async ({ client, root }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
     const tourId = opened.structuredContent?.selectedTourId;
 
@@ -1333,7 +1446,7 @@ test("concurrent navigation keeps one consistent selection with monotonic revisi
     // The final state is exactly the latest revision's selection — never a
     // torn mix of the two responses.
     const latest = toMiddle.structuredContent?.revision === 2 ? toMiddle : toNext;
-    const final = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    const final = await openAndRead(client, sessionId);
     assert.equal(final.structuredContent?.revision, 2);
     assert.equal(final.structuredContent?.selectedIndex, latest.structuredContent?.selectedIndex);
     assert.equal(final.structuredContent?.step?.title, latest.structuredContent?.step?.title);

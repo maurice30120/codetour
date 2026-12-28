@@ -474,8 +474,11 @@ codetour acp serve
 binds `127.0.0.1` only and there is no public-server option. The reader server
 is reading-only (ADR 0038 exception): the `ui://codetour/reader` resource, the
 app-only `show_codetour` opening tool (global and thread Entrypoints, with an
-explicit default-off model-opening opt-in) and the app-only `codetour_step`
-selection tool — no generation tool, no write capability. The reading surface
+explicit default-off model-opening opt-in; its result is a minimal
+acknowledgement that carries no reading data, ticket #461), the app-only
+`codetour_reading` tool the View uses to fetch the current reading itself, and
+the app-only `codetour_step` selection tool — no generation tool, no write
+capability. The reading surface
 covers Tour and Step selection, rich sanitized Markdown descriptions with
 images and Mermaid diagrams, and the shared Step Context code windows, diffs
 and Code Provenance. The workspace is the Git worktree of

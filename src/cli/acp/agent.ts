@@ -33,7 +33,7 @@
 import { randomUUID } from "crypto";
 import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
-import { messageOf } from "codetour-agent-management";
+import { excludeGraphicalMcpServers, messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
 import {
   ReadingSessionManager,
@@ -111,6 +111,13 @@ export interface StepSelection {
 export interface StepQuestion extends StepSelection {
   /** The reader's words, as the Host sent them. */
   readonly text: string;
+  /**
+   * The MCP server configurations the Host relayed on `session/new`, with the
+   * graphical CodeTour reader server already excluded (ticket #461, spec #457
+   * decision 3). Every other server is preserved; these are what the answering
+   * agent's catalogue relays. Empty when the Host relayed none.
+   */
+  readonly mcpServers: readonly acp.McpServer[];
 }
 
 /**
@@ -190,6 +197,14 @@ export function createCodeTourAcpAgent(
   const queueBlock = blockQueue();
   /** The sessions whose answer the Host has asked to stop, and not yet seen stopped. */
   const stopping = new Set<acp.SessionId>();
+  /**
+   * The MCP server configurations each Host Session relayed on `session/new`,
+   * with the graphical CodeTour reader server already excluded (ticket #461,
+   * spec #457 decision 3). Held beside the reading-session manager, which keeps
+   * no MCP state of its own; every other server is preserved for the questions
+   * of the session to relay.
+   */
+  const sessionMcpServers = new Map<acp.SessionId, readonly acp.McpServer[]>();
 
   return acp
     .agent({ name: "codetour" })
@@ -219,6 +234,12 @@ export function createCodeTourAcpAgent(
       // state of its own, and the identity is associated explicitly — never
       // inferred from the thread the Host opened.
       const session = await readingSessions.associate({ workspace, sessionId: randomUUID() });
+      // Ticket #461 (spec #457 decision 3): the Host may relay its MCP server
+      // configurations on `session/new`. The graphical CodeTour reader server
+      // is excluded before the session holds them — it is app-only and must
+      // never reach an answering agent's catalogue — and every other server is
+      // preserved for the questions of this session to relay.
+      sessionMcpServers.set(session.id, excludeGraphicalMcpServers(context.params.mcpServers));
       const configOptions = sessionConfigOptions(session);
       if (!configOptions) {
         // Nothing to select is nothing to announce: a select without a
@@ -303,6 +324,7 @@ export function createCodeTourAcpAgent(
       if (session) {
         purgeSnapshotsQuietly(session.workspace);
         readingSessions.close(session.id);
+        sessionMcpServers.delete(session.id);
       }
       return {};
     })
@@ -341,7 +363,10 @@ export function createCodeTourAcpAgent(
           workspace: session.workspace,
           tour: selection.tour,
           stepIndex: selection.stepIndex,
-          text: questionOf(context.params.prompt)
+          text: questionOf(context.params.prompt),
+          // Ticket #461: the answering agent's catalogue relays every Host MCP
+          // server except the graphical CodeTour reader, which is app-only.
+          mcpServers: sessionMcpServers.get(session.id) ?? []
         });
       } catch (error) {
         // A late failure of the Step left behind is ignored like its result.
