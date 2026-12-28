@@ -24,6 +24,15 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   tokens — `codetour_reading` (no arguments; restores the workspace's current
   selection) for the View's own fetch on open, and `codetour_step` for
   previous/next and selectors.
+- Experimental, **default-off** fallback (ticket #463, spec #457 decision 4):
+  `CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` in the server environment exposes
+  **only** `show_codetour` to the model (`visibility: ["model", "app"]`);
+  `codetour_step` and `codetour_reading` stay app-only, and the Entrypoints and
+  resource are unchanged. Any value other than exactly `"1"` keeps the default.
+  The absent-direct-opening evidence and the cost are documented in VSCODE.md;
+  the fallback does **not** validate model-free opening. Ticket #461's minimal
+  opening result applies here too: even model-called, `show_codetour` leaks no
+  reading data.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
   (`stepTitle`) and shared description renderer are reused, **not copied**.
 - Step descriptions render as **rich Markdown** — headings, lists, links, code
@@ -33,10 +42,24 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   bundle receives sanitized HTML and never instantiates its own Markdown engine
   or sanitizer. Local images arrive inlined as `data:` URIs; an unavailable
   image becomes the shared compact warning and leaves the text and navigation
-  usable. Mermaid fences still reach the bundle as the author's source
-  (`diagramMode: "source"`, ADR 0045); diagram drawing is ticket #467.
-  CodeTour Step conversations, code navigation and the Step Diff Link are
-  intentionally *not* implemented yet.
+  usable. Mermaid fences are drawn by the shared description renderer in its
+  default rasterized mode (ADR 0045, amended for this surface by ticket #467):
+  the bundle has no Mermaid runtime of its own and its CSP forbids fetching
+  one, so — like the web reader and the static export — it receives each
+  captioned fence as a sanitized SVG `data:` URI through the same ADR 0007
+  pipeline. The bundle adds zoom, pan and reset controls over that image
+  (pure view-state module `diagramView.ts`, unit-tested; no diagram source is
+  re-rendered client-side). An invalid fence shows the shared compact warning
+  inline without blocking the description or navigation, and a hostile fence
+  is neutralized by the renderer's strict mode plus `sanitizeSvg` beneath the
+  bundle CSP. CodeTour Step conversations are intentionally *not* implemented
+  in this wiring experiment.
+- Code reading **is** implemented (ticket #468): the target, the Tour Anchor,
+  the Code Provenance, the shared Step Context code preview or complete diff,
+  and the Step Diff Link all come from the production seams
+  (`resolveReadonlyStepContext`, `describeDisplayedStep`, `stepDiffLinkData`,
+  `hostFileUrl`), not from a parallel reader. Opening a target goes through the
+  Host's link adapter when the Host offers one, and states the limit otherwise.
 - Tool data reaches the UI through `structuredContent` **on the app-only data
   tools only** (`codetour_reading`, `codetour_step`), each with a short
   fallback `content` message for clients that do not support MCP Apps. The
@@ -58,6 +81,67 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   attributes stay blocked by the policy itself, beneath the shared sanitizer
   (ticket #466).
 
+## Shipped entry and this harness (ticket #471)
+
+The server and the UI sources are **production code** in `src/cli/mcpApp/`
+(`server.ts`, `serve.ts`, `ui.ts`, `diagramView.ts`, `mcp-app.html`): the
+standalone CLI archive
+ships them behind `codetour mcp-app serve` (`--stdio` or loopback-only
+`--http`), with the single-file UI as `dist/mcp-app.html` next to the CLI
+bundle, so an installed archive needs no development checkout. This experiment
+directory is now a thin development harness around that same server —
+`server.ts` here only injects the UI bundle this directory's own build
+produces, and `main.ts` remains the `tsx` development entry. There is one
+server, not a parallel reader. See `src/cli/standalone-distribution.md` for the
+shipped contract and `USER-GUIDE.md` for the installed-CLI usage.
+
+## Reading code and diffs (ticket #468)
+
+`codetour_step` projects each selected Step with the facts every reader shares:
+
+- `step.target` / `step.line`: the cible and the Tour Anchor, spelled by
+  `describeDisplayedStep` with the anchor line the shared resolution settled
+  on (a clamped anchor shows the line actually used).
+- `step.provenance`: the Code Provenance of the displayed version — current
+  code, local changes, snapshot, comparison, embedded content or unavailable.
+- `step.note`: the anchor diagnostic of a readable target, or the note of an
+  action only VS Code can run. The description is always rendered with it.
+- `step.code`: the shared Step Context resolution — `kind` `code` (the numbered
+  preview around the Tour Anchor), `diff` (the complete unified diff of the
+  comparison) or `unavailable` (the diagnostic; no text, never a substituted
+  version). Invalid anchors and unavailable code keep the description visible.
+- `step.diffLink`: the Step Diff Link facts of a Step that declares a
+  comparison, from `stepDiffLinkData` — the same decision the ACP block renders
+  (ADR 0048): the label naming the file and both commits, the Host file URLs of
+  the two materialised snapshot sides, which side a creation or deletion leaves
+  empty, and the native-diff command. Both sides are the persisted commits'
+  bytes (ADR 0018), materialised under the workspace's Git directory; local
+  worktree modifications never leak into the reading, and an inaccessible
+  commit is reported as unavailable, never substituted (ADR 0043).
+- `step.targetUrl`: the Host file URL of an existing workspace file target,
+  its anchor line travelling as the `#L<line>` fragment. Absent for a missing
+  file, a non-file URI, a directory or a view — the UI states that limit
+  instead of naming a substituted target. The URL names the workspace file (as
+  the ADR 0050 follow location does); the provenance beside it states which
+  version this reader displays.
+
+The Tour's refs are frozen once per workspace and Tour, as the ACP façade
+freezes them (ADR 0043): a branch or tag resolves to the commit it pointed at
+when the reading first touched the Tour.
+
+The UI renders the provenance, note, code and Step Diff Link sections as text
+(`textContent`, never interpolated HTML — the code is untrusted too); the
+description renders as the sanitized HTML of the shared ADR 0007 pipeline
+(ticket #466). Opening a target or a diff side calls the Host's `ui/open-link` adapter
+(`app.openLink`) only when the Host advertised the `openLinks` capability;
+when it did not, or refuses, the UI states the limit and shows the URL. Whether
+a real Host opens `file://` URLs this way is a **manual host measurement**, not
+an automated one — see the honest status below.
+
+Every reading above runs with **no LLM call**: `codetour_step` is app-only
+(`_meta.ui.visibility: ["app"]`) and read-only, and the contract suite drives
+the whole flow with the official MCP client and no model.
+
 ## Portable Host contract
 
 - One `ui://codetour/reader` resource and one UI bundle across all Hosts. Never branch on VS Code, Web or Zed in UI code.
@@ -74,7 +158,9 @@ This uses the upstream `basic-host` example directly; the repository contains **
 
 Prerequisites: Node.js 20+, npm, a Git worktree with at least one Tour, and
 the usual CodeTour root dependencies installed. This spike is intentionally
-outside the root workspaces; dependencies are local to the experiment.
+outside the root workspaces; its own dependencies are local to the experiment,
+while the production server module it serves resolves the MCP SDK packages
+from the root install (they are root dependencies since ticket #471).
 
 ```bash
 # From the repository root
@@ -110,6 +196,27 @@ rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
 filtering of scripts, event-handler attributes and dangerous URIs; the served
 bundle's CSP (no external origin, per-read script nonce matching the inlined
 script tag); and an unavailable image leaving the text and navigation usable.
+Since ticket #467 the contract also verifies: an existing captioned Mermaid
+fence drawn as a sanitized SVG image through the shared pipeline; the served
+bundle carrying the diagram zoom/reset controls under the unchanged CSP; an
+invalid Mermaid syntax producing the readable shared warning without blocking
+the description or navigation; and a hostile Mermaid fence (script injection
+in labels, `javascript:`/external click callbacks) rendered as sanitized SVG
+with no executable markup and no external reference. `npm run test:ui` runs
+the unit tests of the diagram view-state module (zoom/pan/reset transitions).
+Since ticket #468 it also verifies the code reading contract: target, Tour
+Anchor and Code Provenance on a file Step, invalid-anchor and unavailable-code
+cases keeping the description visible, Changes Tour diffs (modified, created,
+deleted, renamed) and their Step Diff Links read from the persisted snapshots
+despite local worktree modifications, an inaccessible commit reported without
+substitution, and the Host file URL of an openable target with the limit
+stated for the others.
+Since ticket #463 the same command also runs `contract-stdio.test.mjs`, which
+pins the same contract over **stdio** — the transport VS Code uses — plus the
+experimental default-off model-opening fallback (default stays app-only; the
+exact opt-in `"1"` exposes only `show_codetour` to the model). These are
+automated official-client protocol tests, not a manual VS Code host
+validation (see VSCODE.md).
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
@@ -138,6 +245,17 @@ Expected manual checks:
 4. Empty workspace, zero-step Tour, rapid step changes and stale selections
    report safe UI states or explicit errors.
 5. The same View loads in a second MCP Apps-compliant host unchanged.
+6. A file Step shows its target with the Tour Anchor line, the Code Provenance
+   label and the numbered code preview; a Step whose anchor is past the end of
+   the file shows the clamping diagnostic with the description still visible;
+   a missing or binary target shows its diagnostic instead of code.
+7. A Changes Tour diff Step shows the complete unified diff of the persisted
+   commits and its Step Diff Link (file, both commits, created/deleted side
+   named), unchanged by local uncommitted edits; an inaccessible commit shows
+   the unavailable sentence and no link.
+8. « Open in editor » and the diff-side buttons either open the Host file URL
+   through the Host's link adapter, or state the limit and show the URL —
+   record which Hosts advertise `openLinks` and how they handle `file://`.
 
 ## Ticket #460 verification record (2026-12-28, macOS 26.6.2 arm64)
 
@@ -247,16 +365,79 @@ visibility declaration remains the primary defense. App-initiated
 self-fetch is proven by data rendering despite a minimal opening result. No
 screenshot file was saved (the Playwright output root is the off-limits main
 checkout); evidence is the snapshot transcripts and Host console log. macOS
-only; no VS Code (#463) or Zed (#473) run.
+only; no live VS Code host session or Zed run was performed for this ticket
+(see the #463 record below for the VS Code static-inspection evidence, and
+ticket #473 for Zed).
+
+**Post-merge addendum (integration tip `57e4bb6`, tickets #463/#467/#468/#471
+merged)**: ticket #471 moved the production server and View to
+`src/cli/mcpApp/` (the experiment's `server.ts` is now a thin wrapper and its
+`ui.ts` moved), so #461 was ported onto that structure — the minimal opening
+acknowledgement and the app-only `codetour_reading` tool now live in
+`src/cli/mcpApp/server.ts`, and the View's self-fetch in
+`src/cli/mcpApp/ui.ts`, preserving #463's default-off model-opening opt-in.
+Every suite that read reading data from `show_codetour` (the #460/#466 HTTP
+tests, and the #463 stdio, #467 diagram, #468 code/diff and #471 shipped-CLI
+tests) was migrated to fetch it through `codetour_reading`, and #468's
+anchor-line target spelling (`src/first.ts:1`) was applied. Re-run on the
+merged tree (Node 24.18.0): experiment typecheck clean, `test:contract`
+**25/25** (HTTP + stdio), `test:ui` **5/5**, `test:clean-install` **1/1**,
+`codetour-agent-management` **101/101**, root compiled suite **798 pass / 0
+fail** (10 pre-existing terminal-conditional skips), root script tests
+**136/136**. The #461 manual basic-host evidence above was gathered against
+the pre-merge experiment server; the merged production server adds #468 code/
+diffs and #467 diagrams, which the automated contract suite covers.
+
+## Ticket #463 verification record (2026-12-28, macOS 26.6.2 arm64)
+
+**Automated** (Node 24.18.0 / npm 12.0.1, the pinned toolchain):
+`npm run typecheck` clean; `npm run test:contract` **13/13 pass** pre-merge
+(the 9 HTTP tests above plus 4 new stdio tests in `contract-stdio.test.mjs`),
+**22/22 pass** after merging integration tip `aaddd00` (#467/#468; 18 HTTP +
+4 stdio — one stdio target assertion was updated to #468's shared
+anchor-line spelling `src/first.ts:1`, matching the HTTP suite);
+`npm run test:ui` **5/5 pass** (post-merge, #467 diagram view state);
+`npm run test:clean-install` **1/1 pass** pre- and post-merge. The new stdio
+suite pins, over the exact transport VS Code uses: discovery/metadata/resource
+read (Entrypoints, app-only visibility, CSP nonce), navigation on a real
+two-step Tour with restoration on reopen and refusal without mutation, the
+fallback default-off (including non-`"1"` opt-in values), and the opt-in
+exposing only `show_codetour` to the model. TDD record: the three
+characterization tests passed on first run (they pin existing stdio behavior);
+the opt-in test failed first (`visibility` actual `["app"]` vs expected
+`["model", "app"]`), then the `server.ts` opt-in made it green.
+
+**Host evidence (verified, read-only)**: VS Code Insiders **1.152.0-insider**
+(commit `c8a9e84ff2ee7145a054e64601e1e08d43ac3951`) with built-in Copilot Chat
+**0.80.2026121808** is installed; VS Code **Stable is not installed** (and the
+ticket forbids installing software). Static inspection of the installed
+Insiders build: `_meta.ui.visibility` **is** implemented (workbench
+`_normalizeTool` filters on `includes("model")`/`includes("app")`);
+`entrypoints` has **zero** reads in workbench/sessions code — direct
+Entrypoint opening is **absent** in this build, which is why the
+experimental default-off fallback exists. Full matrix, documented VS Code
+capabilities (inline-only, experimental, CSP sandbox), known upstream issues
+and the fallback cost: see **VSCODE.md**.
+
+**Not run (honest)**: no live VS Code Stable session (host absent); no live
+Insiders + Copilot session (browser-only UI automation tooling, no Copilot
+sign-in in an isolated profile, and driving the real profile risks prohibited
+user-setting changes). Permissions, inline rendering, restoration and
+navigation inside a real Copilot session remain **unverified** — automated
+protocol tests are not represented as manual host validation. Zed: not run
+(ticket #473).
 
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
 The automated suites exercise the **official MCP Client SDK** over loopback
-HTTP but do not render a browser iframe; they run in CI on Linux, Windows and
-macOS (ticket #459). The official basic-host browser test is a distinct
-required acceptance check: **performed and VERIFIED on 2026-12-28 for ticket
-#460** (see the verification record above) and **re-verified for ticket #461**
-(see the record above). **No manual VS Code or Zed run has
-yet been performed** (tickets #463 and #473).
+HTTP and stdio but do not render a host iframe; they run in CI on Linux,
+Windows and macOS (ticket #459). The official basic-host browser test is a
+distinct required acceptance check: **performed and VERIFIED on 2026-12-28 for
+ticket #460** (see the verification record above). **No live manual VS Code
+Stable/Insiders session has been performed** (ticket #463 record above; a
+human run with signed-in Copilot remains the next gate) and **no Zed run** has
+been performed (ticket #473). The basic-host browser check was also
+**re-verified for ticket #461** (minimal opening result, View self-fetch,
+empty model-facing tool list — see the #461 record above).
 
 ## Next gate: Zed
 

@@ -454,6 +454,41 @@ server in local HTTP mode and connect it to the upstream
 The browser itself is not a host: basic-host supplies the generic sandbox and
 MCP bridge. See [browser setup](experiments/mcp-apps/README.md).
 
+### Running from the installed CLI (no checkout)
+
+The standalone archive ships both integrations behind the installed `codetour`
+launcher (ticket #471), so a Host needs no development checkout:
+
+```bash
+# stdio Host (VS Code): the server speaks MCP on stdin and stdout
+codetour mcp-app serve --stdio
+
+# browser Host (basic-host): Streamable HTTP on the loopback interface only
+codetour mcp-app serve --http --port 3001
+
+# the ACP agent a Host drives
+codetour acp serve
+```
+
+`mcp-app serve` requires exactly one explicit transport; the HTTP transport
+binds `127.0.0.1` only and there is no public-server option. The reader server
+is reading-only (ADR 0038 exception): the `ui://codetour/reader` resource, the
+app-only `show_codetour` opening tool (global and thread Entrypoints, with an
+explicit default-off model-opening opt-in; its result is a minimal
+acknowledgement that carries no reading data, ticket #461), the app-only
+`codetour_reading` tool the View uses to fetch the current reading itself, and
+the app-only `codetour_step` selection tool — no generation tool, no write
+capability. The reading surface
+covers Tour and Step selection, rich sanitized Markdown descriptions with
+images and Mermaid diagrams, and the shared Step Context code windows, diffs
+and Code Provenance. The workspace is the Git worktree of
+`CODETOUR_WORKSPACE` when set, and of the current directory otherwise. Nothing
+starts either server automatically and `--install` writes no MCP server
+declaration; a Host launches the command itself. The single-file UI ships as
+`dist/mcp-app.html` inside the archive. See
+[the standalone distribution notes](src/cli/standalone-distribution.md) for the
+full contract.
+
 ### Building and running from a clean checkout
 
 The server imports CodeTour's production TypeScript, whose `codetour-*`

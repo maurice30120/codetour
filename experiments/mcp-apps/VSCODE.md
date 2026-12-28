@@ -1,18 +1,179 @@
-# VS Code validation first — MCP Apps spike #457
+# VS Code validation — MCP Apps spike #457
 
-VS Code supports MCP Apps **inline in Copilot chat** (first shipped in VS Code
-1.109). This is the first acceptance Host for CodeTour, ahead of the optional
-official MCP Apps `basic-host` and ahead of the experimental Zed bridge.
+Ticket #463 record (2026-12-28). This document separates four kinds of
+statement, and never lets one impersonate another:
 
-Official documentation:
-https://code.visualstudio.com/api/extension-guides/ai/mcp
+- **Verified**: observed in a real run or read from the installed product.
+- **Documented**: stated by official VS Code documentation (primary source,
+  retrieved 2026-12-28), not observed here.
+- **Absent**: evidence shows the capability is not present (docs + static
+  inspection of the installed build).
+- **Not run / unverified**: no evidence either way. N/A is not a pass.
 
-## Setup
+## Host environment on this machine (verified, read-only inspection)
 
-This experimental package currently imports CodeTour's TypeScript directly.
-Install the root dependencies, the description-renderer dependencies and then
-the experiment's local dependencies. Run these commands from the CodeTour
-checkout:
+- **VS Code Insiders 1.152.0-insider**, commit
+  `c8a9e84ff2ee7145a054e64601e1e08d43ac3951`, arm64 — via
+  `code-insiders --version` and the installed `product.json`.
+- **Built-in Copilot Chat** (`github.copilot-chat`) **0.80.2026121808** — via
+  the installed extension manifest
+  (`…/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/copilot/package.json`).
+- **VS Code Stable: not installed** on this machine (no
+  `/Applications/Visual Studio Code.app`, no `code` CLI). The ticket forbids
+  installing system software, so **Stable was not run**.
+- Host OS: macOS 26.6.2 (25G83) arm64. Automated runs used the pinned
+  toolchain Node 24.18.0 / npm 12.0.1.
+
+## What VS Code documents about MCP Apps (documented, not observed here)
+
+From https://code.visualstudio.com/api/extension-guides/ai/mcp and
+https://code.visualstudio.com/docs/agents/reference/ai-settings (retrieved
+2026-12-28):
+
+- MCP Apps in Copilot sessions are **Experimental**; VS Code renders the UI
+  for Copilot sessions in a connected client.
+- Display modes: **`inline` only** (not `fullscreen`, not `pip`) — a permanent
+  panel/dock display is **absent per documentation**.
+- MCP Apps run in **sandboxed iframes with CSP enforcement**; servers declare
+  `connectDomains`, `resourceDomains`, `frameDomains`.
+- Setting `chat.mcp.apps.enabled` exists, default `true`.
+- stdio servers are configured through a workspace-root `.mcp.json`.
+- **No VS Code documentation mentions MCP Apps Entrypoints** (global/thread
+  user actions that open a View from the Host's own UI).
+
+## Static inspection of the installed Insiders 1.152.0 build (verified, read-only)
+
+Grepping the installed, minified build artifacts on 2026-12-28:
+
+- **App-only visibility IS implemented**: the workbench tool normalization
+  (`_normalizeTool` in `out/vs/workbench/workbench.desktop.main.js`) reads
+  `_meta.ui.visibility` and tests `visibility.includes("model")` /
+  `visibility.includes("app")` — tools without `"model"` visibility are
+  filtered out of the model-facing tool list in this build.
+- **Entrypoints are NOT implemented**: zero `.entrypoints` property reads in
+  `workbench.desktop.main.js` and `out/vs/sessions/sessions.desktop.main.js`;
+  the only `entrypoint` strings inside the built-in Copilot Chat extension are
+  unrelated (Dockerfile grammar keyword, telemetry `entryPoint` field).
+- Consequence: **direct opening via Entrypoints is absent** in this installed
+  Insiders build (static evidence), which is why the experimental fallback
+  below exists (spec #457 decision 4). App-only visibility is present (static
+  evidence). Neither was confirmed in a live Copilot session — see "Not run".
+
+## Validation matrix (ticket #463 acceptance criteria)
+
+| Criterion | basic-host (Streamable HTTP) | VS Code Stable | VS Code Insiders 1.152.0 |
+|---|---|---|---|
+| Versions | basic-host 2.2.0, ext-apps @ `28501ce` — **verified** (#460) | Host absent — **not run** | 1.152.0-insider + Copilot Chat 0.80.2026121808 — **verified** (detected) |
+| Transport | Streamable HTTP — **verified** (#460) | stdio contract **verified automated** (not a host run) | stdio contract **verified automated** (not a host run) |
+| Permissions accepted/refused | no permission system observed | **not run** | **not run** (unverified, not absent) |
+| Entrypoints (global/thread) | **verified** as user actions (#460) | **unverified** (host absent) | **absent** (docs + static inspection); live confirmation not run |
+| App-only tools hidden from model | **verified** (#460: model tool list empty) | **unverified** | **static evidence only** (visibility normalization present); live confirmation not run |
+| Model-free opening | **verified** (#460) | **unverified** | **absent** via Entrypoints; experimental fallback below |
+| Restoration (close/reopen) | **verified** (#460) | **unverified** | automated stdio contract only; live not run |
+| Inline / panel display | inline **verified** (#460) | **unverified** | docs: inline only, panel **absent per docs**; live not run |
+| Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract only; live not run |
+| Editor navigation | #468 added target/diff opening via the Host `ui/open-link` adapter; basic-host behavior not re-measured | **unverified** | **unverified** (whether VS Code opens `file://` URLs from the adapter is a manual measurement — not run) |
+
+## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
+
+Because direct (Entrypoint) opening is absent from VS Code's documented
+capabilities and from the installed Insiders build, the server supports an
+explicitly activated experimental option:
+
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/experiments/mcp-apps/node_modules/tsx/dist/cli.mjs",
+               "/ABSOLUTE/PATH/TO/experiments/mcp-apps/main.ts", "--stdio"],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE",
+        "CODETOUR_EXPERIMENTAL_MODEL_OPENING": "1"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+Semantics (pinned by `contract-stdio.test.mjs`):
+
+- Only the exact value `"1"` enables it; unset or any other value keeps the
+  default app-only contract (`visibility: ["app"]` on both tools).
+- When enabled, **only `show_codetour`** becomes model-visible
+  (`visibility: ["model", "app"]`). `codetour_step` stays `["app"]`, so step
+  navigation remains model-free. Entrypoints and the resource URI are
+  unchanged — the same interface is kept.
+- **Cost** (documented per spec decision 4): the model sees `show_codetour` in
+  every session's tool list (context tokens per session), may call it at
+  times the user did not choose (an LLM call with input/output tokens and
+  latency), and opening becomes model-mediated instead of a pure user action.
+  **This fallback does not validate model-free opening** — the spec's exit
+  criterion "ouverture et navigation sans modèle" can only be validated by
+  direct Entrypoint opening in a Host that implements it (verified today only
+  in basic-host, #460).
+
+## Known upstream VS Code issues (retrieved 2026-12-28)
+
+- microsoft/vscode#336916 — tool `annotations` prevented MCP App rendering:
+  **closed**, fixed in milestone 1.144.0 (this build 1.152.0 is newer). Our
+  tools declare `readOnlyHint`; live rendering remains unverified here.
+- microsoft/vscode#345894 — app→server `tools/call` `_meta` dropped: **closed**,
+  milestone 1.146.0. Our app calls carry only name/arguments.
+- microsoft/vscode#343243, #345186, #347326 — agent-host sessions dropped
+  `_meta` from rebuilt tool results so restored app cards rendered empty:
+  **closed**, milestones 1.145.0 / 1.149.0 / 1.147.0. Restoration in a live
+  VS Code session remains unverified here.
+
+## Automated verification (NOT a manual host validation)
+
+All on Node 24.18.0 / npm 12.0.1, macOS 26.6.2 arm64, 2026-12-28:
+
+- `npm run typecheck --prefix experiments/mcp-apps` — clean (pre- and post-merge).
+- `npm run test:contract --prefix experiments/mcp-apps` — **13/13 pass**
+  pre-merge; **22/22 pass** after merging integration tip `aaddd00`
+  (#467/#468): the 18 HTTP contract tests (#460/#466/#467/#468) plus the 4
+  stdio tests in `contract-stdio.test.mjs` (the exact transport VS Code uses):
+  1. stdio discovery: same tools, Entrypoints metadata, app-only visibility,
+     resource read with CSP + per-read nonce.
+  2. stdio navigation on a real two-step Tour: open, Next, Previous, direct
+     selection, reopen restores the selection, invalid step refused without
+     mutation (target asserted with #468's anchor-line spelling).
+  3. The experimental fallback stays off by default (and for any opt-in value
+     other than exactly `"1"`).
+  4. The opt-in exposes only `show_codetour` to the model; `codetour_step`
+     stays app-only; the model-called opening path works.
+- `npm run test:ui --prefix experiments/mcp-apps` — **5/5 pass** post-merge
+  (#467 diagram view-state unit tests).
+- `npm run test:clean-install --prefix experiments/mcp-apps` — **1/1 pass**
+  pre- and post-merge.
+
+These are official-client protocol tests over stdio/HTTP. They validate the
+server bundle, not a VS Code host session.
+
+## Not run (honest — unverified is not absent, and not a pass)
+
+- **No live VS Code Stable session**: the host is not installed on this
+  machine and the ticket forbids installing system software. Every Stable
+  cell above is unverified.
+- **No live VS Code Insiders + Copilot session**: the available UI-automation
+  tooling (Playwright MCP) drives browsers only, not the Electron shell; an
+  isolated `--user-data-dir` profile has no Copilot sign-in; and driving the
+  real user profile would risk changing user host settings (workspace trust,
+  MCP permissions), which the ticket forbids. All Insiders statements above
+  are version detection, static build inspection and automated protocol
+  tests — not a live host validation.
+- Consequently **permissions accepted/refused, inline rendering, restoration,
+  quick navigation and editor navigation inside a real Copilot session remain
+  unverified** on both editions.
+- Linux/Windows local runs: not run (the CI `mcp-apps` matrix covers them).
+
+## Setup (unchanged from the spike; see the fallback above for the opt-in)
+
+Install root dependencies, the description-renderer dependencies and the
+experiment's local dependencies, then build:
 
 ```bash
 npm ci
@@ -27,7 +188,8 @@ UI bundle, so a clean checkout needs no pre-existing artifacts (ticket #459).
 
 Open the root CodeTour repository or another Git workspace containing Tours in
 VS Code. Create a workspace-root `.mcp.json` in the workspace you're testing,
-using the portable Copilot MCP configuration format:
+using the portable Copilot MCP configuration format (development-harness
+variant, launching the `tsx` entry from this checkout):
 
 ```json
 {
@@ -56,61 +218,93 @@ root. Set the first argument to that actual installed path, or use an absolute
 `tsx` executable command that exists on your machine. Check the installed
 binary path before running. Do not copy this template without replacing paths.
 
-For testing, launch VS Code with a **Copilot** agent session that has the
-`codetourApp` MCP server and its tools enabled. Ask the agent to invoke the
-`show_codetour` tool. The resource `ui://codetour/reader` should appear
-inline in the Copilot conversation.
+**From the installed CLI (ticket #471)** — the standalone archive ships the
+same server and its UI bundle, so no checkout is needed. Point `.mcp.json` at
+the installed `codetour` launcher instead:
 
-> **Ticket #460 changed the opening flow.** `show_codetour` is now app-only
-> (`visibility: ["app"]`) with `global` and `thread` Entrypoints, so a model
-> no longer sees or calls it by default: the reader opens on a user action
-> from the Host's own UI. Whether VS Code surfaces those Entrypoints (and the
-> spec's opt-in experimental fallback that exposes only `show_codetour` to the
-> model) is validated in ticket #463; the model-invoked flow described above
-> applies only to that explicit opt-in, not to the default configuration.
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "/ABSOLUTE/PATH/TO/codetour",
+      "args": ["mcp-app", "serve", "--stdio"],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+The installed launcher runs the bundled `dist/cli.js`, which serves the same
+production server (`src/cli/mcpApp/server.ts`) with the `dist/mcp-app.html`
+that ships in the archive — one server, two launch entries. The experimental
+model-opening opt-in above works identically through the installed entry
+(`CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` in `env`).
+
+> **Ticket #460 changed the opening flow, and ticket #463 recorded the VS Code
+> outcome.** `show_codetour` is app-only (`visibility: ["app"]`) with `global`
+> and `thread` Entrypoints, so a model no longer sees or calls it by default:
+> the reader opens on a user action from the Host's own UI. Ticket #463 found
+> no documented VS Code Entrypoints support and zero `.entrypoints` reads in
+> the installed Insiders 1.152.0 build (direct opening absent there), so the
+> model-invoked flow exists only through the explicit experimental opt-in
+> documented in the fallback section below — not in the default configuration.
+> A live Copilot session remains not run (see "Not run").
 >
 > **Ticket #461 minimized the opening result and isolated the graphical
 > context.** `show_codetour` now answers with a short text acknowledgement
 > only — no reading data, no `structuredContent` — and the View fetches the
 > reading itself through the app-only `codetour_reading` and `codetour_step`
-> tools. The registration name `codetourApp` above is the **canonical name**
-> the ACP relay guard (`codetour-agent-management` `src/mcpServerGuard.ts`)
-> excludes from MCP server configurations relayed to ACP agents, while every
-> other server is preserved. Keep this registration name unchanged so the
-> exclusion keeps matching; a differently-named registration bypasses the name
-> match (the app-only visibility declaration remains the primary defense).
+> tools, so even the model-invoked opt-in above leaks no reading data. The
+> registration name `codetourApp` above is the **canonical name** the ACP relay
+> guard (`codetour-agent-management` `src/mcpServerGuard.ts`) excludes from MCP
+> server configurations relayed to ACP agents, while every other server is
+> preserved. Keep this registration name unchanged so the exclusion keeps
+> matching; a differently-named registration bypasses the name match (the
+> app-only visibility declaration remains the primary defense).
 
 Expected evidence:
 - Tool metadata has `_meta.ui.resourceUri`.
 - One real Tour is displayed in a sandboxed UI with at least two Steps.
 - Previous/Next and Tour/Step selection invoke only `codetour_step`, not a model.
 - Empty and stale selections are reported cleanly.
+- A file Step shows its target with the Tour Anchor line, the Code Provenance
+  and the code preview; a Changes Tour diff Step shows the complete diff and
+  its Step Diff Link with both snapshot sides (ticket #468).
+- « Open in editor » / diff-side buttons either open the file through the
+  Host's link adapter or state the limit — record which behavior VS Code shows.
 - No dependence on VS Code UI APIs in `ui.ts` or `server.ts`.
 
 ## Single UI, including browser Hosts
 
-The **same** `dist/mcp-app.html` is served to VS Code, `basic-host` in a browser and a future Zed MCP Apps Host. No separate CodeTour Web UI, React fork or host-specific renderer is planned. The browser requires a generic Host; it cannot run an MCP App protocol session alone. The goal is identical UI components and tools, **not** identical Host-provided capabilities.
-
-The old browser reader and its static HTML export are removed in this branch. No browser-only CodeTour interface is retained. Browser playback requires a generic MCP Apps Host.
+The **same** `dist/mcp-app.html` is served to VS Code, `basic-host` in a browser
+and a future Zed MCP Apps Host. No separate CodeTour Web UI, React fork or
+host-specific renderer is planned. The goal is identical UI components and
+tools, **not** identical Host-provided capabilities.
 
 ## Important limitations
 
-- MCP Apps in VS Code are supported **inline**, not a permanent CodeTour dock.
+- MCP Apps in VS Code are **Experimental** and **inline-only** per
+  documentation (not `fullscreen`, not `pip`), not a permanent CodeTour dock.
 - Descriptions render as rich Markdown (headings, lists, links, code blocks,
-  images) through the shared ADR 0007 pipeline, sanitized server-side; Mermaid
-  fences still reach the bundle as the author's source (ticket #467 owns
-  diagram drawing).
-- This spike does **not** control the editor or implement navigation to the line.
+  images) through the shared ADR 0007 pipeline, sanitized server-side. Mermaid
+  fences are drawn by the shared description renderer as sanitized SVG data
+  URIs (ADR 0045 rasterized mode — the bundle has no Mermaid runtime of its
+  own), with zoom, pan and reset controls in the bundle (ticket #467); an
+  invalid fence shows the shared compact warning without blocking reading.
+- This spike does **not** control the editor directly: opening a target or a
+  diff side goes through the Host's `ui/open-link` adapter when the Host
+  advertises it, and the UI states the limit otherwise (ticket #468). Whether
+  VS Code opens `file://` URLs from that adapter is a manual measurement.
 - The CodeTour extension and Zed ACP port remain unchanged.
-- The harness can apply permissions and tool filters; `readOnlyHint` is
-  an annotation, not a bypass of approval.
-- The build, typecheck and official-client protocol contract are verified in
-  CI on Linux, Windows and macOS (ticket #459); a **VS Code runtime test has
-  not yet been performed** and remains a required acceptance check.
+- `readOnlyHint` is an annotation, not a bypass of approval.
 
 ## Next gate
 
-Record PASS/FAIL, exact VS Code / Copilot versions, stdio logs, UI screenshots
-and the counter showing no model call for Step navigation in issue #457.
-Then use `basic-host` for secondary compatibility verification and only after
-that pursue the generic Zed integration.
+A live VS Code Insiders + Copilot session (and a Stable install) performed by a
+human with a signed-in Copilot, recording PASS/FAIL, exact versions, stdio
+logs, screenshots and the no-model-call counter for step navigation in issue
+#457. Then Zed (#473).
