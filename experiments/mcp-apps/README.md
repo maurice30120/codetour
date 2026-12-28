@@ -1049,14 +1049,17 @@ Claude Code not-installed.
   comment creation and explicit analysis; close/reopen, interruption and late
   responses; session and two-workspace isolation; live painting of images,
   Mermaid and diffs in Copilot.
-- **Tracked on separate active branches, live gates not claimed complete
-  here**: the trusted agent-catalogue PATH propagation fix (the minimal-GUI-
-  PATH reproduction reports all profiles not-installed while the full-PATH
-  host catalogue lists them available — a launch-environment bug, not
-  evidence the catalogue is broken) and the recursive Copilot-side `.mcp.json`
-  discovery (observed once spawning a child `codetourApp` outside the ACP
-  relay guard; must be fixed or explicitly documented before isolation is
-  called complete).
+- **Tracked separately, live gates not claimed complete here**: the trusted
+  agent-catalogue PATH recording fix (a GUI-launched Host spawns the server
+  with the minimal launchd PATH on which no agent CLI lives, so every profile
+  would report not-installed) **merged into the integration branch at
+  `4c5aa89`, after this ticket's base `5ed664c`** — the registration now
+  records the approving shell's PATH (see [VSCODE.md](VSCODE.md)); its live
+  gate in a GUI-launched host remains open and is not claimed here. The
+  recursive Copilot-side `.mcp.json` discovery (observed once spawning a
+  child `codetourApp` outside the ACP relay guard) remains on a separate
+  active branch and must be fixed or explicitly documented before isolation
+  is called complete.
 - **basic-host limits observed live (M)**: the host does not replay the opaque
   sessionId in the Entrypoint tool input, so an Entrypoint reopen starts a new
   isolated session (same-identity restoration is pinned at the protocol seam,
@@ -1083,3 +1086,34 @@ No push, no PR, no tracker mutation, no real host-settings change; the main
 checkout and the shared basic-host checkout were left untouched (Playwright
 output artifacts written into the main checkout's `.playwright-mcp/` by the
 automation were removed after every call).
+
+### Merge integration verification (final tree `b14393c`)
+
+While this ticket worked, the integration branch advanced from `5ed664c` to
+`4c5aa89` (merge of `fix/457-agent-path` — the trusted PATH recording in the
+VS Code MCP registration). `git merge integration/457-mcp-apps-acp` into
+`ticket/457-470` produced merge commit `b14393c` with no conflicts (the
+incoming changes touched `USER-GUIDE.md`, ADR 0054, `VSCODE.md`'s setup
+section, `src/cli/hostConfiguration.ts` and its test — disjoint from this
+ticket's record sections). The wording above was updated to reflect that the
+PATH fix is merged while its live GUI-launched-host gate remains open. All
+checks below were rerun on the merged tree with Node 24.18.0 / npm 12.0.1:
+
+- Root `npm run build` **PASS**; `npx tsc -p tsconfig.test.json` **clean**.
+- Full compiled suite `node scripts/run-compiled-tests.js dist/test`:
+  **903 tests, 893 pass, 0 fail, 10 pre-existing skips** (exit 0; the +2 vs
+  the base run are the incoming host-configuration tests).
+- Focused `dist/test/cli/hostConfiguration.test.js`: **27/27** (includes the
+  incoming PATH-recording regression tests).
+- Root script tests **124/124**; `npm run test:standalone` **13/13**;
+  `npm run check:fast` **20/20**.
+- Experiment `npm run typecheck` **clean**; `npm run test:contract`
+  (HTTP + stdio) **34/34**; `npm run test:session` **2/2**;
+  `npm run test:ui` **7/7**; `npm run test:clean-install` **1/1** — all
+  rerun on the settled merged tree.
+- Package suites rerun on the merged tree: workspace-identity **2/2**,
+  description-renderer **87/87**, tour-generation **82/82**,
+  agent-management **107/107** (the merge touched no file under `packages/`).
+
+No real Host run, push, GitHub mutation or real host-settings change was
+performed for the merge; the live gates listed above remain open.

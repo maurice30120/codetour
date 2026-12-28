@@ -159,10 +159,12 @@ automated suites plus a live basic-host run (see the #470 record in
 > The open live gates in real Insiders + Copilot (agent picker, failed-answer
 > handling, diff-side/https opening, explicit question and return, review
 > creation and analysis, close/reopen, interruption, two-workspace isolation,
-> live image/Mermaid/diff painting) remain manual gates for the parent; the
-> agent-catalogue PATH fix and the recursive Copilot-side `.mcp.json`
-> discovery are tracked on separate active branches and their live gates are
-> not claimed complete here.
+> live image/Mermaid/diff painting) remain manual gates for the parent. The
+> trusted agent-catalogue PATH recording fix merged into the integration
+> branch at `4c5aa89` (the registration now records the approving shell's
+> PATH, see above); its live gate in a GUI-launched host is not claimed
+> complete here, and the recursive Copilot-side `.mcp.json` discovery remains
+> on a separate active branch.
 
 ## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
 
