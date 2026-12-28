@@ -16,16 +16,26 @@ retain it as an Actions artifact.
 The compiled test job also runs the agent-management package tests on each OS.
 
 The `mcp-apps` job validates the experimental MCP Apps reader
-(`experiments/mcp-apps/`) on Linux, Windows and macOS (`macos-15-intel`, same
-runner-acquisition constraint as above). After the root and description-renderer
-installs it runs two suites: `test:clean-install` deletes every build artifact
-and proves the experiment's `npm run build` recompiles the transitive workspace
-packages (`codetour-description-renderer`, `codetour-agent-management`) before
-the server boots, and `test:contract` drives the server with the official MCP
-v2 client over loopback HTTP (tool discovery, resource read, Tour Step
-navigation, refused selections leaving the current selection intact). These
-protocol suites do not substitute for the manual upstream basic-host and VS
-Code host checks recorded in issue #457.
+(`experiments/mcp-apps/`, a development harness around the production server
+in `src/cli/mcpApp/` since ticket #471) on Linux, Windows and macOS
+(`macos-15-intel`, same runner-acquisition constraint as above). After the root
+and description-renderer installs it runs two suites: `test:clean-install`
+deletes every build artifact and proves the experiment's `npm run build`
+recompiles the transitive workspace packages (`codetour-description-renderer`,
+`codetour-agent-management`) before the server boots, and `test:contract`
+drives the server with the official MCP v2 client over loopback HTTP (tool
+discovery, resource read, Tour Step navigation, refused selections leaving the
+current selection intact). These protocol suites do not substitute for the
+manual upstream basic-host and VS Code host checks recorded in issue #457.
+
+Since ticket #471 the root build also produces the single-file MCP App UI
+(`npm run build:mcp-app-ui` → `dist/mcp-app.html`), and the standalone suite
+additionally drives the installed archive the way a Host does: the official
+MCP client reads `ui://codetour/reader` and navigates a real Tour through
+`codetour mcp-app serve --stdio`, an ACP client completes the `initialize`
+handshake through `codetour acp serve`, the removed Web renderer options stay
+refused, and the artifact is asserted to carry the reading-only reader UI and
+no generation server declaration.
 
 To download an installable VSIX, publish a GitHub release. The Release workflow
 checks out its tag and, on five runners (`darwin-arm64`, `darwin-x64`,
