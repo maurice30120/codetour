@@ -19,13 +19,28 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   for previous/next and selectors without spending LLM tokens.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
   (`stepTitle`) and shared description renderer are reused, **not copied**.
-- The UI displays the step Markdown **as text** for now. Rich Markdown/Mermaid
-  rendering, CodeTour Step conversations, code navigation and the Step Diff Link
-  are intentionally *not* implemented in this first wiring experiment.
+- Step descriptions render as **rich Markdown** — headings, lists, links, code
+  blocks and embedded images (ticket #466). The server prepares the Markdown
+  with `renderStepDescriptionMarkdown` and converts it through the one shared
+  ADR 0007 pipeline (`renderMarkdownToHtml` in `src/player/markdown.ts`), so the
+  bundle receives sanitized HTML and never instantiates its own Markdown engine
+  or sanitizer. Local images arrive inlined as `data:` URIs; an unavailable
+  image becomes the shared compact warning and leaves the text and navigation
+  usable. Mermaid fences still reach the bundle as the author's source
+  (`diagramMode: "source"`, ADR 0045); diagram drawing is ticket #467.
+  CodeTour Step conversations, code navigation and the Step Diff Link are
+  intentionally *not* implemented yet.
 - Tool data is projected into the UI through `structuredContent`, with a short
-  fallback `content` message for clients that do not support MCP Apps.
+  fallback `content` message for clients that do not support MCP Apps. The step
+  carries both the prepared Markdown (`description`, the text fallback) and the
+  sanitized HTML (`descriptionHtml`) the bundle renders.
 - The served UI is a single bundled HTML file, and no outbound connections are
-  needed by its iframe.
+  needed by its iframe. Its own Content-Security-Policy denies everything by
+  default (`default-src 'none'`), allows images from `data:` URIs only, and
+  runs its single inlined module script under a fresh per-read nonce stamped by
+  the server — no `script-src 'unsafe-inline'`, so inline event-handler
+  attributes stay blocked by the policy itself, beneath the shared sanitizer
+  (ticket #466).
 
 ## Portable Host contract
 
@@ -67,7 +82,18 @@ artifact, rebuilds from zero and boots the server against the official MCP
 client; `npm run test:contract --prefix experiments/mcp-apps` runs the full
 protocol contract (discovery, metadata, resource read, initial selection,
 navigation on a real two-step Tour, and refused invalid or out-of-workspace
-selections leaving the current selection intact).
+selections leaving the current selection intact). Since ticket #460 the
+contract also pins the opening metadata on `show_codetour` (app-only
+visibility, global and thread Entrypoints, no required input), a
+self-contained bundle, Next/Previous/direct selection with close and reopen,
+empty-Tour and no-Tours workspaces, and a refusal matrix (foreign Tour,
+arbitrary paths, invalid step indices) that never mutates the selection.
+Since ticket #466 the
+contract also verifies, through the official client on a real Tour fixture:
+rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
+filtering of scripts, event-handler attributes and dangerous URIs; the served
+bundle's CSP (no external origin, per-read script nonce matching the inlined
+script tag); and an unavailable image leaving the text and navigation usable.
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
@@ -144,6 +170,14 @@ against a real two-step Git fixture plus a zero-step Tour:
 (ticket #473). No LLM token or host-permission measurement was taken; the
 basic-host has no model, so "no LLM call" here means no model exists in the
 Host, not a metered zero.
+
+**Post-merge addendum (integration tip `6aa19cf`, ticket #466 merged)**: the
+#466 merge was resolved on `ticket/457-460` preserving both behaviors — the
+#460 app-only global/thread Entrypoints above and #466's sanitized rich
+HTML/CSP. The contract suite was consolidated onto one shared fixture helper
+(9 tests: the 6 #460 tests plus #466's rich-Markdown, hostile-markup/CSP and
+unavailable-image tests, assertions unchanged) and typecheck, contract and
+clean-install suites were re-run green on the merged tree.
 
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
 The automated suites exercise the **official MCP Client SDK** over loopback

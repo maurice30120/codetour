@@ -85,7 +85,10 @@ The old browser reader and its static HTML export are removed in this branch. No
 ## Important limitations
 
 - MCP Apps in VS Code are supported **inline**, not a permanent CodeTour dock.
-- This spike renders Markdown as *plain text*, not as a rich Markdown renderer.
+- Descriptions render as rich Markdown (headings, lists, links, code blocks,
+  images) through the shared ADR 0007 pipeline, sanitized server-side; Mermaid
+  fences still reach the bundle as the author's source (ticket #467 owns
+  diagram drawing).
 - This spike does **not** control the editor or implement navigation to the line.
 - The CodeTour extension and Zed ACP port remain unchanged.
 - The harness can apply permissions and tool filters; `readOnlyHint` is

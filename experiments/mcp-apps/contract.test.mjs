@@ -7,7 +7,9 @@
  * Seams (spec #457 testing decision 1): tool discovery and metadata, resource
  * read, initial selection, navigation on a real two-step Tour, empty Tour,
  * invalid identifiers and out-of-workspace access refused without mutating
- * the selection.
+ * the selection (ticket #460); sanitized rich HTML and images through the
+ * shared ADR 0007 pipeline, hostile-markup filtering, the bundle's CSP with
+ * its per-read script nonce, and unavailable-image degradation (ticket #466).
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -22,6 +24,11 @@ import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// A real 1x1 PNG, written into the fixture workspace like a Tour author's image
+// (ticket #466).
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lO0AAAAASUVORK5CYII=";
 
 async function unusedPort() {
   const net = createServer();
@@ -64,10 +71,12 @@ function tourId(root, name) {
 /**
  * Boots the MCP App server on Streamable HTTP loopback against a real Git
  * workspace fixture holding `tourFiles` (file name → Tour JSON, or null for a
- * workspace without any Tour), connects the official MCP client and runs
- * `fn({ client, root })`. Server, client and fixture are always cleaned up.
+ * workspace without any Tour) plus optional extra `files` (workspace-relative
+ * path → string or Buffer, e.g. a Tour author's image), connects the official
+ * MCP client and runs `fn({ client, root })`. Server, client and fixture are
+ * always cleaned up. One shared seam for every contract test (#460, #466).
  */
-async function withMcpAppServer(tourFiles, fn) {
+async function withMcpAppServer(tourFiles, fn, files = {}) {
   // Canonical spelling: the server resolves the workspace through Git, which
   // returns the real path (macOS /private/... vs the /var/... tmpdir spelling).
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-")));
@@ -82,6 +91,11 @@ async function withMcpAppServer(tourFiles, fn) {
       for (const [name, tour] of Object.entries(tourFiles)) {
         writeFileSync(path.join(root, ".tours", name), JSON.stringify(tour));
       }
+    }
+    for (const [relative, content] of Object.entries(files)) {
+      const target = path.join(root, relative);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, content);
     }
     child = spawn(process.execPath, ["--import", "tsx", "main.ts", "--http"], {
       cwd: packageDir,
@@ -305,5 +319,163 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
     assert.equal(afterMissing.structuredContent?.selectedTourId, id);
     assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
     assert.equal(afterMissing.structuredContent?.step?.title, "Next");
+  });
+});
+
+test("rich Markdown and embedded images reach the reader through the shared ADR 0007 pipeline", { timeout: 20000 }, async () => {
+  // Ticket #466, criterion 1: headings, lists, links, code blocks and embedded
+  // images on a real Tour, produced by the one shared rendering pipeline —
+  // observed at the MCP seam, not through internal structures.
+  await withMcpAppServer({ "rich.tour": {
+    title: "Rich fixture",
+    steps: [
+      {
+        title: "Rich step",
+        description: [
+          "# Overview",
+          "",
+          "First paragraph with [a link](https://example.com/docs).",
+          "",
+          "- First idea",
+          "- Second idea",
+          "",
+          "```ts",
+          "const answer = 42;",
+          "```",
+          "",
+          "![Architecture](images/tiny.png)"
+        ].join("\n"),
+        file: "src/first.ts",
+        line: 1
+      },
+      { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
+    ]
+  } }, async ({ client }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    const step = opened.structuredContent?.step;
+    assert.equal(step?.title, "Rich step");
+
+    const html = step?.descriptionHtml;
+    assert.equal(typeof html, "string", "the reading carries the shared pipeline's sanitized HTML");
+    assert.match(html, /<h1>Overview<\/h1>/, "headings render");
+    assert.match(html, /<ul>/, "lists render");
+    assert.match(html, /<li>First idea<\/li>/);
+    assert.match(html, /<a[^>]+href="https:\/\/example\.com\/docs"/, "links render");
+    assert.match(html, /<pre><code/, "code blocks render");
+    assert.match(html, /const answer = 42;/);
+    assert.match(html, /<img[^>]+src="data:image\/png;base64,/, "the embedded image is inlined as a data: URI");
+    assert.match(html, /alt="Architecture"/);
+
+    // The prepared Markdown stays available for text-only fallbacks.
+    assert.match(step?.description ?? "", /!\[Architecture\]\(data:image\/png;base64,/);
+  }, { "images/tiny.png": Buffer.from(TINY_PNG_BASE64, "base64") });
+});
+
+test("dangerous markup is filtered and the served bundle loads nothing external", { timeout: 20000 }, async () => {
+  // Ticket #466, criterion 2: scripts, attributes and dangerous URIs are
+  // filtered by the shared sanitizer, and the bundle's own CSP allows no
+  // external loading — observed through the official client, not internals.
+  await withMcpAppServer({ "hostile.tour": {
+    title: "Hostile fixture",
+    steps: [
+      {
+        title: "Hostile step",
+        description: [
+          "# Safe heading",
+          "",
+          "<script>alert(1)</script>",
+          "",
+          "<img src=\"x\" onerror=\"alert(1)\">",
+          "",
+          "[Bad link](javascript:alert(1))",
+          "",
+          "<a href=\"javascript:alert(1)\">Bad raw link</a>",
+          "",
+          "Surviving text."
+        ].join("\n"),
+        file: "src/first.ts",
+        line: 1
+      }
+    ]
+  } }, async ({ client }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    const html = opened.structuredContent?.step?.descriptionHtml ?? "";
+    assert.doesNotMatch(html, /<script|onerror=|href="javascript:/i, "scripts, event handlers and dangerous URI hrefs are filtered");
+    assert.match(html, /<h1>Safe heading<\/h1>/, "filtering keeps the readable markup");
+    assert.match(html, /Surviving text\./, "filtering keeps the readable text");
+
+    // The served bundle declares a CSP that allows no external origin: the
+    // single file inlines its script and styles, and images are data: URIs.
+    const resource = await client.readResource({ uri: "ui://codetour/reader" });
+    const bundle = resource.contents[0]?.text ?? "";
+    const csp = bundle.match(/<meta[^>]+http-equiv="Content-Security-Policy"[^>]+content="([^"]+)"/i)?.[1];
+    assert.ok(csp, "the bundle declares a Content-Security-Policy");
+    assert.match(csp, /default-src 'none'/, "everything is denied by default");
+    assert.match(csp, /img-src data:/, "images load from data: URIs only");
+    assert.doesNotMatch(csp, /img-src[^;]*https?:/i, "no external image origin");
+    assert.doesNotMatch(bundle, /<script[^>]+src="https?:/i, "no external script");
+    assert.doesNotMatch(bundle, /<link[^>]+href="https?:/i, "no external stylesheet");
+
+    // Scripts run under a fresh per-read nonce, never 'unsafe-inline': inline
+    // event-handler attributes stay blocked by the CSP itself, so the bundle
+    // keeps its script filtering even if the shared sanitizer ever regressed.
+    const nonce = csp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+    assert.ok(nonce, "script-src requires a nonce");
+    assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/, "no unsafe-inline script source");
+    assert.ok(
+      bundle.includes(`<script type="module" crossorigin nonce="${nonce}">`),
+      "the inlined module script carries the same nonce as the policy"
+    );
+  });
+});
+
+test("an unavailable image leaves the text and navigation usable without a model call", { timeout: 20000 }, async () => {
+  // Ticket #466, criterion 3. The reading path exposes only read-only
+  // discovery/rendering tools and imports no agent or model client, so no
+  // model call is possible in this flow; the test exercises the complete
+  // read-and-navigate flow with no agent configured. Deliberately no
+  // images/missing.png in the fixture: the reference is unavailable.
+  await withMcpAppServer({ "missing-image.tour": {
+    title: "Missing image fixture",
+    steps: [
+      {
+        title: "Step with missing image",
+        description: [
+          "# Before the image.",
+          "",
+          "![Ghost](images/missing.png)",
+          "",
+          "After the image."
+        ].join("\n"),
+        file: "src/first.ts",
+        line: 1
+      },
+      { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
+    ]
+  } }, async ({ client }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    const html = opened.structuredContent?.step?.descriptionHtml ?? "";
+    assert.match(html, /could not be loaded/, "the shared compact warning replaces the image");
+    assert.match(html, /Before the image\./, "the text before the image survives");
+    assert.match(html, /After the image\./, "the text after the image survives");
+    assert.doesNotMatch(html, /<img/, "no broken image element is emitted");
+
+    // Navigation on the same reading still works, in both directions.
+    const id = opened.structuredContent?.selectedTourId;
+    const second = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(second.isError, true);
+    assert.equal(second.structuredContent?.selectedIndex, 1);
+    assert.equal(second.structuredContent?.step?.title, "Plain step");
+    const back = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+    });
+    assert.notEqual(back.isError, true);
+    assert.equal(back.structuredContent?.selectedIndex, 0);
+    assert.match(back.structuredContent?.step?.descriptionHtml ?? "", /could not be loaded/);
   });
 });
