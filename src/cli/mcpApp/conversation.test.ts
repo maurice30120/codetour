@@ -1164,3 +1164,81 @@ test("a failed exchange stays out of the history the chosen agent receives, and 
     rmSync(journals, { recursive: true, force: true });
   }
 });
+
+test("an in-band failure (resolved prompt, refusal stop reason) settles as a failed exchange, keeps its diagnostic visible, and releases its process", { timeout: 60_000 }, async () => {
+  // The field incident's failure class (spec #457/#465): the provider error
+  // travels as streamed text and the session/prompt request RESOLVES with a
+  // refusal stop reason. Classification reads the stop reason on the wire,
+  // never the text — no Error/quota/provider wording is matched anywhere.
+  const session = await reading({ behavior: "in-band-refusal-once" });
+  try {
+    const { result, shape } = await session.ask("First question?");
+    assert.notEqual(result.isError, true);
+    const exchanges = shape.conversation?.exchanges ?? [];
+    assert.equal(exchanges.length, 1, "the question entered the Step's conversation");
+    assert.equal(
+      exchanges[0].failed,
+      true,
+      "the in-band failure settles as a failed exchange, not a clean answer"
+    );
+    assert.equal(exchanges[0].pending, false);
+    assert.equal(exchanges[0].interrupted, false);
+    assert.equal(shape.conversation?.responding, false);
+    // The diagnostic stays visible: what the agent streamed is carried into
+    // the failed exchange, never hidden by the classification.
+    assert.match(
+      exchanges[0].answer ?? "",
+      /monthly quota/,
+      "the streamed diagnostic stays visible in the failed exchange"
+    );
+
+    // The failure released the session and its child process (ADR 0042,
+    // ticket #465 AC3 "à l'erreur").
+    await waitUntil(
+      () => !launches(session.log).some(pid => processAlive(pid)),
+      "the in-band failure kept its agent process"
+    );
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("an in-band failed exchange never enters the history the next opening replays", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "in-band-refusal-once" });
+  try {
+    await session.ask("First question?");
+    // Any later opening of the Step's session — here after a detour to the
+    // other Step and back — replays only completed exchanges (ADR 0042).
+    await session.selectStep(1);
+    await session.selectStep(0);
+    const { shape: next } = await session.ask("After the failure?");
+
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2, "two questions reach the agent");
+    const reopened = prompts[1];
+    assert.ok(reopened[0].includes("Description: " + DESCRIPTION), "the Step is grounded again");
+    assert.ok(
+      !reopened.join("\n").includes("Previous exchanges"),
+      `the failed exchange never enters the history:\n${reopened.join("\n")}`
+    );
+    assert.ok(
+      !reopened.join("\n").includes("monthly quota"),
+      "the failure's text is never replayed into a later prompt"
+    );
+    assert.ok(
+      !reopened.join("\n").includes("First question?"),
+      "the failed question is not re-injected either"
+    );
+    assert.equal(reopened[reopened.length - 1], "After the failure?");
+
+    // The conversation keeps the failed exchange marked as failed, and the
+    // next question answers cleanly on a fresh session.
+    const exchanges = next.conversation?.exchanges ?? [];
+    assert.equal(exchanges.length, 2);
+    assert.equal(exchanges[0].failed, true, "the failed exchange stays marked failed");
+    assert.equal(exchanges[1].failed, false);
+    assert.equal(exchanges[1].answer, "Tour answer, part two.");
+  } finally {
+    await session.cleanup();
+  }
+});

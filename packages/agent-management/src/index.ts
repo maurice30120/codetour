@@ -26,6 +26,7 @@ export {
 
 export {
   StepChatAgentUnavailableError,
+  StepChatAnswerIncompleteError,
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
   type StepChatContext,

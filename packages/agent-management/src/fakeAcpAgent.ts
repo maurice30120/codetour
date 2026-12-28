@@ -434,6 +434,43 @@ agent.onRequest(acp.methods.agent.session.prompt, async context => {
     case "partial-fails":
       await chunk("Partial answer");
       throw new acp.RequestError(-32001, "Connection lost after partial answer");
+    // The in-band failure class (spec #457/#465): the prompt RESOLVES while
+    // the failure travels as streamed text — the shape a real provider
+    // failure (HTTP 402 quota) took on the wire. Only the stop reason
+    // classifies the turn; the text is the diagnostic, never matched.
+    case "in-band-refusal":
+      await chunk("Info: Disabled tools: apply_patch, bash\n");
+      await chunk(
+        "Error: You have exceeded your monthly quota (Request ID: 1f666811-34c3-4581-8d0d-88eb0571635b)"
+      );
+      return { stopReason: "refusal" } as acp.PromptResponse;
+    case "in-band-refusal-once": {
+      // The first prompt this journal records — counted across launches —
+      // fails in-band; every later one answers normally, so a test can
+      // observe what the next opening's history carries.
+      const prompts = readFileSync(logPath, "utf8").split("\n")
+        .filter(line => line.includes('"session/prompt"')).length;
+      if (prompts > 1) {
+        await chunk("Tour answer, ");
+        await chunk("part two.");
+        return { stopReason: "end_turn" } as acp.PromptResponse;
+      }
+      await chunk("Info: Disabled tools: apply_patch, bash\n");
+      await chunk(
+        "Error: You have exceeded your monthly quota (Request ID: 1f666811-34c3-4581-8d0d-88eb0571635b)"
+      );
+      return { stopReason: "refusal" } as acp.PromptResponse;
+    }
+    case "in-band-silent-refusal":
+      // No text streamed at all: the stop reason alone must still keep the
+      // turn from settling as a clean answer.
+      return { stopReason: "refusal" } as acp.PromptResponse;
+    case "in-band-max-tokens":
+      await chunk("Tour answer, ");
+      return { stopReason: "max_tokens" } as acp.PromptResponse;
+    case "in-band-max-turn-requests":
+      await chunk("Tour answer, ");
+      return { stopReason: "max_turn_requests" } as acp.PromptResponse;
     case "thinking":
       await notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Analyse de la constante <script>unsafe</script>" } });
       await chunk("Réponse finale.");
