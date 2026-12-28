@@ -260,6 +260,10 @@ server bundle, not a VS Code host session.
 - Consequently **permissions accepted/refused, inline rendering, restoration,
   quick navigation and editor navigation inside a real Copilot session remain
   unverified** on both editions.
+- The review-sync deferred-action races, Review Ask painting after Stop, and
+  same-identity restoration after technical release are verified at the
+  compiled View/protocol seams only; their live Host painting and the Host's
+  re-presentation of `sessionId` remain unverified here.
 - Linux/Windows local runs: not run (the CI `mcp-apps` matrix covers them).
 
 ## Setup (unchanged from the spike; see the fallback above for the opt-in)
@@ -373,7 +377,13 @@ Expected evidence:
 - Tool metadata has `_meta.ui.resourceUri`.
 - One real Tour is displayed in a sandboxed UI with at least two Steps.
 - Previous/Next and Tour/Step selection invoke only `codetour_step`, not a model.
-- Empty and stale selections are reported cleanly.
+- Empty and stale selections are reported cleanly. A delayed Ask/Stop/Annotate/
+  Analyze carrying the previously displayed revision is refused after navigation,
+  with no prompt, comment write, analysis or stop on the newly selected Step.
+- View teardown releases the technical agent processes. When the Host presents
+  the same `sessionId` on reopen, the still-valid selection is restored; an
+  opening without that identity starts isolated. Record whether the Host actually
+  re-presents the identity rather than assuming it does.
 - A file Step shows its target with the Tour Anchor line, the Code Provenance
   and the code preview; a Changes Tour diff Step shows the complete diff and
   its Step Diff Link with both snapshot sides (ticket #468).

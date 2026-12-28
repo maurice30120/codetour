@@ -269,6 +269,7 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
         "codetour_ask",
         "codetour_close",
         "codetour_reading",
+        "codetour_release",
         "codetour_review_ask",
         "codetour_review_comment",
         "codetour_review_comments",

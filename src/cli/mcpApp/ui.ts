@@ -149,7 +149,14 @@ const reviewAsk = element<HTMLButtonElement>("reviewAsk");
 const error = element<HTMLParagraphElement>("error");
 
 let reading: Reading | null = null;
-let sequence = 0;
+/** Navigation/refresh responses have their own arrival ordering. */
+let navigationSequence = 0;
+/** Conversation actions share one engine, so their requests order separately. */
+let conversationSequence = 0;
+type ConversationOperationKind = "ask" | "review" | "stop";
+/** The newest local conversation operation, and the engine state last painted. */
+let activeConversationOperation: { id: number; kind: ConversationOperationKind } | null = null;
+let conversationResponding = false;
 /** The review list's own guard, so a list fetch never invalidates a question. */
 let reviewSequence = 0;
 /** The agent picker's own guard, so opening it never invalidates a question in flight. */
@@ -183,15 +190,26 @@ async function openAndReport(
   limit.textContent = await openTargetAction(app, { reading: value, target, url });
 }
 
+/** Renders action availability from current work, never from a stale finally. */
+function renderActionState() {
+  const hasStep = reading?.step != null;
+  const operation = activeConversationOperation;
+  const busy = conversationResponding || operation !== null;
+  askButton.disabled = !hasStep || busy;
+  reviewAsk.disabled = !hasStep || busy;
+  const answerMayBeInFlight = conversationResponding || operation?.kind === "ask" || operation?.kind === "review";
+  stopButton.disabled = operation?.kind === "stop" || !answerMayBeInFlight;
+}
+
 /**
  * Paints the selected Step's Tour Step Conversation (ticket #465). Exchanges
  * render as text, never interpolated HTML — the agent's answer is untrusted
- * too. A Step nobody asked about shows the empty hint and stays askable; the
- * Stop button follows the engine's own response-in-progress flag.
+ * too. Action buttons follow both the engine's response-in-progress flag and
+ * the newest local operation, so Stop cannot leave Analyze disabled behind it.
  */
 function renderConversation(conversation: Conversation | undefined, hasStep: boolean) {
   conversationSection.hidden = !hasStep;
-  askButton.disabled = !hasStep;
+  conversationResponding = conversation?.responding === true;
   const exchanges = conversation?.exchanges ?? [];
   conversationEmpty.hidden = exchanges.length > 0;
   conversationList.replaceChildren(...exchanges.map(exchange => {
@@ -225,7 +243,7 @@ function renderConversation(conversation: Conversation | undefined, hasStep: boo
     }
     return row;
   }));
-  stopButton.disabled = !conversation?.responding;
+  renderActionState();
 }
 
 function render(value: Reading) {
@@ -359,6 +377,7 @@ function openingSessionId(result: { structuredContent?: unknown }): string | nul
  */
 function adopt(value: Reading): boolean {
   if (value.sessionId !== sessionId) {
+    invalidateConversationOperation();
     sessionId = value.sessionId;
     lastRevision = value.revision;
     return true;
@@ -371,7 +390,7 @@ function adopt(value: Reading): boolean {
 }
 
 async function change(tourId: string, stepIndex: number) {
-  const current = ++sequence;
+  const current = ++navigationSequence;
   error.textContent = "";
   try {
     const result = await app.callServerTool({
@@ -380,11 +399,11 @@ async function change(tourId: string, stepIndex: number) {
       // session identity the opening result issued, never a thread identity.
       arguments: { sessionId: sessionId ?? undefined, tourId, stepIndex }
     });
-    if (current !== sequence) return;
+    if (current !== navigationSequence) return;
     const value = readResult(result);
     if (adopt(value)) render(value);
   } catch (cause) {
-    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (current === navigationSequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
   }
 }
 
@@ -394,26 +413,39 @@ async function change(tourId: string, stepIndex: number) {
 // session identity is presented explicitly on every call (ticket #464); when
 // the View holds none yet it opens a session to obtain one.
 async function refresh() {
-  const current = ++sequence;
+  const current = ++navigationSequence;
+  // The identity this request may adopt or read. A Host delivery that changes
+  // the association while an await is pending takes ownership away from it.
+  let ownedSessionId = sessionId;
   error.textContent = "";
   try {
     await connected;
+    if (current !== navigationSequence || sessionId !== ownedSessionId) return;
     if (!sessionId) {
       const opened = await app.callServerTool({ name: "show_codetour", arguments: {} });
+      // A late opening must not overwrite an identity delivered meanwhile,
+      // even when that delivery did not start another navigation sequence.
+      if (current !== navigationSequence || sessionId !== ownedSessionId) return;
       const id = openingSessionId(opened);
       if (!id) throw new Error("The opening result carried no session identity.");
       sessionId = id;
+      ownedSessionId = id;
       lastRevision = -1;
     }
+    const readingSessionId = sessionId;
+    if (!readingSessionId) throw new Error("The opening result carried no session identity.");
     const result = await app.callServerTool({
       name: "codetour_reading",
-      arguments: { sessionId }
+      arguments: { sessionId: readingSessionId }
     });
-    if (current !== sequence) return;
+    if (current !== navigationSequence || sessionId !== ownedSessionId) return;
     const value = readResult(result);
+    if (value.sessionId !== readingSessionId) return;
     if (adopt(value)) render(value);
   } catch (cause) {
-    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (current === navigationSequence && sessionId === ownedSessionId) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
   }
 }
 
@@ -447,6 +479,40 @@ function adoptConversation(value: { sessionId?: string; revision?: number; conve
   return value.sessionId === sessionId && value.revision === lastRevision && value.conversation !== undefined;
 }
 
+/** The identity and revision of the Step actually painted when an action starts. */
+function displayedIdentity(): { sessionId: string; revision: number } | undefined {
+  if (!reading || !sessionId || reading.sessionId !== sessionId) return undefined;
+  return { sessionId: reading.sessionId, revision: reading.revision };
+}
+
+/** Whether an action's captured display is still the one painted now. */
+function isDisplayed(identity: { sessionId: string; revision: number }): boolean {
+  const current = displayedIdentity();
+  return current !== undefined && current.sessionId === identity.sessionId && current.revision === identity.revision;
+}
+
+/** Marks one local conversation operation and paints its busy state. */
+function beginConversationOperation(kind: ConversationOperationKind): number {
+  const current = ++conversationSequence;
+  activeConversationOperation = { id: current, kind };
+  renderActionState();
+  return current;
+}
+
+/** Clears only the operation that settled; an older finally cannot clear a newer one. */
+function endConversationOperation(current: number): void {
+  if (activeConversationOperation?.id !== current) return;
+  activeConversationOperation = null;
+  renderActionState();
+}
+
+/** A different reading identity invalidates every operation of the old one. */
+function invalidateConversationOperation(): void {
+  conversationSequence += 1;
+  activeConversationOperation = null;
+  conversationResponding = false;
+}
+
 /**
  * Asks an explicit question about the displayed Step (ticket #465). Nothing
  * is sent until the reader asks: navigation never attaches context, and the
@@ -454,44 +520,52 @@ function adoptConversation(value: { sessionId?: string; revision?: number; conve
  */
 async function ask() {
   const question = questionInput.value.trim();
-  if (!question || !sessionId) return;
-  const current = ++sequence;
+  const displayed = displayedIdentity();
+  if (!question || !displayed) return;
+  const current = beginConversationOperation("ask");
   error.textContent = "";
-  askButton.disabled = true;
-  // An answer may now be in flight: offer the stop until the response says
-  // otherwise.
-  stopButton.disabled = false;
   try {
     const result = await app.callServerTool({
       name: "codetour_ask",
-      arguments: { sessionId, question }
+      arguments: { sessionId: displayed.sessionId, revision: displayed.revision, question }
     });
-    if (current !== sequence) return;
+    if (current !== conversationSequence || !isDisplayed(displayed)) return;
     const value = conversationResult(result);
     if (adoptConversation(value)) renderConversation(value.conversation, true);
     questionInput.value = "";
   } catch (cause) {
-    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (current === conversationSequence && isDisplayed(displayed)) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
   } finally {
-    if (current === sequence) askButton.disabled = false;
+    endConversationOperation(current);
   }
 }
 
 /** Stops the answer in flight on the displayed Step (ticket #465). */
 async function stop() {
-  if (!sessionId) return;
-  const current = ++sequence;
+  const displayed = displayedIdentity();
+  if (!displayed) return;
+  const current = beginConversationOperation("stop");
   error.textContent = "";
   try {
     const result = await app.callServerTool({
       name: "codetour_stop",
-      arguments: { sessionId }
+      arguments: { sessionId: displayed.sessionId, revision: displayed.revision }
     });
-    if (current !== sequence) return;
+    if (current !== conversationSequence || !isDisplayed(displayed)) return;
     const value = conversationResult(result);
-    if (adoptConversation(value)) renderConversation(value.conversation, true);
+    if (value.sessionId === sessionId && value.revision === lastRevision) {
+      // Stop can honestly report that no reader/conversation exists. That is
+      // still a settled, non-responding state and must release the busy buttons.
+      renderConversation(value.conversation, true);
+    }
   } catch (cause) {
-    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (current === conversationSequence && isDisplayed(displayed)) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
+  } finally {
+    endConversationOperation(current);
   }
 }
 
@@ -637,7 +711,6 @@ function spellReviewTarget(comment: ReviewComment): string {
 function renderReview(comments: ReviewComment[], hasStep: boolean) {
   reviewSection.hidden = !hasStep;
   reviewAdd.disabled = !hasStep;
-  reviewAsk.disabled = !hasStep;
   reviewSelection = reconcileReviewSelection(reviewSelection, comments.map(comment => comment.id));
   reviewEmpty.hidden = comments.length > 0;
   reviewList.replaceChildren(...comments.map(comment => {
@@ -657,6 +730,7 @@ function renderReview(comments: ReviewComment[], hasStep: boolean) {
     row.append(checkbox, body, target);
     return row;
   }));
+  renderActionState();
 }
 
 /**
@@ -691,14 +765,15 @@ async function loadReview() {
  */
 async function addReview() {
   const body = reviewBody.value.trim();
-  if (!body || !sessionId) return;
+  const displayed = displayedIdentity();
+  if (!body || !displayed) return;
   const current = ++reviewSequence;
   error.textContent = "";
   reviewAdd.disabled = true;
   try {
     const result = await app.callServerTool({
       name: "codetour_review_comment",
-      arguments: { sessionId, body }
+      arguments: { sessionId: displayed.sessionId, revision: displayed.revision, body }
     });
     if (current !== reviewSequence) return;
     if (result.isError) throw new Error("The CodeTour MCP tool returned an error.");
@@ -718,29 +793,33 @@ async function addReview() {
  * acts; the analysis lands in the Step's conversation, painted like a question.
  */
 async function askReview() {
-  if (!sessionId) return;
+  const displayed = displayedIdentity();
+  if (!displayed) return;
   const commentIds = [...reviewSelection.checked];
   if (commentIds.length === 0) return;
   const question = reviewQuestion.value.trim();
-  const current = ++sequence;
+  const current = beginConversationOperation("review");
   error.textContent = "";
-  reviewAsk.disabled = true;
-  // An answer may now be in flight: offer the stop until the response says
-  // otherwise.
-  stopButton.disabled = false;
   try {
     const result = await app.callServerTool({
       name: "codetour_review_ask",
-      arguments: { sessionId, commentIds, ...(question ? { question } : {}) }
+      arguments: {
+        sessionId: displayed.sessionId,
+        revision: displayed.revision,
+        commentIds,
+        ...(question ? { question } : {})
+      }
     });
-    if (current !== sequence) return;
+    if (current !== conversationSequence || !isDisplayed(displayed)) return;
     const value = conversationResult(result);
     if (adoptConversation(value)) renderConversation(value.conversation, true);
     reviewQuestion.value = "";
   } catch (cause) {
-    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (current === conversationSequence && isDisplayed(displayed)) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
   } finally {
-    if (current === sequence) reviewAsk.disabled = false;
+    endConversationOperation(current);
   }
 }
 
@@ -784,6 +863,7 @@ app.ontoolresult = result => {
   const id = openingSessionId(result);
   if (id) {
     if (id !== sessionId) {
+      invalidateConversationOperation();
       sessionId = id;
       lastRevision = -1;
     }
@@ -791,18 +871,20 @@ app.ontoolresult = result => {
   }
 };
 app.onerror = cause => { error.textContent = String(cause); };
-// Ticket #465: the reader ends — close the reading session so its
-// conversation reader and every agent process it started are released.
-// Best-effort: the Host may tear the view down without waiting, and a close
-// the Host already forgot is not an error.
+// Ticket #465 + US7/#464: view teardown releases the technical conversation
+// and every agent process, but retains the ReadingSession so the Host can
+// present the same identity and restore its selection on reopen. Explicit
+// codetour_close remains the separate, destructive reading-disposal action.
+// Best-effort: the Host may tear the view down without waiting.
 app.onteardown = async () => {
   const id = sessionId;
+  invalidateConversationOperation();
   sessionId = null;
   if (id) {
     try {
-      await app.callServerTool({ name: "codetour_close", arguments: { sessionId: id } });
+      await app.callServerTool({ name: "codetour_release", arguments: { sessionId: id } });
     } catch {
-      // Teardown must not fail on a close the connection already dropped.
+      // Teardown must not fail on a release the connection already dropped.
     }
   }
   return {};

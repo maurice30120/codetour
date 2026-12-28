@@ -85,6 +85,15 @@ are confined to the canonical Tour Workspace, and the CLI spawns without a
 shell. Without a declaration that tool is absent and `ui/open-link` is
 unchanged, as it is for supported http(s) links even with an adapter.
 
+The View's question, stop, review-annotation and review-analysis calls are
+app-only and present the displayed `sessionId` and `revision`; the server
+refuses a stale revision after selection-boundary cleanup and before the side
+effect. View teardown calls app-only `codetour_release`, which releases the
+technical reader and agent processes while retaining the ReadingSession and
+selection for same-identity restoration. Explicit `codetour_close` remains the
+separate action that also disposes the ReadingSession. Review comments retain
+their existing Core storage and are sent to an agent only by explicit analysis.
+
 The workspace the reader serves is the Git worktree of `CODETOUR_WORKSPACE`
 when set, and of the current directory otherwise. Nothing starts either server
 automatically and `--install` writes no MCP server declaration; a Host launches

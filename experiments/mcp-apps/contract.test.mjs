@@ -266,7 +266,7 @@ test("sentinel data stays out of the model-facing catalogue and the opening resu
     const graphical = tools.filter(t => t._meta?.ui?.resourceUri === "ui://codetour/reader");
     assert.deepEqual(
       graphical.map(tool => tool.name).sort(),
-      ["codetour_agent", "codetour_ask", "codetour_close", "codetour_reading", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
+      ["codetour_agent", "codetour_ask", "codetour_close", "codetour_reading", "codetour_release", "codetour_review_ask", "codetour_review_comment", "codetour_review_comments", "codetour_step", "codetour_stop", "show_codetour"],
       "the sentinel observes the complete graphical catalogue, including all conversation tools"
     );
     for (const tool of graphical) {
@@ -1506,7 +1506,7 @@ test("explicit Tour Step questions ride the shared conversation engine on the sp
       // and the question last (ADR 0042, ADR 0043).
       const asked = await client.callTool({
         name: "codetour_ask",
-        arguments: { sessionId, question: "Why first?" }
+        arguments: { sessionId, revision: reading.structuredContent?.revision, question: "Why first?" }
       });
       assert.notEqual(asked.isError, true);
       assert.equal(asked.structuredContent?.sessionId, sessionId);
@@ -1525,7 +1525,7 @@ test("explicit Tour Step questions ride the shared conversation engine on the sp
       // A, follow-up: the question alone, on the same technical session.
       const followUp = await client.callTool({
         name: "codetour_ask",
-        arguments: { sessionId, question: "And then?" }
+        arguments: { sessionId, revision: reading.structuredContent?.revision, question: "And then?" }
       });
       assert.notEqual(followUp.isError, true);
       blocks = prompts();
@@ -1544,7 +1544,7 @@ test("explicit Tour Step questions ride the shared conversation engine on the sp
       assert.deepEqual(moved.structuredContent?.conversation?.exchanges, [], "B holds no exchanges yet");
       const askedB = await client.callTool({
         name: "codetour_ask",
-        arguments: { sessionId, question: "Why second?" }
+        arguments: { sessionId, revision: moved.structuredContent?.revision, question: "Why second?" }
       });
       assert.notEqual(askedB.isError, true);
       blocks = prompts();
@@ -1567,7 +1567,7 @@ test("explicit Tour Step questions ride the shared conversation engine on the sp
       assert.equal(found[1].question, "And then?");
       const askedBack = await client.callTool({
         name: "codetour_ask",
-        arguments: { sessionId, question: "Back again?" }
+        arguments: { sessionId, revision: back.structuredContent?.revision, question: "Back again?" }
       });
       assert.notEqual(askedBack.isError, true);
       blocks = prompts();
@@ -1644,7 +1644,7 @@ test("review comments ride the Core retention and the explicit analysis action o
       // Annotating is model-free and attaches to the displayed target.
       const first = await client.callTool({
         name: "codetour_review_comment",
-        arguments: { sessionId, body: "Name this constant better." }
+        arguments: { sessionId, revision: reading.structuredContent?.revision, body: "Name this constant better." }
       });
       assert.notEqual(first.isError, true);
       assert.deepEqual(first.structuredContent?.comment?.target, {
@@ -1655,7 +1655,7 @@ test("review comments ride the Core retention and the explicit analysis action o
       });
       const second = await client.callTool({
         name: "codetour_review_comment",
-        arguments: { sessionId, body: "Should this be exported?", line: 1 }
+        arguments: { sessionId, revision: reading.structuredContent?.revision, body: "Should this be exported?", line: 1 }
       });
       assert.notEqual(second.isError, true);
       assert.deepEqual(records(), [], "annotating starts no probe and no agent process");
@@ -1673,7 +1673,12 @@ test("review comments ride the Core retention and the explicit analysis action o
       // and nothing of the unselected one.
       const asked = await client.callTool({
         name: "codetour_review_ask",
-        arguments: { sessionId, commentIds: [first.structuredContent?.comment?.id], question: "Better name?" }
+        arguments: {
+          sessionId,
+          revision: reading.structuredContent?.revision,
+          commentIds: [first.structuredContent?.comment?.id],
+          question: "Better name?"
+        }
       });
       assert.notEqual(asked.isError, true);
       const blocks = prompts();

@@ -53,6 +53,19 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   against an older revision cannot overwrite the latest selection; reopening
   with the same identity restores only a still-valid selection of that same
   session, and a new opening without an identity starts isolated.
+- **Displayed-revision actions and technical release (review sync):** Ask,
+  Stop, Annotate and Analyze capture the painted `sessionId` and `revision`.
+  The server restores that identity and runs `conversation.select` for boundary
+  cleanup, then refuses a stale revision before any prompt, comment write,
+  analysis or stop. Navigation/refresh and conversation responses have separate
+  ordering guards, and a late opening/reading response cannot replace a newer
+  Host-delivered identity. View teardown calls app-only `codetour_release`:
+  it releases the technical reader and agent processes but retains the
+  ReadingSession and selection for same-identity restoration. Explicit
+  `codetour_close` remains the separate action that also disposes the
+  ReadingSession. Action buttons derive their disabled state from the current
+  operation and the engine's `responding` flag, so Stop re-enables Analyze only
+  when no answer is genuinely in flight.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
   (`stepTitle`) and shared description renderer are reused, **not copied**.
 - Step descriptions render as **rich Markdown** — headings, lists, links, code
@@ -74,10 +87,12 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   is neutralized by the renderer's strict mode plus `sanitizeSvg` beneath the
   bundle CSP.
 - **Explicit Tour Step questions are implemented** (ticket #465, spec #457
-  decision 6): three app-only tools — `codetour_ask` (an explicit question
-  about the selected Step), `codetour_stop` (stop the answer in flight) and
-  `codetour_close` (end the reading session) — driven by the View's own
-  question box, never by the model and never automatically. They reuse the
+  decision 6): four app-only tools — `codetour_ask` (an explicit question
+  about the selected Step), `codetour_stop` (stop the answer in flight),
+  `codetour_release` (View teardown's technical release) and `codetour_close`
+  (explicit ReadingSession disposal). Ask and Stop are driven by the View's own
+  question box, release by its teardown, and close remains an explicit disposal
+  contract — never by the model and never automatically. They reuse the
   shared `StepConversations` engine (`src/agent/stepConversations.ts`, ADR
   0027/0042) through a per-reading-session composition
   (`src/cli/mcpApp/conversation.ts`) over the real Agent Controller: the
@@ -86,8 +101,10 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   and the Step's completed exchanges in order (ADR 0043, via the one shared
   `buildStepQuestionGrounding` every reader uses) — and every later question
   on that Step sends only the question. Changing Step or Tour, a stop, an
-  error or the close releases the session and its child process; interrupted
-  and failed exchanges never enter the history a later session replays; a
+  error, release or close releases the technical session and its child process;
+  release retains the ReadingSession and selection, while explicit close also
+  disposes that ReadingSession. Interrupted and failed exchanges never enter
+  the history a later session replays; a
   late answer carries the revision it was captured at, so the View ignores it
   rather than painting it over the Step the reader moved to. Readings carry
   the selected Step's conversation, so a return to a visited Step finds its
@@ -115,7 +132,9 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   `codetour_review_comment` (annotate the displayed code or diff) and
   `codetour_review_ask` (the explicit action that sends the selected comments
   for analysis) — driven by the View's own review section, never by the model
-  and never automatically. Comments are created and reread through the Core
+  and never automatically. Annotate and Analyze present the displayed revision;
+  a stale request is refused before it can attach to or analyze another Step.
+  Comments are created and reread through the Core
   retention (`src/core/reviewComments.ts`) under the workspace's own Git
   directory beside the Step Diff Link mirror (ADR 0048), so they survive the
   reopening of the reader and two workspaces never mix theirs; each attaches

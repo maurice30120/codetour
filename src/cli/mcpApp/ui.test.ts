@@ -231,6 +231,65 @@ test("Review Ask stays disabled when the displayed conversation is genuinely res
   });
 });
 
+test("a late opening cannot replace the session acknowledged by ontoolresult before the next action", async () => {
+  FakeApp.connectImpl = () => Promise.resolve();
+  await withView(async (app, dom) => {
+    const firstOpening = deferred<ToolResult>();
+    const readingB = deferred<ToolResult>();
+    app.handler = request => {
+      if (request.name === "show_codetour") return firstOpening.promise;
+      if (request.name === "codetour_reading") {
+        return String(request.arguments?.sessionId) === "session-B"
+          ? readingB.promise
+          : new Promise(() => {});
+      }
+      if (request.name === "codetour_ask") {
+        return Promise.resolve({
+          structuredContent: {
+            sessionId: request.arguments?.sessionId,
+            revision: request.arguments?.revision,
+            conversation: { exchanges: [], responding: false }
+          }
+        });
+      }
+      return new Promise(() => {});
+    };
+    for (let attempt = 0; attempt < 20 && !app.serverCalls.some(call => call.name === "show_codetour"); attempt++) {
+      await flush();
+    }
+    assert.ok(app.serverCalls.some(call => call.name === "show_codetour"));
+
+    // The Host acknowledges B while A's opening is still deferred. B's own
+    // reading fetch settles and paints before A's opening response arrives.
+    app.ontoolresult?.({ structuredContent: { sessionId: "session-B" } });
+    for (let attempt = 0; attempt < 20 && !app.serverCalls.some(call =>
+      call.name === "codetour_reading" && call.arguments?.sessionId === "session-B"
+    ); attempt++) await flush();
+    readingB.resolve({ structuredContent: reading("session-B", 4, "Step B", 1) });
+    await flush();
+    assert.equal(dom.window.document.getElementById("title")?.textContent, "Step B");
+    firstOpening.resolve({ structuredContent: { sessionId: "session-A" } });
+    await flush();
+
+    const input = dom.window.document.getElementById("question") as HTMLInputElement;
+    input.value = "Still B?";
+    (dom.window.document.getElementById("ask") as HTMLButtonElement).click();
+    await flush();
+    const ask = app.serverCalls.find(call => call.name === "codetour_ask");
+    assert.ok(ask, "the next action called Ask");
+    assert.deepEqual(
+      ask.arguments,
+      { sessionId: "session-B", revision: 4, question: "Still B?" },
+      `the late A opening changed the next action's identity; calls=${JSON.stringify(app.serverCalls)}`
+    );
+    assert.equal(
+      app.serverCalls.some(call => call.name === "codetour_reading" && call.arguments?.sessionId === "session-A"),
+      false,
+      "the stale opening did not fetch A"
+    );
+  });
+});
+
 test("a conversation request does not suppress an earlier navigation repaint", async () => {
   await withView(async (app, dom) => {
     const navigation = deferred<ToolResult>();
