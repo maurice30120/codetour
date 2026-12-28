@@ -12,6 +12,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
+import { ACP_AGENT_CHILD_ENV } from "codetour-agent-management";
 import { MCP_APP_LOOPBACK_HOST, startMcpAppHttpServer } from "./serve";
 
 /**
@@ -494,6 +495,77 @@ test("codetour mcp-app serve refuses a missing or ambiguous transport", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("codetour mcp-app serve refuses to start under the ACP-agent child marker",
+  { timeout: 60_000 }, async () => {
+    // Spec #457 follow-up to #461 (defense in depth): every ACP agent CodeTour
+    // launches carries the child marker, so a reader server an agent discovered
+    // and spawned itself — outside the #461 relay guard's reach, under any
+    // registration name — inherits the marker and refuses to start. The marker
+    // name is the wire contract between processes: the imported constant is its
+    // one owner, and this pin keeps the wire spelling honest.
+    assert.equal(ACP_AGENT_CHILD_ENV, "CODETOUR_ACP_AGENT_CHILD");
+    const root = workspace();
+    try {
+      const refused = spawnSync(process.execPath, [cli, "mcp-app", "serve", "--stdio"], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...envWith(root), [ACP_AGENT_CHILD_ENV]: "1" }
+      });
+      assert.notEqual(refused.status, 0, "the marked server refuses to start");
+      assert.match(refused.stderr, /CODETOUR_ACP_AGENT_CHILD/, "the diagnostic names the marker");
+      assert.equal(refused.stdout, "", "no protocol byte is served");
+
+      // The refusal precedes transport dispatch, so the HTTP transport refuses
+      // under the marker too: no port is ever bound, whatever the transport.
+      const refusedHttp = spawnSync(
+        process.execPath,
+        [cli, "mcp-app", "serve", "--http", "--port", String(await unusedPort())],
+        {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 30_000,
+          env: { ...envWith(root), [ACP_AGENT_CHILD_ENV]: "1" }
+        }
+      );
+      assert.notEqual(refusedHttp.status, 0, "the marked HTTP server refuses to start");
+      assert.match(refusedHttp.stderr, /CODETOUR_ACP_AGENT_CHILD/);
+
+      // The same spawn without the marker — a Host's own launch — serves
+      // normally. The CLI self-stamps CODETOUR_CLI_ENTRY at every startup, so
+      // this also pins that the entry stamp never triggers the refusal.
+      const child = spawn(process.execPath, [cli, "mcp-app", "serve", "--stdio"], {
+        cwd: root,
+        env: envWith(root),
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+      const diagnostics = collect(child.stderr!);
+      try {
+        child.stdin!.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: LATEST_PROTOCOL_VERSION,
+            capabilities: {},
+            clientInfo: { name: "raw-host", version: "0.1.0" }
+          }
+        }) + "\n");
+        const response = await readResponse(child.stdout!, 1);
+        assert.equal(response.error, undefined);
+        assert.equal(response.result?.serverInfo?.name, "codetour");
+      } finally {
+        // The Host closes the channel; the server owns nothing to keep alive.
+        child.stdin!.end();
+      }
+      assert.equal(await exitOf(child), 0, "the unmarked Host launch serves and exits cleanly");
+      child.kill("SIGKILL");
+      assert.equal(diagnostics(), "", "a healthy session writes no diagnostic");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
 test("codetour mcp-app serve --http refuses an invalid port", () => {
   const root = workspace();

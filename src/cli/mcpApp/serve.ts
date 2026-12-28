@@ -23,6 +23,7 @@ import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import * as cors from "cors";
+import { ACP_AGENT_CHILD_ENV } from "codetour-agent-management";
 import { createCodeTourAppServer, defaultAppConversation, type CodeTourAppServerOptions } from "./server";
 import type { McpAppConversation } from "./conversation";
 
@@ -110,8 +111,25 @@ export interface McpAppServeCommandOptions {
  * a Host never gets an ambient server — and the HTTP port must be a valid TCP
  * port. The single-file UI ships next to the CLI bundle (dist/mcp-app.html),
  * so an installed archive needs no development checkout.
+ *
+ * The command refuses to start when it inherits the ACP-agent child marker
+ * (spec #457 follow-up to #461, defense in depth): every ACP agent CodeTour
+ * launches carries that marker, so a reader server that inherited it was
+ * discovered and spawned by the agent itself — never by a Host. The refusal
+ * is total and name-independent: whatever the agent registered the server
+ * under, and whichever agent discovered the workspace configuration, no tool
+ * is registered and no transport is bound. A Host's own launch carries no
+ * marker and serves normally; the refusal fails closed on the marker's mere
+ * presence, whatever its value.
  */
 export async function runMcpAppServeCommand(options: McpAppServeCommandOptions): Promise<number> {
+  if (process.env[ACP_AGENT_CHILD_ENV] !== undefined) {
+    throw new Error(
+      `Refusing to serve the CodeTour MCP App: ${ACP_AGENT_CHILD_ENV} is set, so this process was` +
+      ` launched by an ACP agent CodeTour started, not by a Host. A recursively discovered reader` +
+      ` server stays inert; a Host launches this command without the marker.`
+    );
+  }
   if (options.stdio && options.http) {
     throw new Error("Choose exactly one local transport: --stdio or --http.");
   }
