@@ -15,7 +15,7 @@ import {
   panDiagramBy,
   resetDiagramView,
   diagramTransform
-} from "./diagramView.ts";
+} from "../../src/cli/mcpApp/diagramView.ts";
 
 test("the initial diagram view shows the diagram untransformed", () => {
   assert.deepEqual(INITIAL_DIAGRAM_VIEW, { scale: 1, x: 0, y: 0 });

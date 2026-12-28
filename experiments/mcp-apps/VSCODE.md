@@ -188,7 +188,8 @@ UI bundle, so a clean checkout needs no pre-existing artifacts (ticket #459).
 
 Open the root CodeTour repository or another Git workspace containing Tours in
 VS Code. Create a workspace-root `.mcp.json` in the workspace you're testing,
-using the portable Copilot MCP configuration format:
+using the portable Copilot MCP configuration format (development-harness
+variant, launching the `tsx` entry from this checkout):
 
 ```json
 {
@@ -216,6 +217,32 @@ of the experiment and typically lives at
 root. Set the first argument to that actual installed path, or use an absolute
 `tsx` executable command that exists on your machine. Check the installed
 binary path before running. Do not copy this template without replacing paths.
+
+**From the installed CLI (ticket #471)** — the standalone archive ships the
+same server and its UI bundle, so no checkout is needed. Point `.mcp.json` at
+the installed `codetour` launcher instead:
+
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "/ABSOLUTE/PATH/TO/codetour",
+      "args": ["mcp-app", "serve", "--stdio"],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+The installed launcher runs the bundled `dist/cli.js`, which serves the same
+production server (`src/cli/mcpApp/server.ts`) with the `dist/mcp-app.html`
+that ships in the archive — one server, two launch entries. The experimental
+model-opening opt-in above works identically through the installed entry
+(`CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` in `env`).
 
 > **Ticket #460 changed the opening flow, and ticket #463 recorded the VS Code
 > outcome.** `show_codetour` is app-only (`visibility: ["app"]`) with `global`

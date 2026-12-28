@@ -75,6 +75,20 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   attributes stay blocked by the policy itself, beneath the shared sanitizer
   (ticket #466).
 
+## Shipped entry and this harness (ticket #471)
+
+The server and the UI sources are **production code** in `src/cli/mcpApp/`
+(`server.ts`, `serve.ts`, `ui.ts`, `diagramView.ts`, `mcp-app.html`): the
+standalone CLI archive
+ships them behind `codetour mcp-app serve` (`--stdio` or loopback-only
+`--http`), with the single-file UI as `dist/mcp-app.html` next to the CLI
+bundle, so an installed archive needs no development checkout. This experiment
+directory is now a thin development harness around that same server —
+`server.ts` here only injects the UI bundle this directory's own build
+produces, and `main.ts` remains the `tsx` development entry. There is one
+server, not a parallel reader. See `src/cli/standalone-distribution.md` for the
+shipped contract and `USER-GUIDE.md` for the installed-CLI usage.
+
 ## Reading code and diffs (ticket #468)
 
 `codetour_step` projects each selected Step with the facts every reader shares:
@@ -138,7 +152,9 @@ This uses the upstream `basic-host` example directly; the repository contains **
 
 Prerequisites: Node.js 20+, npm, a Git worktree with at least one Tour, and
 the usual CodeTour root dependencies installed. This spike is intentionally
-outside the root workspaces; dependencies are local to the experiment.
+outside the root workspaces; its own dependencies are local to the experiment,
+while the production server module it serves resolves the MCP SDK packages
+from the root install (they are root dependencies since ticket #471).
 
 ```bash
 # From the repository root
@@ -345,6 +361,21 @@ model-opening fallback, while selection authority moves to the shared manager;
 the view keeps #467/#468's diagram controls and code sections alongside the
 `sessionId`/revision handling; every contract call site (HTTP and stdio) was
 transformed to the explicit-session flow and all suites re-run green.
+
+**Second merge resolution (integration tip `3c72da6`, ticket #471)**: #471
+moved the implementation into `src/cli/mcpApp/` (the one production server
+both the shipped CLI entry and this harness serve) and turned
+`experiments/mcp-apps/server.ts` into a thin shim. The #464 wiring was ported
+into `src/cli/mcpApp/server.ts` (the manager replaces its workspace-keyed
+selection map; `CodeTourAppServerOptions` gains an optional `readingSessions`
+beside `loadReaderHtml`), the shim passes the manager through, the moved
+`src/cli/mcpApp/ui.ts` keeps the `sessionId`/revision handling, and the new
+`src/cli/mcpApp/serve.test.ts` plus `test/standalone-package.test.js` MCP
+call sites were transformed to the explicit-session flow. Re-run on the
+twice-merged tree: root build + tsc clean, root compiled suite 813 pass /
+0 fail / 10 skipped (823 tests, including #471's serve tests), root script
+tests 124/124, standalone 12/12, contract 28/28, session 2/2, ui 5/5,
+clean-install 1/1.
 
 **Red-first evidence**: the 6 new contract tests failed 6/6 against the
 pre-#464 server; the manager's `restore`/`associate` tests failed at compile
