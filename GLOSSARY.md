@@ -182,6 +182,10 @@ _Avoid_: PR link, diff button, GitHub link, compare link
 The target a click opens a workspace file with on a Host: a `file://` URL accepted by the agent panel's file handler, with the absolute path in URL-path form percent-encoded segment by segment, a UNC server as the URL authority, and a declared line position travelling as the `#L<line>` fragment the panel parses — built by the one conversion of `src/cli/hostFileUrl.ts` (measured against Zed's `mention.rs` and `thread_view.rs`) for the Step Diff Link's snapshot target and the ACP Playback Surface's resolved code links alike, and decoded independently by the test simulator `src/test/hostFileUrl.ts` (ADR 0045, ADR 0048).
 _Avoid_: zed://file, OS-listener URL, deep link
 
+**Editor Adapter**:
+The per-Host port that opens a validated Tour Anchor or Step Diff Link side in an editor on an explicit reader action. A Playback Surface without one keeps its standard Host link opening and states its limits.
+_Avoid_: generic URL fallback, private editor URI scheme
+
 ### Distribution
 
 **Host**:

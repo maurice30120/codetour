@@ -58,6 +58,23 @@ async function withCliEntry(run: () => Promise<void>): Promise<void> {
   }
 }
 
+/** The explicit adapter declaration the VS Code Host registration must carry. */
+function expectedEditorAdapter(command = "code"): string {
+  return JSON.stringify({ type: "vscode-cli", command, args: ["--goto"] });
+}
+
+/** Selects the VS Code CLI recorded by a proposal without probing a real Host. */
+async function withVsCodeCli(command: string, run: () => Promise<void>): Promise<void> {
+  const previous = process.env.CODETOUR_VSCODE_CLI;
+  process.env.CODETOUR_VSCODE_CLI = command;
+  try {
+    await run();
+  } finally {
+    if (previous === undefined) delete process.env.CODETOUR_VSCODE_CLI;
+    else process.env.CODETOUR_VSCODE_CLI = previous;
+  }
+}
+
 /**
  * Run a test with the Zed settings redirected to a fixture file: a test never
  * reads or writes the real user settings.
@@ -86,6 +103,9 @@ test("a refusal displays the exact proposed changes and writes nothing", async (
       assert.match(output, /mcp-app/, "the proposed entry names the shipped MCP entry");
       assert.match(output, /"--stdio"/, "the proposed entry names the stdio transport");
       assert.match(output, /CODETOUR_WORKSPACE/, "the proposed entry names the workspace env");
+      assert.match(output, /CODETOUR_EDITOR_ADAPTER/, "the proposed entry declares its editor adapter");
+      assert.match(output, /vscode-cli/);
+      assert.match(output, /--goto/);
       assert.match(output, new RegExp(cli.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the recorded launcher is shown");
       // The approval was asked exactly once, after the display.
       assert.equal(terminal.asked.length, 1);
@@ -162,8 +182,9 @@ test("an approval writes the Zed ACP registration and no MCP registration", asyn
 
 test("an approval writes the registration into a fresh configuration", async () => {
   const workspace = fixtureWorkspace("codetour-host-fresh-");
+  const vscodeCli = path.join(workspace, "bin", "code-insiders");
   try {
-    await withCliEntry(async () => {
+    await withCliEntry(() => withVsCodeCli(vscodeCli, async () => {
       const terminal = session("y");
       const report = await runHostSetup("vscode", terminal, workspace);
       assert.equal(report.exitCode, 0, report.errors.join("\n"));
@@ -174,10 +195,13 @@ test("an approval writes the registration into a fresh configuration", async () 
       assert.equal(entry.type, "stdio");
       assert.equal(entry.command, process.execPath);
       assert.deepEqual(entry.args, [cli, "mcp-app", "serve", "--stdio"]);
-      assert.deepEqual(entry.env, { CODETOUR_WORKSPACE: workspace });
+      assert.deepEqual(entry.env, {
+        CODETOUR_WORKSPACE: workspace,
+        CODETOUR_EDITOR_ADAPTER: expectedEditorAdapter(vscodeCli)
+      });
       assert.deepEqual(entry.tools, ["*"]);
       assert.match(terminal.printed.join("\n"), /Applied mcpServers\.codetourApp/);
-    });
+    }));
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
@@ -489,13 +513,16 @@ test("the written MCP registration launches from the host configuration", { time
         // added by ticket #461, the app-only conversation tools added by
         // ticket #465 and the app-only review comment tools added by ticket
         // #469 (integrated after this test was written), plus the app-only
-        // agent picker added by the spec #457 follow-up.
+        // agent picker added by the spec #457 follow-up and the app-only
+        // codetour_open port this VS Code registration declares through its
+        // trusted editor adapter (ADR 0056).
         assert.deepEqual(
           tools.map(tool => tool.name).sort(),
           [
             "codetour_agent",
             "codetour_ask",
             "codetour_close",
+            "codetour_open",
             "codetour_reading",
             "codetour_review_ask",
             "codetour_review_comment",
@@ -505,6 +532,12 @@ test("the written MCP registration launches from the host configuration", { time
             "show_codetour"
           ]
         );
+        const open = tools.find(tool => tool.name === "codetour_open");
+        const openUi = (open?._meta as {
+          ui?: { visibility?: string[]; entrypoints?: unknown };
+        } | undefined)?.ui;
+        assert.deepEqual(openUi?.visibility, ["app"]);
+        assert.equal(openUi?.entrypoints, undefined);
       } finally {
         await client.close().catch(() => {});
       }
@@ -635,7 +668,10 @@ test("the CLI removes only the managed entry from a pre-existing configuration",
           type: "stdio",
           command: process.execPath,
           args: [cli, "mcp-app", "serve", "--stdio"],
-          env: { CODETOUR_WORKSPACE: workspace },
+          env: {
+            CODETOUR_WORKSPACE: workspace,
+            CODETOUR_EDITOR_ADAPTER: expectedEditorAdapter()
+          },
           tools: ["*"]
         },
         playwright: { command: "npx", args: ["-y", "@playwright/mcp@latest"] }

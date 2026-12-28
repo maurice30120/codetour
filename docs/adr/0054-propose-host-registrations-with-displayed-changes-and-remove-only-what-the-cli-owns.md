@@ -1,6 +1,6 @@
 # Propose Host registrations with displayed changes, and remove only what the CLI owns
 
-Status: accepted (spec #457, ticket #472) · Extends the ownership philosophy of ADR 0038 to proactive configuration writes
+Status: accepted (spec #457, ticket #472) · Extends the ownership philosophy of ADR 0038 to proactive configuration writes · Amended by ADR 0056 (the VS Code MCP entry declares its Editor Adapter)
 
 **Numbering note.** This record takes 0054 on `integration/457-mcp-apps-acp`, whose highest record is 0053. The cross-branch plan recorded in ADR 0053 reserves 0054/0055 for renumbering that branch's 0052/0053 *if* the merge into `integration/428-poc-zed` ever happens; if it does, this record renumbers in the same explicit `docs(adr)` commit, and neither side may silently keep a duplicate number.
 
@@ -11,6 +11,8 @@ Spec #457 decision 8 asks the CLI to stabilize per-Host configuration for the AC
 **The exact change is displayed before approval, and a refusal mutates nothing.** A proposal is planned against the real configuration file without writing it: a missing file, an existing file with third-party settings, an entry already current, and a conflicting entry are four different plans, and only the first two carry a writable change. The display names the file, the key path and the exact JSON entry. Any answer but an explicit `y`/`yes` — including the end of input — refuses, and the apply re-reads each file so an edit made between the display and the approval is never overwritten.
 
 **Only supported registrations are proposed; absent capabilities and conflicts are reported, never overwritten.** The registry holds one proposal per Host and protocol: `vscode-mcp` (the workspace `.mcp.json` `mcpServers.codetourApp` entry launching `mcp-app serve --stdio`, the shape documented in `experiments/mcp-apps/VSCODE.md`) and `zed-acp` (the user `settings.json` `agent_servers.CodeTour` entry launching `acp serve`, the shape Zed documents for external agents) are supported; `vscode-acp` (no documented or verified external-ACP surface, ticket #463) and `zed-mcp` (the gated ticket #473 evaluation) are reported as capability-absent and never written. A key that already holds a different entry is a conflict: reported with its current content, left byte-identical.
+
+**The VS Code entry also declares its Editor Adapter (ADR 0056).** Its displayed `env` carries `CODETOUR_EDITOR_ADAPTER` with the `vscode-cli` type, the command selected at setup (`code` by default, `CODETOUR_VSCODE_CLI` as the explicit override) and arguments ending in `--goto`. This is trusted Host configuration, not model or View input. An older entry without that declaration differs from the entry this CLI would write today, so setup and removal report it as a conflict and preserve it rather than migrating it silently.
 
 **Removal deletes only what the CLI can prove it owns.** An entry is managed iff it still deep-equals the entry this CLI would write today — same recorded launcher, same workspace. A user-modified entry, an entry from another installation, and every third-party key are preserved and reported; deleting bytes that are not provably ours is worse than leaving a dead entry (ADR 0038). A file the removal empties is deleted with its entry, so a fresh setup removes cleanly; re-running setup or remove is always a no-op when nothing changed.
 

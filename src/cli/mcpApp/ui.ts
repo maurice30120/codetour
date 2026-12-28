@@ -1,6 +1,12 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { enhanceDiagrams } from "./diagramView";
 import {
+  hostCanOpenLinks,
+  limitText,
+  openTarget as openTargetAction,
+  type OpenTargetKind
+} from "./openTarget";
+import {
   reconcileReviewSelection,
   setReviewCommentChecked,
   type ReviewSelectionState
@@ -85,6 +91,8 @@ type Reading = {
   sessionId: string;
   /** The selection revision of this reading (ticket #464). */
   revision: number;
+  /** Whether this Host declared a server-side Editor Adapter. */
+  editorOpen?: boolean;
   tours: TourLabel[];
   selectedTourId: string | null;
   selectedIndex: number;
@@ -165,33 +173,14 @@ function fillSelect(select: HTMLSelectElement, items: { value: string; label: st
   select.value = selected;
 }
 
-/** Whether the Host advertised the link-opening capability this UI can use. */
-function hostCanOpenLinks(): boolean {
-  return app.getHostCapabilities()?.openLinks !== undefined;
-}
-
-/** The limit stated when no Host adapter can open a target (ticket #468). */
-function limitText(url: string): string {
-  return "This host cannot open links; open " + url + " manually.";
-}
-
-/**
- * Ask the Host adapter to open a Host file URL, stating the limit when the
- * Host cannot or refuses. The outcome is reported as text; nothing is
- * pretended about an opening the Host did not perform.
- */
-async function openViaHost(url: string, limit: HTMLElement): Promise<void> {
-  if (!hostCanOpenLinks()) {
-    limit.textContent = limitText(url);
-    return;
-  }
-  try {
-    const result = await app.openLink({ url });
-    limit.textContent = result.isError ? "The host refused to open " + url + "." : "";
-  } catch (cause) {
-    limit.textContent = "The host could not open the link: " +
-      (cause instanceof Error ? cause.message : String(cause));
-  }
+/** Opens through the declared Editor Adapter or the preserved Host link port. */
+async function openAndReport(
+  value: Reading,
+  target: OpenTargetKind,
+  url: string,
+  limit: HTMLElement
+): Promise<void> {
+  limit.textContent = await openTargetAction(app, { reading: value, target, url });
 }
 
 /**
@@ -280,12 +269,14 @@ function render(value: Reading) {
     description.textContent = step?.description ?? "";
   }
 
-  // Open the target through the Host adapter when it offers one; state the
-  // limit otherwise (ticket #468).
+  // A declared Editor Adapter opens file targets through the app-only server
+  // action. Other surfaces and supported http(s) links keep ui/open-link.
   const targetUrl = step?.targetUrl;
   openTarget.hidden = !targetUrl;
-  openTarget.onclick = targetUrl ? () => void openViaHost(targetUrl, openLimit) : null;
-  openLimit.textContent = targetUrl && !hostCanOpenLinks() ? limitText(targetUrl) : "";
+  openTarget.onclick = targetUrl ? () => void openAndReport(value, "target", targetUrl, openLimit) : null;
+  openLimit.textContent = targetUrl && !value.editorOpen && !hostCanOpenLinks(app)
+    ? limitText(targetUrl)
+    : "";
 
   // The code section: the shared Step Context resolution's display text —
   // the numbered preview around the Tour Anchor or the complete unified
@@ -312,11 +303,13 @@ function render(value: Reading) {
     const baseUrl = ready ? diffLink.baseUrl : undefined;
     openArrival.hidden = !arrivalUrl;
     openBase.hidden = !baseUrl;
-    openArrival.onclick = arrivalUrl ? () => void openViaHost(arrivalUrl, diffLinkLimit) : null;
-    openBase.onclick = baseUrl ? () => void openViaHost(baseUrl, diffLinkLimit) : null;
+    openArrival.onclick = arrivalUrl
+      ? () => void openAndReport(value, "arrival", arrivalUrl, diffLinkLimit)
+      : null;
+    openBase.onclick = baseUrl ? () => void openAndReport(value, "base", baseUrl, diffLinkLimit) : null;
     diffLinkCommand.textContent = ready ? diffLink.command ?? "" : "";
     const anyUrl = diffLink.targetUrl ?? arrivalUrl ?? baseUrl;
-    if (ready && anyUrl && !hostCanOpenLinks()) {
+    if (ready && anyUrl && !value.editorOpen && !hostCanOpenLinks(app)) {
       diffLinkLimit.textContent = limitText(anyUrl);
     }
   }

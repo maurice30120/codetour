@@ -32,6 +32,16 @@
 > no MCP server declaration. `codetour acp serve` remains the ACP entry, and
 > `mcp-app` joins `acp` as a reserved command token (the retired `mcp` token
 > stays an ordinary Tour title).
+>
+> **Amended by ADR 0056: explicit editor opening has a declared adapter.**
+> The reader exception also covers the app-only `codetour_open` action when a
+> Host explicitly declares a per-surface Editor Adapter. The action opens only
+> the current validated Tour Anchor or diff side inside the canonical Tour
+> Workspace, with the command and arguments held in trusted Host configuration
+> and no shell. It starts no agent, sends no prompt, creates no Tour and exposes
+> no generation or arbitrary workspace write. Without a declaration the tool is
+> absent and `ui/open-link` remains unchanged; supported http(s) links always
+> keep that Host port. A CLI exit 0 is not evidence of a real-Host GUI opening.
 
 CodeTour used to generate Tours through a stdio MCP server: the VS Code
 extension registered one definition provider per workspace folder (former ADR 0006),

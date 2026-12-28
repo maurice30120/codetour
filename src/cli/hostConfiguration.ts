@@ -8,6 +8,7 @@ import { messageOf } from "codetour-agent-management";
 import { codetourLauncher, isPortableLauncher, verifyLauncher } from "./agentIntegrations";
 import type { SelectionSession } from "./agentSelection";
 import { repositoryRoot } from "./workspaceTours";
+import { EDITOR_ADAPTER_ENV } from "./mcpApp/editorAdapter";
 
 // Host registration proposals (ticket #472, spec #457 decision 8).
 //
@@ -248,7 +249,17 @@ function vscodeMcpEntry(workspaceRoot: string): Record<string, unknown> {
     type: "stdio",
     command: launcher.command,
     args: [...launcher.args, "mcp-app", "serve", "--stdio"],
-    env: { CODETOUR_WORKSPACE: workspaceRoot },
+    env: {
+      CODETOUR_WORKSPACE: workspaceRoot,
+      // Trusted Host configuration alone declares the per-surface editor
+      // adapter. Stable uses `code`; Insiders can be recorded explicitly with
+      // CODETOUR_VSCODE_CLI=code-insiders (or an absolute CLI path) at setup.
+      [EDITOR_ADAPTER_ENV]: JSON.stringify({
+        type: "vscode-cli",
+        command: process.env.CODETOUR_VSCODE_CLI || "code",
+        args: ["--goto"]
+      })
+    },
     tools: ["*"]
   };
 }

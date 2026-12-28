@@ -77,8 +77,13 @@ carrying no reading data, ticket #461), the app-only `codetour_reading` tool
 the View uses to fetch the current reading itself, and the app-only, read-only
 `codetour_step` selection tool, reusing the production discovery, title,
 description, Step Context code/diff and Code Provenance code (tickets
-#460/#461/#466/#467/#468). It
-exposes no generation tool and no write capability.
+#460/#461/#466/#467/#468). It exposes no generation tool and no Tour write
+capability. When trusted Host configuration declares an Editor Adapter
+(ADR 0056), it also exposes the app-only `codetour_open` action for the current
+validated target and diff sides; the command and args stay server-side, targets
+are confined to the canonical Tour Workspace, and the CLI spawns without a
+shell. Without a declaration that tool is absent and `ui/open-link` is
+unchanged, as it is for supported http(s) links even with an adapter.
 
 The workspace the reader serves is the Git worktree of `CODETOUR_WORKSPACE`
 when set, and of the current directory otherwise. Nothing starts either server
@@ -110,6 +115,11 @@ plan is still displayed but nothing can be approved. Supported proposals today:
 `codetour mcp-app serve --stdio` with `CODETOUR_WORKSPACE` set to the current
 Git worktree) and `zed-acp` (user `settings.json`, `agent_servers.CodeTour`
 launching `codetour acp serve`; `CODETOUR_ZED_SETTINGS` relocates the file).
+The VS Code entry also declares `CODETOUR_EDITOR_ADAPTER` with `vscode-cli`,
+`code` and `["--goto"]` by default; set `CODETOUR_VSCODE_CLI=code-insiders` or
+an absolute CLI path when running setup to record another variant. An older
+entry without that declaration is a conflict and is preserved, never migrated
+silently. Zed's entry is unchanged.
 Absent capabilities are reported and never written: VS Code has no documented
 external-ACP surface (ticket #463) and Zed MCP Apps is the gated ticket #473
 evaluation. A key that already holds a different entry is a conflict, reported
