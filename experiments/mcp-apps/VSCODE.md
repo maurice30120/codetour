@@ -61,6 +61,14 @@ For testing, launch VS Code with a **Copilot** agent session that has the
 `show_codetour` tool. The resource `ui://codetour/reader` should appear
 inline in the Copilot conversation.
 
+> **Ticket #460 changed the opening flow.** `show_codetour` is now app-only
+> (`visibility: ["app"]`) with `global` and `thread` Entrypoints, so a model
+> no longer sees or calls it by default: the reader opens on a user action
+> from the Host's own UI. Whether VS Code surfaces those Entrypoints (and the
+> spec's opt-in experimental fallback that exposes only `show_codetour` to the
+> model) is validated in ticket #463; the model-invoked flow described above
+> applies only to that explicit opt-in, not to the default configuration.
+
 Expected evidence:
 - Tool metadata has `_meta.ui.resourceUri`.
 - One real Tour is displayed in a sandboxed UI with at least two Steps.

@@ -249,7 +249,17 @@ export function createCodeTourAppServer() {
     description: "Open the guided CodeTour reader for this workspace.",
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true },
-    _meta: { ui: { resourceUri: RESOURCE_URI } }
+    _meta: {
+      ui: {
+        resourceUri: RESOURCE_URI,
+        // App-only (ticket #460, spec #457 decision 2): the model neither sees
+        // nor calls the opening tool. The reader opens on an explicit user
+        // action from the Host's own UI — globally (app list) or inside a
+        // thread — with no arguments; ACP never forces an opening.
+        visibility: ["app"],
+        entrypoints: [{ type: "global" }, { type: "thread" }]
+      }
+    }
   }, async () => answer(await currentReading()));
 
   registerAppTool(server, "codetour_step", {
