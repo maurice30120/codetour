@@ -733,6 +733,37 @@ relays no MCP server configuration to the answering agent (the reader server
 knows none of its Host's), so #461's graphical-reader exclusion holds by
 construction there. Linux/Windows: NOT RUN locally (CI matrix).
 
+### Merger integration verification (2026-12-28, final integration tree)
+
+Merge `1a7cded` integrated `d80ba1a` into `0d3feee` with `--no-ff`. The only
+conflict was this README; the resolution keeps both this #465 record and #473's
+evaluated NO-GO below. Follow-up `7b1ade9` fixed a merger-review edge case:
+losing the selected Tour now binds the shared engine to no Step and releases
+its ACP Session, and `codetour_ask` / `codetour_stop` observe selection changes
+made through the shared manager before acting. Three real-agent regressions
+were red before those fixes and green afterwards; the suite also now proves
+that the bounded probe exits and only one agent process remains active.
+
+Final checks on that tree, with Node 24.18.0 / npm 12.0.1:
+
+- Root build and test typecheck passed. Full compiled suite: **864 tests, 854
+  pass, 0 fail, 10 pre-existing skips**. Focused host-launch, ACP/MCP
+  isolation, shipped-stdio and conversation suites: **47/47**. Root scripts:
+  **124/124**. Package suites: workspace-identity **2/2**, description-renderer
+  **87/87**, tour-generation **82/82**, agent-management **101/101**.
+- Standalone archive: **12/12**, including the exact six-tool launched
+  catalogue. `check:fast`: **20/20**.
+- Experiment typecheck passed; HTTP + stdio contract **32/32**, including the
+  spawned-server real-Agent-Controller/fake-ACP A, follow-up A, B, return A
+  E2E; session **2/2**; UI **5/5**; clean-install **1/1**. Catalogue, opt-in
+  and sentinel assertions explicitly include `codetour_ask`, `codetour_stop`
+  and `codetour_close` as app-only tools.
+
+No real Host run, push, GitHub mutation or real host-settings change was
+performed. Live VS Code Stable/Insiders + Copilot and other real-Host painting
+remain manual gates; Linux/Windows were not run locally. The pre-existing VSIX
+nested-`node_modules` file-budget item remains a final-review item.
+
 ## Next gate: Zed — EVALUATED, verdict NO-GO (ticket #473, 2026-12-28)
 
 Ticket #473 evaluated hosting this bundle in Zed and recorded a motivated
