@@ -15,9 +15,10 @@ statement, and never lets one impersonate another:
 This section records the editor-adapter follow-up; the ticket #463 sections below remain historical evidence, not a claim that the new click was run in a real Host.
 
 - **Confirmed Host mismatch:** VS Code Insiders 1.152.0 rejects `ui/open-link` for every non-http(s) scheme, including the existing `file://…#L…` Target URL. Changing the fragment or using a private `vscode:` URI does not pass that gate.
-- **Confirmed CLI route:** direct `code-insiders --goto /Users/dhuyet/Documents/POC/CodeTOUR+Economiser/spec-457-notes/vscode-fixture/src/second.ts:2` exited 0 and opened `second.ts` with the cursor at **Ln 2, Col 1** (evidence: `spec-457-notes/revision/vscode-goto-probe.png`).
+- **Confirmed CLI route:** direct `code-insiders --goto <abs>/src/second.ts:2` on a real fixture workspace exited 0 and opened `second.ts` with the cursor at **Ln 2, Col 1** (real-host probe, parent session).
 - **Implemented and automatically tested:** a declared per-surface Editor Adapter now opens the current validated target and both diff sides through an app-only server action. The real View buttons, official-client server seam, spawned stdio transport and packaged archive are tested with fake CLIs; no test launches the user's editor.
-- **Still a manual gate:** clicking the new buttons in a real VS Code Copilot session, confirming the receiving window and visible cursor/diff, and checking a supported https link in the external browser. A CLI exit 0 alone is not represented as that GUI evidence.
+- **Live status (cumulative project evidence, parent session through merge `5ed664c`):** after the merge, a fixture update and a host restart, the user confirmed **« Ouverture réussie »** for Next followed by **Open in editor** in the real inline Copilot view — the current-target per-surface adapter is real-host verified. That session opened the reader through the experimental opt-in below (Entrypoints are absent from this build), so the opening was model-mediated, not model-free.
+- **Still manual gates:** diff-side opening and supported https external opening with an adapter declared, and the receiving-window/visible-cursor confirmation for the remaining button paths. A CLI exit 0 alone is not represented as GUI evidence.
 
 ### Declare the VS Code adapter explicitly
 
@@ -140,13 +141,39 @@ Grepping the installed, minified build artifacts on 2026-12-28:
 | Versions | basic-host 2.2.0, ext-apps @ `28501ce` — **verified** (#460) | Host absent — **not run** | 1.152.0-insider + Copilot Chat 0.80.2026121808 — **verified** (detected) |
 | Transport | Streamable HTTP — **verified** (#460) | stdio contract **verified automated** (not a host run) | stdio contract **verified automated** (not a host run) |
 | Permissions accepted/refused | no permission system observed | **not run** | **not run** (unverified, not absent) |
-| Entrypoints (global/thread) | **verified** as user actions (#460) | **unverified** (host absent) | **absent** (docs + static inspection); live confirmation not run |
+| Entrypoints (global/thread) | **verified** as user actions (#460) | **unverified** (host absent) | **absent** in this build (docs + static inspection; live-confirmed by the parent session, which used the opt-in fallback below) |
 | App-only tools hidden from model | **verified** (#460: model tool list empty) | **unverified** | **static evidence only** (visibility normalization present); live confirmation not run |
 | Model-free opening | **verified** (#460) | **unverified** | **absent** via Entrypoints; experimental fallback below |
 | Restoration (close/reopen) | **verified** (#460) | **unverified** | automated stdio contract only; live not run |
-| Inline / panel display | inline **verified** (#460) | **unverified** | docs: inline only, panel **absent per docs**; live not run |
-| Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract only; live not run |
-| Editor navigation | #468 Host link preserved; ADR 0056 adapter covered by automated fake-CLI contracts; basic-host not re-measured | **unverified** | direct `code-insiders --goto` **verified**; new button click in Copilot **not run** |
+| Inline / panel display | inline **verified** (#460) | **unverified** | inline render **verified live** (parent session: the MCP App rendered inline in Copilot Chat); panel **absent per docs** |
+| Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract + live Next/Previous **verified** (parent session) |
+| Editor navigation | #468 Host link preserved; ADR 0056 adapter covered by automated fake-CLI contracts; basic-host not re-measured | **unverified** | direct `code-insiders --goto` **verified**; Next → Open in editor **user-confirmed live** through merge `5ed664c` (parent session, opt-in configuration); diff-side and https opening **not run** |
+
+Cells marked « parent session » are **cumulative project evidence** from the
+real Insiders 1.152.0 + Copilot Chat 0.80.2026121808 session on this bundle
+through merge `5ed664c` — not re-run by ticket #470, whose own evidence is the
+automated suites plus a live basic-host run (see the #470 record in
+[README.md](README.md)).
+
+> **Ticket #470 (2026-12-28) extended this matrix to full reader functional
+> parity** — navigation, restoration, Markdown, images, Mermaid, code, diffs,
+> editor opening, conversations and review — with the exact automated evidence
+> per host run by that ticket plus a live basic-host run on the current
+> bundle. See the « Ticket #470 verification record — functional parity matrix
+> and host limits » section in [README.md](README.md), which distinguishes
+> what #470 itself ran from the cumulative parent-session evidence cited
+> above. **User decision, stated inline: real Insiders stands in for the
+> Stable target this pass — VS Code Stable was not separately executed, is not
+> installed, and no distinct Stable pass is claimed; this is not a blocker.**
+> The open live gates in real Insiders + Copilot (agent picker, failed-answer
+> handling, diff-side/https opening, explicit question and return, review
+> creation and analysis, close/reopen, interruption, two-workspace isolation,
+> live image/Mermaid/diff painting) remain manual gates for the parent. The
+> trusted agent-catalogue PATH recording fix merged into the integration
+> branch at `4c5aa89` (the registration now records the approving shell's
+> PATH, see above); its live gate in a GUI-launched host is not claimed
+> complete here, and the recursive Copilot-side `.mcp.json` discovery remains
+> on a separate active branch.
 
 ## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
 
