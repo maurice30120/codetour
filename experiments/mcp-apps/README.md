@@ -626,7 +626,7 @@ on the shipped CLI bundle (see the #462 record below).
 
 ## Ticket #462 verification record (2026-12-28, macOS arm64, Node 24.18.0 / npm 12.0.1)
 
-Revised scope (per `spec-457-notes/revision/issue-462.md`): reuse the #460/#461
+Revised scope (per the revised ticket #462 text): reuse the #460/#461
 reading paths and controls; open a real Tour, change Step and return with no
 model connected; with the existing traces, verify the next explicit question
 carries no automatically attached navigation data; record the observation
@@ -903,25 +903,39 @@ remain final-review items.
 App bundle against the expected behaviors of the removed Web reader (ADR 0044,
 kept as history), and document the per-host limits. No Web reader was
 restored; no benchmark or telemetry was added. Base: integration tip
-`5ed664c`, all suites run **unmodified**. Evidence classes: **A** = automated
-protocol/wire evidence (official MCP client over the host's transport, the
-real Agent Controller with the deterministic fake ACP agent, the compiled
-suites) run by this ticket; **M** = manual real-host evidence (a live
-basic-host run performed by this ticket, below); **—** = not run.
+`5ed664c`, all suites run **unmodified**.
+
+**Evidence classes — who ran what.** **A** = automated protocol/wire evidence
+run by this ticket (official MCP client over the host's transport, the real
+Agent Controller with the deterministic fake ACP agent, the compiled suites).
+**M** = manual real-host evidence run by this ticket (a live basic-host run,
+detailed below). **P** = cumulative project evidence from the parent's real
+VS Code Insiders + Copilot Chat session on this same bundle through merge
+`5ed664c` — **not re-run by this ticket** and cited here so the matrix
+reflects the project's total evidence, not only this ticket's. **—** = not
+run by anyone.
 
 ### Parity matrix (ticket #470 AC1)
 
 | Capability — expected behavior of the removed reader | basic-host (Streamable HTTP) | VS Code Stable (stdio) | VS Code Insiders (stdio) |
 |---|---|---|---|
-| **Navigation** — Previous/Next/direct selection, position N/M, Tour and Step switch, model-free | **A+M** — contract navigation test; live: Next 1/4→2/4, Previous, Tour switch, selectors, position updates; no agent journal until the first question | **—** not separately executed (user decision `spec-457-notes/revision/user-decisions.md`: real Insiders suffices for the Stable target this pass; Stable not installed; no distinct Stable pass claimed) | **A** — stdio contract navigation test (the transport VS Code uses, same bundle); live painting not run by this ticket |
-| **Restoration** — close/reopen restores the still-valid selection of the same session; an opening without identity starts isolated (#464) | **A+M** — contract: reopen with the session identity restores the selection, a refused step leaves it intact; live: close sent the teardown and released both agent processes; thread-Entrypoint reopen called `show_codetour` with `{}` and started a **new isolated session** (basic-host does not replay the opaque sessionId — host limit, #464 design, not a regression) | **—** (same decision as above) | **A** — stdio contract restores the selection on reopen; live not run by this ticket |
-| **Markdown** — headings, lists, links, code blocks through the shared ADR 0007 pipeline, sanitized under CSP | **A+M** — contract rich-Markdown and hostile-markup/CSP tests; live: h1, link, list and code block rendered in the sandbox | **—** | **A** — same bundle served over stdio; live painting not run by this ticket |
-| **Images** — embedded images inlined as `data:` URIs; an unavailable image leaves text and navigation usable | **A+M** — contract image and unavailable-image tests; live: `img "Architecture"` rendered | **—** | **A** — same bundle; live not run |
-| **Mermaid** — existing fences drawn as sanitized SVG with zoom/pan/reset; invalid fence diagnostic; hostile fence sandboxed; zero LLM call | **A+M** — contract Mermaid tests (display, controls, invalid syntax, malicious fence) + diagram view-state unit tests; live: captioned figure with Zoom in/out/Reset clicked without error | **—** | **A** — same bundle; live not run |
-| **Code** — target, Tour Anchor, Code Provenance, numbered window; invalid anchor and unavailable code keep the description visible | **A+M** — contract #468 file-step tests; live: `src/first.ts:1`, provenance « Local changes », numbered window, Open-in-editor button | **—** | **A** — same bundle + stdio editor-adapter contract; live not run by this ticket |
-| **Diffs** — Changes Tour diffs and Step Diff Links from the persisted snapshots despite local modifications; never substituted (ADR 0018/0043) | **A+M** — contract Changes Tour tests (modified/created/deleted/renamed, inaccessible commit); live: the complete unified diff of the snapshots rendered, **not** the deliberately wrong worktree content; created side named; provenance « Comparison 0b8089d → 15fc0bc » | **—** | **A** — same bundle; live not run |
-| **Conversations** — first message carries the Step Context (description, code/diff, provenance, completed history) with the question last; follow-ups send only the question; return finds the Step's exchanges; stop/error/late responses excluded; one technical session per reader; two workspaces isolated | **A+M** — wire tests (real Agent Controller + fake ACP agent) and the spawned-server E2E; live: question and answer painted; the journal shows the Step Context **identical to the displayed version** (same provenance, same code window) then the question last, `mcpServers: []` (the reader server is not relayed), the later analysis demand alone on the same session, and both agent processes released on close | **—** | **A** — the same wire suites run against the production server (transport-independent) plus the stdio contract; a live Copilot session was not run by this ticket |
-| **Review** — comments retained per workspace and Step across reopen; reading/writing starts no agent; only the explicit analysis sends the selected comments with the Step Context; failed/interrupted analyses preserve them | **A+M** — Core retention tests, wire tests and the spawned-server E2E; live: annotate started no agent (journal unchanged), the comment listed with its target `src/first.ts:1`, the analysis painted in the Step's conversation with a demand-only prompt, and the comment still listed in a **new** session after close (retention survives; the new session's conversation is correctly empty) | **—** | **A** — the same suites; live not run |
+| **Navigation** — Previous/Next/direct selection, position N/M, Tour and Step switch, model-free | **A+M** — contract navigation test; live: Next 1/4→2/4, Previous, Tour switch, selectors, position updates; no agent journal until the first question | **—** not separately executed this pass (user decision, stated inline below: real Insiders stands in for the Stable target; no distinct Stable pass claimed) | **A+P** — stdio contract navigation test (this ticket); live inline Next/Previous worked in the real Copilot view (parent, **P**) |
+| **Restoration** — close/reopen restores the still-valid selection of the same session; an opening without identity starts isolated (#464) | **A+M** — contract: reopen with the session identity restores the selection, a refused step leaves it intact; live: close sent the teardown and released both agent processes; thread-Entrypoint reopen called `show_codetour` with `{}` and started a **new isolated session** (basic-host does not replay the opaque sessionId — host limit, #464 design, not a regression) | **—** (same decision as above) | **A** — stdio contract restores the selection on reopen (this ticket); live close/reopen in Copilot remains open (**P** gap) |
+| **Markdown** — headings, lists, links, code blocks through the shared ADR 0007 pipeline, sanitized under CSP | **A+M** — contract rich-Markdown and hostile-markup/CSP tests; live: h1, link, list and code block rendered in the sandbox | **—** | **A+P** — same bundle over stdio (this ticket); the real inline render showed the rich description (parent, **P**) |
+| **Images** — embedded images inlined as `data:` URIs; an unavailable image leaves text and navigation usable | **A+M** — contract image and unavailable-image tests; live: `img "Architecture"` rendered | **—** | **A** — same bundle (this ticket); live image painting in Copilot not explicitly recorded (**P** gap) |
+| **Mermaid** — existing fences drawn as sanitized SVG with zoom/pan/reset; invalid fence diagnostic; hostile fence sandboxed; zero LLM call | **A+M** — contract Mermaid tests (display, controls, invalid syntax, malicious fence) + diagram view-state unit tests; live: captioned figure with Zoom in/out/Reset clicked without error | **—** | **A** — same bundle (this ticket); live diagram painting in Copilot not explicitly recorded (**P** gap) |
+| **Code** — target, Tour Anchor, Code Provenance, numbered window; invalid anchor and unavailable code keep the description visible | **A+M** — contract #468 file-step tests; live: `src/first.ts:1`, provenance « Local changes », numbered window, Open-in-editor button | **—** | **A+P** — same bundle + stdio adapter contract (this ticket); the real inline render showed target `src/first.ts:1`, « Local changes » provenance and the code preview (parent, **P**) |
+| **Diffs** — Changes Tour diffs and Step Diff Links from the persisted snapshots despite local modifications; never substituted (ADR 0018/0043) | **A+M** — contract Changes Tour tests (modified/created/deleted/renamed, inaccessible commit); live: the complete unified diff of the snapshots rendered, **not** the deliberately wrong worktree content; created side named; provenance « Comparison 0b8089d → 15fc0bc » | **—** | **A** — same bundle (this ticket); live diff painting and diff-side opening in Copilot remain open (**P** gap) |
+| **Editor opening** — open the target or diff side through the declared per-surface adapter when available, else state the limit (ADR 0056) | **A** — contract: Host file URL with the limit stated for non-openable targets; adapter path pinned by the automated fake-CLI contracts; live click not exercised (**M** gap) | **—** | **A+P** — stdio adapter contract (this ticket); real-host verified by the parent (**P**): `code-insiders --goto …/src/second.ts:2` exited 0 showing Ln 2 Col 1, and the user confirmed Next → Open in editor through merge `5ed664c` with the declared adapter |
+| **Conversations** — first message carries the Step Context (description, code/diff, provenance, completed history) with the question last; follow-ups send only the question; return finds the Step's exchanges; stop/error/late responses excluded; one technical session per reader; two workspaces isolated | **A+M** — wire tests (real Agent Controller + fake ACP agent) and the spawned-server E2E; live: question and answer painted; the journal shows the Step Context **identical to the displayed version** (same provenance, same code window) then the question last, `mcpServers: []` (the reader server is not relayed), the later analysis demand alone on the same session, and both agent processes released on close | **—** | **A+P** — the same wire suites run against the production server, transport-independent (this ticket); the real inline render showed the Conversation section with Ask/Stop painted (parent, **P**); a live Copilot question, return and conversation restoration remain open (**P** gap) |
+| **Review** — comments retained per workspace and Step across reopen; reading/writing starts no agent; only the explicit analysis sends the selected comments with the Step Context; failed/interrupted analyses preserve them | **A+M** — Core retention tests, wire tests and the spawned-server E2E; live: annotate started no agent (journal unchanged), the comment listed with its target `src/first.ts:1`, the analysis painted in the Step's conversation with a demand-only prompt, and the comment still listed in a **new** session after close (retention survives; the new session's conversation is correctly empty) | **—** | **A+P** — the same suites (this ticket); the real inline render showed the Review section with Annotate/Analyze selected painted (parent, **P**); live comment creation and explicit analysis in Copilot remain open (**P** gap) |
+
+**Opening-mode caveat for the VS Code columns.** Entrypoints are absent from
+the installed Insiders build, so the parent's live Insiders session opened
+the reader through the documented experimental opt-in
+(`CODETOUR_EXPERIMENTAL_MODEL_OPENING=1`) — a **model-mediated** opening, not
+model-free opening. Model-free opening is verified only in basic-host
+(**A+M**, this ticket); the opt-in does not validate it (spec #457 decision 4).
 
 ### Path verification (ticket #470 AC2 — Step Context version, interruption, return, isolation)
 
@@ -930,48 +944,48 @@ basic-host run performed by this ticket, below); **—** = not run.
   persisted snapshots despite local worktree modifications; an inaccessible
   commit reported unavailable, never substituted), the `stepChatSupport`
   grounding tests and the conversation wire tests (the first prompt carries
-  the displayed code window and provenance). **Observed live in basic-host**:
-  the journal's Step Context block carries the same provenance (« Local
-  changes ») and the same numbered window (`src/first.ts:1-2`) the View
-  displayed, and the rendered diff is the snapshots' bytes, not the wrong
-  worktree content.
-- **Interruption.** Pinned at the wire seam: a stop releases the process and
-  the interrupted exchange never enters the history; a Step change during an
-  answer ignores the late response (stale revision); an interrupted review
-  analysis preserves every comment. **Not exercised live** (the deterministic
-  fake agent answers instantly; the real-host Stop painting remains a manual
-  gate).
-- **Return.** Pinned at the wire seam: a Step change releases the left Step's
-  session; returning finds its exchanges and reinjects them once. Live, the
-  reopened **new** session correctly shows an empty conversation (sessions are
-  isolated by design).
-- **Two-workspace isolation.** Pinned at the wire seam: two workspaces with
-  identical Tour ids keep conversations and review comments apart, and a
+  the displayed code window and provenance). **Observed live in basic-host
+  (M)**: the journal's Step Context block carries the same provenance
+  (« Local changes ») and the same numbered window (`src/first.ts:1-2`) the
+  View displayed, and the rendered diff is the snapshots' bytes, not the
+  wrong worktree content.
+- **Interruption.** Pinned at the wire seam (**A**): a stop releases the
+  process and the interrupted exchange never enters the history; a Step
+  change during an answer ignores the late response (stale revision); an
+  interrupted review analysis preserves every comment. **Not exercised live**
+  by this ticket (the deterministic fake agent answers instantly); live Stop
+  painting in a real host remains an open gate (**M/P** gap).
+- **Return.** Pinned at the wire seam (**A**): a Step change releases the
+  left Step's session; returning finds its exchanges and reinjects them once.
+  Live, the reopened **new** basic-host session correctly shows an empty
+  conversation (sessions are isolated by design); live return-to-Step in
+  Copilot remains open (**P** gap).
+- **Two-workspace isolation.** Pinned at the wire seam (**A**): two workspaces
+  with identical Tour ids keep conversations and review comments apart, and a
   session identity held for one workspace cannot be driven from another
-  (`reading-session.test.ts`). **Not exercised live** (the manual server held
-  a single `CODETOUR_WORKSPACE`).
+  (`reading-session.test.ts`). **Not exercised live** by this ticket (the
+  manual server held a single `CODETOUR_WORKSPACE`); live two-workspace
+  isolation remains an open gate (**M/P** gap).
 
 ### Reading without an agent, then integrated questions (ticket #470 AC3)
 
-- **Model-free reading, observed live**: the agent journal did not exist
-  until the first question — opening, Next navigation, Tour switch, diagram
-  zoom and review annotation all started no probe, no agent and no process.
-  Pinned automatically by the wire tests and the contract sentinel tests.
-- **Integrated questions on the same path, observed live**: Ask painted the
-  exchange; the explicit review analysis rode the same Step conversation
-  (ADR 0049) with a demand-only later prompt (ADR 0042).
+- **Model-free reading, observed live in basic-host (M)**: the agent journal
+  did not exist until the first question — opening, Next navigation, Tour
+  switch, diagram zoom and review annotation all started no probe, no agent
+  and no process. Pinned automatically by the wire tests and the contract
+  sentinel tests (**A**).
+- **Integrated questions on the same path, observed live in basic-host (M)**:
+  Ask painted the exchange; the explicit review analysis rode the same Step
+  conversation (ADR 0049) with a demand-only later prompt (ADR 0042).
 - **Limits** are documented in this record and in [VSCODE.md](VSCODE.md).
 
-### Exact automated evidence (unmodified base `5ed664c`, all exit 0)
+### Exact automated evidence run by this ticket (unmodified base `5ed664c`, all exit 0)
 
 | Check | Result |
 |---|---|
 | Root `npm run build` | **PASS** (webpack + `build:mcp-app-ui` + resvg) |
 | Root `npx tsc -p tsconfig.test.json` | **clean** |
-| Compiled suite `node scripts/run-compiled-tests.js dist/test` | **901 tests: 891 pass, 0 fail, 10 skipped** (pre-existing terminal-conditional skips) — includes the mcpApp conversation
-  (**18**), review wire (**8**) and Core review-retention (**9**) suites —
-  **35/35** on a focused rerun — plus serve, editor-adapter/open-target and
-  stepConversations ACP suites |
+| Compiled suite `node scripts/run-compiled-tests.js dist/test` | **901 tests: 891 pass, 0 fail, 10 skipped** (pre-existing terminal-conditional skips) — includes the mcpApp conversation (**18**), review wire (**8**) and Core review-retention (**9**) suites — **35/35** on a focused rerun — plus serve, editor-adapter/open-target and stepConversations ACP suites |
 | Root script tests (11 files) | **124/124** |
 | `npm run test:standalone` | **13/13** |
 | `packages/workspace-identity` / `description-renderer` / `tour-generation` / `agent-management` | **2/2 · 87/87 · 82/82 · 107/107** |
@@ -980,7 +994,7 @@ basic-host run performed by this ticket, below); **—** = not run.
 | Experiment `npm run test:contract` (HTTP + stdio, incl. the spawned-server #465 conversation and #469 review E2E with the real Agent Controller and fake ACP agent) | **34/34** |
 | Experiment `npm run test:session` / `test:ui` / `test:clean-install` | **2/2 · 7/7 · 1/1** |
 
-### Manual basic-host run (this ticket, real host, current bundle)
+### Manual basic-host run by this ticket (M — real host, current bundle)
 
 Unmodified upstream **basic-host 2.2.0** (ext-apps @ `28501ce`, the #460
 pinned commit; prebuilt `dist`, served with bun 1.3.5, host :8080 / sandbox
@@ -1002,30 +1016,54 @@ with the Step Context asserted in the agent journal (question last,
 `mcpServers: []`); review annotate (no agent started) and analysis (demand
 only, same session); close releasing both agent processes; thread-Entrypoint
 reopen starting a new isolated session with the review comment still retained.
-The only console error was the benign `favicon.ico` 404. Full transcript in
-`spec-457-notes/implementation-470.md`.
+The only console error was the benign `favicon.ico` 404.
+
+### Cumulative project evidence cited but not re-run by this ticket (P)
+
+The parent's real **VS Code Insiders 1.152.0-insider + Copilot Chat
+0.80.2026121808** session on this same bundle (through merge `5ed664c`)
+verified live: the MCP App rendered **inline in Copilot Chat** with Tour/Step
+selectors, Previous/Next, position 1/2, title, « Local changes » provenance,
+`src/first.ts:1` target, Open in editor, rich description, code preview, the
+Conversation section with Ask/Stop and the Review section with
+Annotate/Analyze selected; **Next/Previous worked** in that view; and
+**Next → Open in editor was user-confirmed** through the declared
+`code-insiders --goto` per-surface adapter (the direct probe exited 0 showing
+`second.ts` at Ln 2 Col 1). That session used the experimental model-opening
+opt-in (see the caveat above). The parent's agent-catalogue observation with
+the host's full PATH: Copilot available/selected, Vibe/Pi/Codex available,
+Claude Code not-installed.
 
 ### Host limits and remaining manual gates (honest — N/A is not a pass)
 
-- **VS Code Stable was not separately executed** (user decision recorded in
-  `spec-457-notes/revision/user-decisions.md`: real Insiders is sufficient for
-  the Stable target this pass; Stable is not installed). No distinct Stable
-  pass is claimed; this is not a blocker for #470.
-- **VS Code Insiders + Copilot live session: not run by this ticket.** The
-  Insiders column above is automated stdio-contract evidence on the same
-  bundle plus the parent's earlier real-Insiders checks (render, Next/Previous,
-  user-confirmed Next → Open in editor with the declared adapter, per
-  `spec-457-notes/status.md`). Live painting of Markdown/images/Mermaid/code/
-  diffs/conversations/review, permissions accepted/refused, interruption and
-  late responses, two-workspace isolation, the agent picker and diff-side
-  opening in a real Copilot session remain **manual gates for the parent**.
-- **basic-host limits observed live**: the host does not replay the opaque
+- **VS Code Stable was not separately executed this pass.** User decision,
+  stated inline: **real Insiders stands in for the Stable target this pass;
+  Stable is not installed and no distinct Stable pass is claimed.** This is
+  not a blocker for #470.
+- **Open live gates in real VS Code Insiders + Copilot** (from the parent's
+  still-to-verify list, not claimed complete here): real inline agent picker
+  and selection of a non-Copilot profile with old-process release; failed or
+  incomplete answers visibly failing and staying out of later history;
+  diff-side opening and HTTPS external opening with an adapter declared;
+  explicit question, return to the Step and conversation restoration; review
+  comment creation and explicit analysis; close/reopen, interruption and late
+  responses; session and two-workspace isolation; live painting of images,
+  Mermaid and diffs in Copilot.
+- **Tracked on separate active branches, live gates not claimed complete
+  here**: the trusted agent-catalogue PATH propagation fix (the minimal-GUI-
+  PATH reproduction reports all profiles not-installed while the full-PATH
+  host catalogue lists them available — a launch-environment bug, not
+  evidence the catalogue is broken) and the recursive Copilot-side `.mcp.json`
+  discovery (observed once spawning a child `codetourApp` outside the ACP
+  relay guard; must be fixed or explicitly documented before isolation is
+  called complete).
+- **basic-host limits observed live (M)**: the host does not replay the opaque
   sessionId in the Entrypoint tool input, so an Entrypoint reopen starts a new
-  isolated session (same-identity restoration is pinned at the protocol seam);
-  the basic-host has no model, so « no LLM call » there means no model exists
-  in the host, not a metered zero; Stop painting, two-workspace isolation, the
-  agent picker and Open-in-editor clicks were not exercised live (pinned at
-  the wire seam / by the parent's Insiders checks).
+  isolated session (same-identity restoration is pinned at the protocol seam,
+  **A**); the basic-host has no model, so « no LLM call » there means no model
+  exists in the host, not a metered zero; Stop painting, two-workspace
+  isolation, the agent picker and Open-in-editor clicks were not exercised
+  live by this ticket (pinned at the wire seam, **A**).
 - **Linux/Windows**: not run locally (CI matrix).
 - **Verification-environment hazard (not a product regression)**: a fresh
   `npm install` inside `packages/agent-management` (which has no lockfile)
@@ -1033,15 +1071,13 @@ The only console error was the benign `favicon.ico` 404. Full transcript in
   the dual SDK copies break type identity (`TS18046 'initialized' is of type
   'unknown'` in `src/agent/piAgentSmoke.test.ts`) and fail the root build.
   The integration worktree carries no nested `node_modules` there; removing
-  mine restored a clean build. This is the known « lockfile dual-type risk »
+  mine restored a clean build. This is the known lockfile dual-type risk
   final-review item, reproduced and characterized — no source change made.
 - **Blocking regressions reproduced on the unmodified base: none.** Every
   suite above passed unmodified; the only failure encountered was the
   environment hazard above, fixed in the local install only.
 - Pre-existing final-review items unchanged: VSIX nested-`node_modules`
-  file budget, terminalComposition flake watch item, recursive agent-side MCP
-  discovery (must be fixed or explicitly documented before isolation is
-  called complete).
+  file budget, terminalComposition flake watch item.
 
 No push, no PR, no tracker mutation, no real host-settings change; the main
 checkout and the shared basic-host checkout were left untouched (Playwright
