@@ -35,8 +35,15 @@ import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
 import { messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
+import {
+  ReadingSessionManager,
+  UnknownStepError,
+  UnknownTourError,
+  type ReadingSelection,
+  type ReadingSession
+} from "../readingSession";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
-import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
+import { repositoryRoot } from "../workspaceTours";
 import { emitBlock, emptyWorkspaceBlock, stepBlockWithDiffLink } from "./block";
 import { emitFollowLocation, followLocationOf } from "./follow";
 import {
@@ -44,10 +51,7 @@ import {
   STEP_CONFIG_ID,
   TOUR_CONFIG_ID,
   sessionConfigOptions,
-  tourSession,
-  type StepVisit,
-  type TourSelection,
-  type TourSession
+  type StepVisit
 } from "./session";
 import { emitReadingTitle, readingTitle } from "./title";
 
@@ -161,6 +165,13 @@ export interface CodeTourAcpAgentOptions {
    * and answers nothing: a CodeTour that converses is ticket #434's.
    */
   readonly conversation?: StepConversation;
+  /**
+   * The authoritative reading-session manager (ticket #464): the façade holds
+   * no selection state of its own. Absent, the agent composes its own manager
+   * over the shared discovery; a Host that shares one manager across
+   * interfaces injects it here.
+   */
+  readonly readingSessions?: ReadingSessionManager;
 }
 
 /**
@@ -168,12 +179,14 @@ export interface CodeTourAcpAgentOptions {
  *
  * A session is created once and then keeps its Tour and Step across the whole
  * conversation: the Host changes them through `session/set_config_option`, not
- * by opening another session.
+ * by opening another session. Every session is held by the reading-session
+ * manager under the ACP session identity, so the selection a Host drives on
+ * the wire is the one selection the shared authority holds (ticket #464).
  */
 export function createCodeTourAcpAgent(
   options: CodeTourAcpAgentOptions = {}
 ): acp.AgentApp {
-  const sessions = new Map<acp.SessionId, TourSession>();
+  const readingSessions = options.readingSessions ?? new ReadingSessionManager();
   const queueBlock = blockQueue();
   /** The sessions whose answer the Host has asked to stop, and not yet seen stopped. */
   const stopping = new Set<acp.SessionId>();
@@ -201,8 +214,11 @@ export function createCodeTourAcpAgent(
       // A reading starts by removing what a process that ended without closing
       // left under this workspace's Git directory (ADR 0048).
       purgeSnapshotsQuietly(workspace);
-      const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
-      sessions.set(session.id, session);
+      // The Host Session is held by the shared reading-session manager under
+      // the ACP session identity (ticket #464): the façade keeps no selection
+      // state of its own, and the identity is associated explicitly — never
+      // inferred from the thread the Host opened.
+      const session = await readingSessions.associate({ workspace, sessionId: randomUUID() });
       const configOptions = sessionConfigOptions(session);
       if (!configOptions) {
         // Nothing to select is nothing to announce: a select without a
@@ -233,59 +249,65 @@ export function createCodeTourAcpAgent(
       }
       return { sessionId: session.id, configOptions };
     })
-    .onRequest(acp.methods.agent.session.setConfigOption, context => {
-      const session = sessions.get(context.params.sessionId);
-      if (!session) {
+    .onRequest(acp.methods.agent.session.setConfigOption, async context => {
+      const before = readingSessions.current(context.params.sessionId);
+      if (!before) {
         throw acp.RequestError.invalidParams(
           undefined,
           "The session is no longer open: start a new one."
         );
       }
-      const before = session.selection;
-      const configOptions = applySelection(session, context.params.configId, context.params.value);
-      const after = session.selection;
+      const after = await applySelection(
+        readingSessions,
+        before,
+        context.params.configId,
+        context.params.value
+      );
       // A change of Step is content the panel shows without asking for it: no
       // prompt, no slash command and no model, so the block is written as soon
       // as the change is confirmed. The selection answered here is the one the
       // block describes, even if the reader moves again before it is written.
-      if (after && isStepChange(before, after)) {
-        // Invalidate the selection identity every in-flight prompt captured,
-        // before the conversation releases the Step left behind: from here on,
-        // whatever that prompt settles belongs to a selection the reader has
-        // left, and the façade will ignore it (spec #446).
-        session.selectionVersion += 1;
+      // The manager's revision is the change's identity: a bump means the
+      // selection actually moved, and re-selecting the same Step bumps nothing
+      // (ADR 0049).
+      if (after.selection && after.revision !== before.revision) {
+        const selection = after.selection;
         // The Step the reader left keeps its exchanges but not its agent: the
         // conversation is told where the reading moved before its block is
         // written, so a Step already answered is released at once (ADR 0042).
         options.conversation?.select?.({
-          hostSession: session.id,
-          workspace: session.workspace,
-          tour: after.tour,
-          stepIndex: after.stepIndex
+          hostSession: after.id,
+          workspace: after.workspace,
+          tour: selection.tour,
+          stepIndex: selection.stepIndex
         });
         // What the return finds, read here and not when the write runs: a block
         // queued behind the previous one must describe the selection that
         // confirmed it, even if the reader asks something before it arrives.
-        const visit = visitOf(options.conversation, session, after);
-        void queueBlock(session.id, () =>
-          emitStepChange(context.client, session.id, session.workspace, after, visit)
+        const visit = visitOf(options.conversation, after, selection);
+        void queueBlock(after.id, () =>
+          emitStepChange(context.client, after.id, after.workspace, selection, visit)
         );
+      }
+      const configOptions = sessionConfigOptions(after);
+      if (!configOptions) {
+        throw acp.RequestError.invalidParams(undefined, "This session has no Tour to select.");
       }
       return { configOptions };
     })
     .onRequest(acp.methods.agent.session.close, context => {
-      const session = sessions.get(context.params.sessionId);
+      const session = readingSessions.current(context.params.sessionId);
       // The Tour is closed: the two sides of every comparison it materialised
       // are its residue, and they go with it (ADR 0048). A Session the Host
       // closes twice, or never opened here, is not an error.
       if (session) {
         purgeSnapshotsQuietly(session.workspace);
-        sessions.delete(session.id);
+        readingSessions.close(session.id);
       }
       return {};
     })
     .onRequest(acp.methods.agent.session.prompt, async context => {
-      const session = sessions.get(context.params.sessionId);
+      const session = readingSessions.current(context.params.sessionId);
       if (!session) {
         throw acp.RequestError.invalidParams(
           undefined,
@@ -304,9 +326,10 @@ export function createCodeTourAcpAgent(
       // served: this turn is a new one.
       stopping.delete(session.id);
       // The selection identity this prompt captures: a change of Tour or Step
-      // bumps it before the Step left behind is released, so whatever settles
-      // afterwards is ignored and this turn answers cancelled (spec #446).
-      const identity = session.selectionVersion;
+      // bumps the manager's revision before the Step left behind is released,
+      // so whatever settles afterwards is ignored and this turn answers
+      // cancelled (spec #446, ADR 0049).
+      const identity = session.revision;
       // The question goes to the engine that answers it for the other Hosts,
       // and its answer is shown through the one route a block takes. Grounding
       // the question, keeping a Step's exchanges and cancelling one of them are
@@ -322,7 +345,7 @@ export function createCodeTourAcpAgent(
         });
       } catch (error) {
         // A late failure of the Step left behind is ignored like its result.
-        if (session.selectionVersion !== identity) {
+        if (readingSessions.current(session.id)?.revision !== identity) {
           return { stopReason: "cancelled" } as acp.PromptResponse;
         }
         throw error;
@@ -332,7 +355,7 @@ export function createCodeTourAcpAgent(
         // not shown as if it were the answer to the question.
         return { stopReason: "cancelled" } as acp.PromptResponse;
       }
-      if (session.selectionVersion !== identity) {
+      if (readingSessions.current(session.id)?.revision !== identity) {
         // The reader moved to another Tour or Step while this prompt was in
         // flight: the answer belongs to the selection they left, so it is
         // neither written behind the new Step's block nor reported as a
@@ -349,7 +372,7 @@ export function createCodeTourAcpAgent(
       // forwarded to the Conversation of the Step the session is reading and to
       // nothing else. The Tour and the Step keep their selection, and the Host
       // Session stays open (ADR 0042).
-      const session = sessions.get(context.params.sessionId);
+      const session = readingSessions.current(context.params.sessionId);
       const selection = session?.selection;
       if (!session || !selection) {
         return;
@@ -389,17 +412,6 @@ function questionOf(prompt: acp.ContentBlock[]): string {
 }
 
 /**
- * Whether an answered selection moved the reader to another Step.
- *
- * Another Tour opens on its first Step, so a change that resets the position is
- * a change of Step even when the position itself is unchanged. Selecting what
- * is already selected moves nobody, and writes nothing.
- */
-function isStepChange(before: TourSelection | undefined, after: TourSelection): boolean {
-  return !before || before.tour.id !== after.tour.id || before.stepIndex !== after.stepIndex;
-}
-
-/**
  * What a return to the Step the session just moved to would find.
  *
  * The conversation engine owns the exchanges, so it owns this answer too: the
@@ -409,8 +421,8 @@ function isStepChange(before: TourSelection | undefined, after: TourSelection): 
  */
 function visitOf(
   conversation: StepConversation | undefined,
-  session: TourSession,
-  selection: TourSelection
+  session: ReadingSession,
+  selection: ReadingSelection
 ): StepVisit {
   return (
     conversation?.status?.({
@@ -437,7 +449,7 @@ async function emitStepBlock(
   client: acp.AgentContext,
   sessionId: acp.SessionId,
   workspace: string,
-  selection: TourSelection,
+  selection: ReadingSelection,
   visit: StepVisit
 ): Promise<void> {
   try {
@@ -473,7 +485,7 @@ async function emitStepChange(
   client: acp.AgentContext,
   sessionId: acp.SessionId,
   workspace: string,
-  selection: TourSelection,
+  selection: ReadingSelection,
   visit: StepVisit
 ): Promise<void> {
   await emitStepBlock(client, sessionId, workspace, selection, visit);
@@ -513,49 +525,59 @@ function blockQueue(): (sessionId: acp.SessionId, write: () => Promise<void>) =>
 }
 
 /**
- * Applies one selected value and answers with the complete option set the Host
- * must now show — the protocol's one atomic way of refreshing a dependent list.
+ * Applies one selected value through the shared reading-session manager and
+ * answers with the complete option set the Host must now show — the
+ * protocol's one atomic way of refreshing a dependent list. The manager
+ * validates the selection against the Tours discovery lists now; a refused
+ * selection changes nothing.
  */
-function applySelection(
-  session: TourSession,
+async function applySelection(
+  readingSessions: ReadingSessionManager,
+  before: ReadingSession,
   configId: acp.SessionConfigId,
   value: acp.SessionConfigValueId | boolean
-): acp.SessionConfigOption[] {
+): Promise<ReadingSession> {
   if (typeof value !== "string") {
     throw acp.RequestError.invalidParams(
       undefined,
       "This option is a select: it takes the name of one of its choices."
     );
   }
+  let tourId: string;
+  let stepIndex: number;
   if (configId === TOUR_CONFIG_ID) {
-    const tour = session.tours.find(candidate => candidate.id === value);
-    if (!tour) {
-      throw acp.RequestError.invalidParams(undefined, "That Tour is not in this workspace.");
-    }
+    tourId = value;
     // Another Tour is another tour of the code: it opens on its first Step,
     // never on a position carried over from the previous one.
-    session.selection = { tour, stepIndex: 0 };
+    stepIndex = 0;
   } else if (configId === STEP_CONFIG_ID) {
-    const selection = session.selection;
-    const stepIndex = Number(value);
-    if (
-      !selection ||
-      !Number.isInteger(stepIndex) ||
-      stepIndex < 0 ||
-      stepIndex >= selection.tour.steps.length
-    ) {
+    const selection = before.selection;
+    const index = Number(value);
+    if (!selection || !Number.isInteger(index) || index < 0) {
       throw acp.RequestError.invalidParams(undefined, "That Step is not in this Tour.");
     }
-    session.selection = { tour: selection.tour, stepIndex };
+    tourId = selection.tour.id;
+    stepIndex = index;
   } else {
     throw acp.RequestError.invalidParams(
       undefined,
       "Unknown configuration option: " + configId + "."
     );
   }
-  const configOptions = sessionConfigOptions(session);
-  if (!configOptions) {
-    throw acp.RequestError.invalidParams(undefined, "This session has no Tour to select.");
+  try {
+    return await readingSessions.select({
+      sessionId: before.id,
+      workspace: before.workspace,
+      tourId,
+      stepIndex
+    });
+  } catch (error) {
+    if (error instanceof UnknownTourError) {
+      throw acp.RequestError.invalidParams(undefined, "That Tour is not in this workspace.");
+    }
+    if (error instanceof UnknownStepError) {
+      throw acp.RequestError.invalidParams(undefined, "That Step is not in this Tour.");
+    }
+    throw error;
   }
-  return configOptions;
 }

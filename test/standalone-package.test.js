@@ -279,6 +279,10 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     const first = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(first.isError, true);
     const id = first.structuredContent?.selectedTourId;
+    // Ticket #464 ships in the archive too: the opening issues the
+    // reading-session identity every selection presents explicitly.
+    const sessionId = first.structuredContent?.sessionId;
+    assert.equal(typeof sessionId, "string");
     assert.equal(typeof id, "string");
     assert.equal(first.structuredContent?.step?.title, "Beginning");
     // Ticket #468 ships in the archive too: the step carries the shared Step
@@ -287,7 +291,7 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     assert.equal(typeof first.structuredContent?.step?.provenance, "string");
 
     const second = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1);

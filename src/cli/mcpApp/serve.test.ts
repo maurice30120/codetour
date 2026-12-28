@@ -64,6 +64,8 @@ function envWith(workspaceRoot: string): Record<string, string> {
 
 /** The reading the tools project into structuredContent, as the UI reads it. */
 interface ReadingShape {
+  sessionId?: string;
+  revision?: number;
   selectedTourId?: string;
   selectedIndex?: number;
   step?: {
@@ -227,6 +229,8 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       const first = await client.callTool({ name: "show_codetour", arguments: {} });
       assert.notEqual(first.isError, true);
       const opened = readingOf(first);
+      const sessionId = opened.sessionId;
+      assert.equal(typeof sessionId, "string", "the opening issues the reading-session identity (ticket #464)");
       assert.equal(typeof opened.selectedTourId, "string");
       assert.equal(opened.step?.title, "Beginning");
       // Ticket #468 ships in the bundle too: the step carries the shared Step
@@ -237,7 +241,7 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
 
       const second = await client.callTool({
         name: "codetour_step",
-        arguments: { tourId: opened.selectedTourId, stepIndex: 1 }
+        arguments: { sessionId, tourId: opened.selectedTourId, stepIndex: 1 }
       });
       assert.notEqual(second.isError, true);
       const navigated = readingOf(second);
@@ -251,10 +255,10 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       // A refused Step leaves the current selection intact (ticket #459).
       const missing = await client.callTool({
         name: "codetour_step",
-        arguments: { tourId: opened.selectedTourId, stepIndex: 123 }
+        arguments: { sessionId, tourId: opened.selectedTourId, stepIndex: 123 }
       });
       assert.equal(missing.isError, true);
-      const afterMissing = readingOf(await client.callTool({ name: "show_codetour", arguments: {} }));
+      const afterMissing = readingOf(await client.callTool({ name: "show_codetour", arguments: { sessionId } }));
       assert.equal(afterMissing.selectedTourId, opened.selectedTourId);
       assert.equal(afterMissing.selectedIndex, 1);
 

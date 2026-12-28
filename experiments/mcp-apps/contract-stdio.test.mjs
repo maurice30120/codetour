@@ -122,6 +122,7 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
     const first = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(first.isError, true);
     const id = first.structuredContent?.selectedTourId;
+    const sessionId = first.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "sample.tour"));
     assert.equal(first.structuredContent?.selectedIndex, 0);
     assert.equal(first.structuredContent?.step?.title, "Beginning");
@@ -131,25 +132,26 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
 
     // Next, then Previous: quick navigation without any model involved.
     const second = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1);
     assert.equal(second.structuredContent?.step?.title, "Next");
     assert.equal(second.structuredContent?.step?.target, "src/second.ts:2");
     const previous = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 0 }
     });
     assert.notEqual(previous.isError, true);
     assert.equal(previous.structuredContent?.selectedIndex, 0);
 
-    // Direct selection, then close and reopen the view: the reading selection
-    // is restored, not reset to the first step.
+    // Direct selection, then close and reopen the view presenting the same
+    // session identity (ticket #464): the reading selection is restored, not
+    // reset to the first step.
     const direct = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(direct.isError, true);
-    const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const reopened = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
     assert.notEqual(reopened.isError, true);
     assert.equal(reopened.structuredContent?.selectedTourId, id);
     assert.equal(reopened.structuredContent?.selectedIndex, 1);
@@ -157,10 +159,10 @@ test("stdio transport navigates a real two-step Tour, restores the selection on 
 
     // A refused step leaves the current selection intact on stdio too.
     const missing = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 123 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 123 }
     });
     assert.equal(missing.isError, true);
-    const afterMissing = await client.callTool({ name: "show_codetour", arguments: {} });
+    const afterMissing = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
     assert.notEqual(afterMissing.isError, true);
     assert.equal(afterMissing.structuredContent?.selectedTourId, id);
     assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
@@ -206,11 +208,12 @@ test("the experimental opt-in exposes only show_codetour to the model on stdio (
     const opened = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(opened.isError, true);
     const id = opened.structuredContent?.selectedTourId;
+    const sessionId = opened.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "sample.tour"));
     assert.equal(opened.structuredContent?.step?.title, "Beginning");
     // App-side navigation is unchanged under the opt-in.
     const next = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(next.isError, true);
     assert.equal(next.structuredContent?.selectedIndex, 1);

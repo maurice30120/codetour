@@ -162,6 +162,10 @@ _Avoid_: Chat session, Step Chat session, ACP connection
 The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named and the Tour and Tour Step currently selected, it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042).
 _Avoid_: ACP Session, panel session, chat session
 
+**Reading Session**:
+One reader's held reading state in the shared reading-session manager (`src/cli/readingSession.ts`, spec #457 decision 5): the canonical Tour Workspace, the discovered Tours, the selected Tour and Tour Step, and a selection revision bumped by every actual change of Tour or Step. The MCP App view and the ACP façade are adapters over this one authority — a Host Session is associated with its Reading Session explicitly by identity, never inferred from a thread — so two readers never mix and a stale response cannot overwrite the latest selection.
+_Avoid_: reader state, view session, thread identity
+
 **Step Visit**:
 The reading-dependent line under a Step Block's heading: `First visit.` when no question has reached that Step in this Host Session; otherwise a `Back on this Step — …` line stating `no completed exchange`, `1 completed exchange`, or `N completed exchanges`. The count includes only exchanges the next Step Context would replay — not pending, failed or interrupted — and the line never reprints the discussion (ADR 0053).
 _Avoid_: active block, restored thread, replayed answer
