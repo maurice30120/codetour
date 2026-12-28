@@ -125,6 +125,18 @@ Grepping the installed, minified build artifacts on 2026-12-28:
 | Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract only; live not run |
 | Editor navigation | #468 Host link preserved; ADR 0056 adapter covered by automated fake-CLI contracts; basic-host not re-measured | **unverified** | direct `code-insiders --goto` **verified**; new button click in Copilot **not run** |
 
+> **Ticket #470 (2026-12-28) extended this matrix to full reader functional
+> parity** — navigation, restoration, Markdown, images, Mermaid, code, diffs,
+> conversations and review — with a live basic-host run on the current bundle
+> and the exact automated evidence per host. See the « Ticket #470 verification
+> record — functional parity matrix and host limits » section in
+> [README.md](README.md). Per the user decision recorded in
+> `spec-457-notes/revision/user-decisions.md`, **VS Code Stable was not
+> separately executed** this pass (real Insiders suffices for the Stable
+> target); no distinct Stable pass is claimed, and this is not a blocker.
+> Live VS Code Insiders + Copilot painting of the rich reader surfaces remains
+> a manual gate for the parent.
+
 ## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
 
 Because direct (Entrypoint) opening is absent from VS Code's documented
