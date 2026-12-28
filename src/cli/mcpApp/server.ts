@@ -171,6 +171,16 @@ const EXPLICIT_SESSION_REQUIRED =
   "An explicit reading session is required: open the reader with show_codetour and pass " +
   "the sessionId it returned. The server never infers a reader from the thread.";
 
+/** Refuses an action captured on a selection the reader has already left. */
+function assertDisplayedRevision(session: ReadingSession, revision: number): void {
+  if (session.revision !== revision) {
+    throw new Error(
+      "The reading moved before the request; the displayed revision is stale. " +
+      "Fetch the current reading and try again."
+    );
+  }
+}
+
 /**
  * The code section of a Step reading, decided by the one shared resolution
  * every reader uses (ADR 0043): the numbered preview around the Tour Anchor,
@@ -505,27 +515,31 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   registerAppTool(server, "codetour_ask", {
     title: "Ask about the current CodeTour step",
     description: "Ask an explicit question about the selected step in the interactive reader.",
-    inputSchema: z.object({ sessionId: z.string().optional(), question: z.string() }),
+    inputSchema: z.object({
+      sessionId: z.string().optional(),
+      revision: z.number().int().nonnegative(),
+      question: z.string()
+    }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
-  }, async ({ sessionId, question }) => {
+  }, async ({ sessionId, revision, question }) => {
     if (sessionId === undefined) {
       throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Observe a selection applied through another adapter before validating or
     // asking. In particular, losing every Tour releases the old Step even when
-    // this question is refused because no Step remains selected.
+    // this question is refused because no Step remains selected. The boundary
+    // cleanup also precedes a stale-revision refusal.
     conversation.select(session);
+    assertDisplayedRevision(session, revision);
     const selection = session.selection;
     if (!selection || !selection.tour.steps[selection.stepIndex]) {
       throw new Error("This reading session has no Tour Step selected to ask about.");
     }
-    // The selection identity this answer is captured at: a change of Tour or
-    // Step while it streams bumps the manager's revision, and the response
-    // carries the revision it was captured at, so the View ignores a late
-    // answer instead of painting it over the Step the reader moved to
-    // (ADR 0049).
-    const revision = session.revision;
+    // The displayed revision this answer was captured at travels back with
+    // the result. A change of Tour or Step while it streams bumps the manager's
+    // revision, so the View ignores a late answer instead of painting it over
+    // the Step the reader moved to (ADR 0049).
     const view = await conversation.ask(session, question);
     const latest = view.exchanges[view.exchanges.length - 1];
     return {
@@ -545,17 +559,22 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   registerAppTool(server, "codetour_stop", {
     title: "Stop the current CodeTour answer",
     description: "Stop the answer in flight on the selected step in the interactive reader.",
-    inputSchema: z.object({ sessionId: z.string().optional() }),
+    inputSchema: z.object({
+      sessionId: z.string().optional(),
+      revision: z.number().int().nonnegative()
+    }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
-  }, async ({ sessionId }) => {
+  }, async ({ sessionId, revision }) => {
     if (sessionId === undefined) {
       throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Restore can apply a selection another adapter made through the shared
     // manager. Observe that boundary before stopping the newly selected Step,
-    // so the Step left behind cannot keep its technical session alive.
+    // so the Step left behind cannot keep its technical session alive. A stop
+    // captured on an older display is then refused before it can stop B.
     conversation.select(session);
+    assertDisplayedRevision(session, revision);
     const view = conversation.stop(session);
     return {
       content: [{
@@ -570,7 +589,35 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     };
   });
 
-  // The reader's close (ticket #465): the reading session ends, its
+  // The View's teardown releases only the technical conversation. The shared
+  // ReadingSession and its selection remain held so presenting the same
+  // identity can restore the reading (US7/#464); a later question creates a
+  // fresh technical reader and agent. This is deliberately distinct from the
+  // explicit codetour_close disposal below.
+  registerAppTool(server, "codetour_release", {
+    title: "Release the CodeTour view's conversation agents",
+    description: "Release technical conversation agents while retaining the reading session and its selection for restoration.",
+    inputSchema: z.object({ sessionId: z.string().optional() }),
+    _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+  }, async ({ sessionId }) => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    // Observe a selection applied through another adapter before releasing the
+    // reader. No reader exists yet: this starts no probe, agent or process.
+    conversation.select(session);
+    await conversation.close(sessionId);
+    return {
+      content: [{
+        type: "text" as const,
+        text: "CodeTour view conversation agents were released. The reading session and its selection were retained."
+      }],
+      structuredContent: { sessionId, released: true }
+    };
+  });
+
+  // The reader's explicit close (ticket #465): the reading session ends, its
   // conversation reader and every agent process it started are released, and
   // the manager drops the session. Idempotent, like the ACP façade's
   // session/close: an identity the server does not hold is not an error.
@@ -692,17 +739,19 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     description: "Attach a review comment to the target the selected step displays, without an LLM call.",
     inputSchema: z.object({
       sessionId: z.string().optional(),
+      revision: z.number().int().nonnegative(),
       body: z.string(),
       line: z.number().int().positive().optional(),
       endLine: z.number().int().positive().optional()
     }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
-  }, async ({ sessionId, body, line, endLine }) => {
+  }, async ({ sessionId, revision, body, line, endLine }) => {
     if (sessionId === undefined) {
       throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     conversation.select(session);
+    assertDisplayedRevision(session, revision);
     // The comment attaches to the target the reading displays — the Step's
     // file, the reader's line or the resolved Tour Anchor line, and the
     // comparison a diff Step shows — retained by the Core under this
@@ -723,20 +772,20 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     description: "Send the selected review comments of the current step, with the context the reading displays, to the answering agent — only on this explicit action.",
     inputSchema: z.object({
       sessionId: z.string().optional(),
+      revision: z.number().int().nonnegative(),
       commentIds: z.array(z.string()),
       question: z.string().optional()
     }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
-  }, async ({ sessionId, commentIds, question }) => {
+  }, async ({ sessionId, revision, commentIds, question }) => {
     if (sessionId === undefined) {
       throw new Error(EXPLICIT_SESSION_REQUIRED);
     }
     const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     conversation.select(session);
-    // The selection identity this analysis is captured at, as a question is
-    // (ADR 0049): a change of Tour or Step while it streams bumps the
-    // revision, and the response carries the revision it was captured at.
-    const revision = session.revision;
+    assertDisplayedRevision(session, revision);
+    // The displayed revision this analysis was captured at travels back with
+    // the result, as it does for a question (ADR 0049).
     // The one action that sends anything to an agent: the selected comments,
     // each validated against the displayed Step, plus the Step Context the
     // shared conversation composition grounds them in (ADR 0043).

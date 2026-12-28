@@ -225,7 +225,8 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       // generation tool is served. Ticket #461 added the View's own app-only
       // data tool (codetour_reading) beside the opening and navigation tools;
       // ticket #465 added the app-only conversation tools (codetour_ask,
-      // codetour_stop, codetour_close); ticket #469 added the app-only review
+      // codetour_stop, codetour_close), and review-sync added codetour_release
+      // for technical release without ReadingSession disposal; ticket #469 added the app-only review
       // comment tools (codetour_review_comments, codetour_review_comment,
       // codetour_review_ask); the spec #457 follow-up added the app-only
       // agent picker (codetour_agent).
@@ -236,6 +237,7 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
           "codetour_ask",
           "codetour_close",
           "codetour_reading",
+          "codetour_release",
           "codetour_review_ask",
           "codetour_review_comment",
           "codetour_review_comments",
@@ -265,6 +267,7 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
         "codetour_ask",
         "codetour_stop",
         "codetour_close",
+        "codetour_release",
         "codetour_review_comments",
         "codetour_review_comment",
         "codetour_review_ask"
@@ -355,6 +358,7 @@ test("the experimental model-opening opt-in is default-off in the shipped bundle
           "codetour_ask",
           "codetour_close",
           "codetour_reading",
+          "codetour_release",
           "codetour_review_ask",
           "codetour_review_comment",
           "codetour_review_comments",

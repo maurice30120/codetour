@@ -112,8 +112,10 @@ export interface McpAppConversation {
    */
   agent(session: ReadingSession, name?: string): Promise<McpAppAgentChoice>;
   /**
-   * The reading session closed: its reader and every agent process it started
-   * are released. A session with no reader is not an error.
+   * Releases the technical reader and every agent process it started, on View
+   * teardown or explicit reading close. The server's explicit close separately
+   * disposes the ReadingSession; this method never does that. No reader is not
+   * an error.
    */
   close(sessionId: string): Promise<void>;
   /** Releases every reader: nothing outlives the server that held them. */

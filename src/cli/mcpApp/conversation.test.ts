@@ -232,16 +232,16 @@ interface McpReading {
   sessionId: string;
   tourId: string;
   /** Asks one explicit question about the selected Step, as the View's Ask action does. */
-  ask(question: string): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: AskShape }>;
+  ask(question: string, revision?: number): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: AskShape }>;
   /** Fetches the current reading, as the View's own data fetch does. */
   reading(): Promise<ReadingShape>;
   /** Navigates to a Step, as the View's selectors do. */
   selectStep(stepIndex: number): Promise<ReadingShape>;
   /** Stops the answer in flight, as the View's Stop action does. */
-  stop(): Promise<AskShape>;
+  stop(revision?: number): Promise<AskShape>;
   /** Opens the agent picker (no name) or chooses the named agent, as the View's selector does. */
   agent(name?: string): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: AgentShape }>;
-  /** Closes the reading session, as the View's teardown does. */
+  /** Explicitly disposes the reading session and its technical reader. */
   close(): Promise<{ closed?: boolean }>;
   cleanup(): Promise<void>;
 }
@@ -291,9 +291,13 @@ async function reading(
   assert.notEqual(initial.isError, true);
   const tourId = readingShapeOf(initial).selectedTourId;
   assert.ok(tourId, "the reading named its selected Tour");
+  let currentRevision = readingShapeOf(initial).revision ?? 0;
 
-  const callAsk = async (question: string) => {
-    const result = await client.callTool({ name: "codetour_ask", arguments: { sessionId, question } });
+  const callAsk = async (question: string, revision = currentRevision) => {
+    const result = await client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId, revision, question }
+    });
     return { result, shape: askShapeOf(result) };
   };
   return {
@@ -308,7 +312,9 @@ async function reading(
     reading: async () => {
       const result = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
       assert.notEqual(result.isError, true);
-      return readingShapeOf(result);
+      const reading = readingShapeOf(result);
+      currentRevision = reading.revision ?? currentRevision;
+      return reading;
     },
     selectStep: async (stepIndex: number) => {
       const result = await client.callTool({
@@ -316,10 +322,12 @@ async function reading(
         arguments: { sessionId, tourId, stepIndex }
       });
       assert.notEqual(result.isError, true);
-      return readingShapeOf(result);
+      const reading = readingShapeOf(result);
+      currentRevision = reading.revision ?? currentRevision;
+      return reading;
     },
-    stop: async () => {
-      const result = await client.callTool({ name: "codetour_stop", arguments: { sessionId } });
+    stop: async (revision = currentRevision) => {
+      const result = await client.callTool({ name: "codetour_stop", arguments: { sessionId, revision } });
       assert.notEqual(result.isError, true);
       return askShapeOf(result);
     },
@@ -358,7 +366,7 @@ test("the question tools are app-only and demand an explicit reading session (ti
   const session = await reading();
   try {
     const tools = (await session.client.listTools()).tools;
-    for (const name of ["codetour_ask", "codetour_stop", "codetour_close"]) {
+    for (const name of ["codetour_ask", "codetour_stop", "codetour_close", "codetour_release"]) {
       const tool = tools.find(candidate => candidate.name === name);
       assert.ok(tool, name + " is discovered");
       // App-only like every reading tool (#461): the model neither sees nor
@@ -367,23 +375,43 @@ test("the question tools are app-only and demand an explicit reading session (ti
       assert.deepEqual(ui.visibility, ["app"], name + " stays app-only");
       assert.equal(ui.resourceUri, "ui://codetour/reader");
       assert.equal(ui.entrypoints, undefined, name + " declares no Entrypoint");
+      if (name === "codetour_ask" || name === "codetour_stop") {
+        assert.equal(tool.inputSchema.required?.includes("revision"), true, name + " requires the displayed revision");
+      }
     }
 
     // Association is explicit (#464): no identity is never guessed.
-    const noIdentity = await session.client.callTool({ name: "codetour_ask", arguments: { question: "Why?" } });
+    const noIdentity = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { revision: 0, question: "Why?" }
+    });
     assert.equal(noIdentity.isError, true, "a question without a session identity is refused");
     assert.match(JSON.stringify(noIdentity), /explicit reading session/i);
 
     const unknown = await session.client.callTool({
       name: "codetour_ask",
-      arguments: { sessionId: "file:///never-opened", question: "Why?" }
+      arguments: { sessionId: "file:///never-opened", revision: 0, question: "Why?" }
     });
     assert.equal(unknown.isError, true, "an identity the server does not hold is refused");
 
-    const stopNoIdentity = await session.client.callTool({ name: "codetour_stop", arguments: {} });
+    const noRevision = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, question: "Why?" }
+    });
+    assert.equal(noRevision.isError, true, "a question without its displayed revision is refused");
+    assert.match(JSON.stringify(noRevision), /revision/i);
+    const stopNoIdentity = await session.client.callTool({ name: "codetour_stop", arguments: { revision: 0 } });
     assert.equal(stopNoIdentity.isError, true);
+    const stopNoRevision = await session.client.callTool({
+      name: "codetour_stop",
+      arguments: { sessionId: session.sessionId }
+    });
+    assert.equal(stopNoRevision.isError, true, "a stop without its displayed revision is refused");
     const closeNoIdentity = await session.client.callTool({ name: "codetour_close", arguments: {} });
     assert.equal(closeNoIdentity.isError, true);
+    const releaseNoIdentity = await session.client.callTool({ name: "codetour_release", arguments: {} });
+    assert.equal(releaseNoIdentity.isError, true);
+    assert.match(JSON.stringify(releaseNoIdentity), /explicit reading session/i);
 
     // Nothing was asked: no probe, no agent process started by the refusals.
     assert.deepEqual(recordsOf(session.log), [], "refused questions start no agent process");
@@ -441,6 +469,75 @@ test("opening and navigation start no agent; the first question opens one techni
     await waitUntil(() => !processAlive(probeAgent), "the bounded Agent Probe kept its process alive");
     assert.ok(processAlive(conversationAgent), "the Step's conversation agent remains active");
     assert.equal(launches(session.log).filter(pid => processAlive(pid)).length, 1, "one active agent process per reader");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a question delayed from the displayed revision cannot ask the newly selected Step", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+    assert.ok((moved.revision ?? 0) > (before.revision ?? 0), "navigation selected B at a newer revision");
+
+    // This is the delayed call initiated while A was displayed. Its revision
+    // travels with the request; B has already been selected when it arrives.
+    const delayed = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        question: "Which Step was I viewing?"
+      }
+    });
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision question must be refused before asking B; result=${JSON.stringify(delayed)}; prompts=${JSON.stringify(prompts)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+    assert.deepEqual(prompts, [], "no Step Context or question may reach B's agent");
+    assert.equal((await session.reading()).selectedIndex, 1, "the refusal leaves B selected");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a stale-question refusal still observes the selection boundary and releases the Step left behind", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const initial = await session.reading();
+    const first = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, revision: initial.revision, question: "A's active question" }
+    });
+    assert.notEqual(first.isError, true);
+    const leftAgent = launches(session.log)[1];
+    assert.ok(leftAgent !== undefined && processAlive(leftAgent), "A holds its agent");
+    const before = session.manager.current(session.sessionId)!;
+
+    // Another adapter moves the authoritative selection. The delayed request
+    // must observe that boundary even when its revision refusal follows.
+    await session.manager.select({
+      sessionId: session.sessionId,
+      workspace: session.root,
+      tourId: session.tourId,
+      stepIndex: 1
+    });
+    const delayed = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, revision: before.revision, question: "Delayed A question" }
+    });
+    assert.equal(
+      delayed.isError,
+      true,
+      `the stale request unexpectedly ran; result=${JSON.stringify(askShapeOf(delayed))}; prompts=${promptBlocksOf(session.log).length}`
+    );
+    await waitUntil(() => !processAlive(leftAgent), "the stale-refusal path bypassed conversation.select cleanup");
+    assert.equal(promptBlocksOf(session.log).length, 1, "only A's original question reached an agent");
   } finally {
     await session.cleanup();
   }
@@ -580,6 +677,50 @@ test("a stop interrupts the answer in flight, releases its process, and the inte
   }
 });
 
+test("a stop delayed from the displayed revision cannot stop the newly selected Step's answer", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+
+    // B's answer is genuinely in flight when the old A stop arrives.
+    const asking = session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, revision: moved.revision, question: "B is answering" }
+    });
+    // Observe a buggy early settlement without letting it become an unhandled
+    // rejection while the assertion is reporting the actual stop side effect.
+    void asking.catch(() => undefined);
+    await waitUntil(() => chunksOf(session.log).includes("Working"), "B's answer never started");
+    const delayed = await session.client.callTool({
+      name: "codetour_stop",
+      arguments: { sessionId: session.sessionId, revision: before.revision }
+    });
+    const earlyAsking = delayed.isError === true
+      ? undefined
+      : await asking.catch(cause => ({ cause: String(cause) }));
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision stop must be refused before stopping B; result=${JSON.stringify(askShapeOf(delayed))}; earlyAsking=${JSON.stringify(earlyAsking)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+
+    // A current-revision stop remains effective, so the test does not leave a
+    // genuine answer running and proves the guard is not a blanket stop refusal.
+    const current = await session.client.callTool({
+      name: "codetour_stop",
+      arguments: { sessionId: session.sessionId, revision: moved.revision }
+    });
+    assert.notEqual(current.isError, true);
+    const { structuredContent } = await asking;
+    assert.equal(askShapeOf({ structuredContent }).conversation?.exchanges?.[0]?.interrupted, true);
+  } finally {
+    await session.cleanup();
+  }
+});
+
 test("a Step change during an answer ignores the late response and excludes the interrupted exchange", { timeout: 60_000 }, async () => {
   const session = await reading({ behavior: "slow-once" });
   try {
@@ -669,7 +810,8 @@ test("closing the reader releases its agent process and its reading session", { 
     const agent = launches(session.log)[1];
     assert.ok(agent !== undefined && processAlive(agent), "the agent answered, so its process runs");
 
-    // The View's teardown closes the reading session.
+    // Explicit close disposes the reading session; View teardown uses the
+    // separate release action covered by the compiled View/server test.
     const closed = await session.close();
     assert.equal(closed.closed, true);
     await waitUntil(() => !processAlive(agent), "the reader's close released the agent process");
@@ -744,13 +886,13 @@ test("stop observes a Step changed through the shared reading manager", { timeou
     // Another adapter moves the one authoritative reading selection. The next
     // MCP tool must observe that boundary before acting on the new Step; it
     // must not leave the old Step's technical session running behind it.
-    await session.manager.select({
+    const moved = await session.manager.select({
       sessionId: session.sessionId,
       workspace: session.root,
       tourId: session.tourId,
       stepIndex: 1
     });
-    const stopped = await session.stop();
+    const stopped = await session.stop(moved.revision);
     assert.deepEqual(stopped.conversation?.exchanges, [], "stop targets the newly selected Step");
     await waitUntil(
       () => !processAlive(leftAgent),
@@ -807,13 +949,21 @@ test("two workspaces with identical Tour ids keep their conversations apart", { 
     process.env.CODETOUR_WORKSPACE = rootA;
     const askedA = await client.callTool({
       name: "codetour_ask",
-      arguments: { sessionId: sessionA, question: "Question in workspace A?" }
+      arguments: {
+        sessionId: sessionA,
+        revision: readingShapeOf(readingA).revision,
+        question: "Question in workspace A?"
+      }
     });
     assert.notEqual(askedA.isError, true);
     process.env.CODETOUR_WORKSPACE = rootB;
     const askedB = await client.callTool({
       name: "codetour_ask",
-      arguments: { sessionId: sessionB, question: "Question in workspace B?" }
+      arguments: {
+        sessionId: sessionB,
+        revision: readingShapeOf(readingB).revision,
+        question: "Question in workspace B?"
+      }
     });
     assert.notEqual(askedB.isError, true);
 
@@ -837,7 +987,11 @@ test("two workspaces with identical Tour ids keep their conversations apart", { 
     // identical Tour files and Tour ids.
     const foreign = await client.callTool({
       name: "codetour_ask",
-      arguments: { sessionId: sessionA, question: "Crossing workspaces?" }
+      arguments: {
+        sessionId: sessionA,
+        revision: readingShapeOf(readingA).revision,
+        question: "Crossing workspaces?"
+      }
     });
     assert.equal(foreign.isError, true, "a session identity held for another workspace is refused");
     assert.equal(promptBlocksOf(logA).length, 1, "the refused question reached no agent");

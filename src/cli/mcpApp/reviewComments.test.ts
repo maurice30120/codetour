@@ -187,16 +187,16 @@ interface ReviewReading {
   /** Lists the selected Step's review comments, as the View's read does. */
   list(): Promise<CommentShape[]>;
   /** Creates one comment on the displayed target, as the View's annotate action does. */
-  add(body: string, line?: number, endLine?: number): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: CommentsShape & AskShape }>;
+  add(body: string, line?: number, endLine?: number, revision?: number): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: CommentsShape & AskShape }>;
   /** The explicit action: sends the selected comments for analysis. */
-  reviewAsk(commentIds: string[], question?: string): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: CommentsShape & AskShape }>;
+  reviewAsk(commentIds: string[], question?: string, revision?: number): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: CommentsShape & AskShape }>;
   /** Fetches the current reading, as the View's own data fetch does. */
   reading(): Promise<{ selectedIndex?: number; revision?: number }>;
   /** Navigates to a Step, as the View's selectors do. */
-  selectStep(stepIndex: number): Promise<{ selectedIndex?: number }>;
+  selectStep(stepIndex: number): Promise<{ selectedIndex?: number; revision?: number }>;
   /** Stops the answer in flight, as the View's Stop action does. */
-  stop(): Promise<AskShape>;
-  /** Closes the reading session, as the View's teardown does. */
+  stop(revision?: number): Promise<AskShape>;
+  /** Explicitly disposes the reading session and its technical reader. */
   close(): Promise<{ closed?: boolean }>;
   cleanup(): Promise<void>;
 }
@@ -243,6 +243,7 @@ async function reading(
   assert.notEqual(initial.isError, true);
   const tourId = ((initial.structuredContent ?? {}) as { selectedTourId?: string }).selectedTourId;
   assert.ok(tourId, "the reading named its selected Tour");
+  let currentRevision = ((initial.structuredContent ?? {}) as { revision?: number }).revision ?? 0;
 
   return {
     root,
@@ -258,24 +259,32 @@ async function reading(
       assert.notEqual(result.isError, true, "listing the review comments succeeded");
       return shapeOf(result).comments ?? [];
     },
-    add: async (body: string, line?: number, endLine?: number) => {
+    add: async (body: string, line?: number, endLine?: number, revision = currentRevision) => {
       const result = await client.callTool({
         name: "codetour_review_comment",
-        arguments: { sessionId, body, ...(line !== undefined ? { line } : {}), ...(endLine !== undefined ? { endLine } : {}) }
+        arguments: {
+          sessionId,
+          revision,
+          body,
+          ...(line !== undefined ? { line } : {}),
+          ...(endLine !== undefined ? { endLine } : {})
+        }
       });
       return { result, shape: shapeOf(result) };
     },
-    reviewAsk: async (commentIds: string[], question?: string) => {
+    reviewAsk: async (commentIds: string[], question?: string, revision = currentRevision) => {
       const result = await client.callTool({
         name: "codetour_review_ask",
-        arguments: { sessionId, commentIds, ...(question !== undefined ? { question } : {}) }
+        arguments: { sessionId, revision, commentIds, ...(question !== undefined ? { question } : {}) }
       });
       return { result, shape: shapeOf(result) };
     },
     reading: async () => {
       const result = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
       assert.notEqual(result.isError, true);
-      return (result.structuredContent ?? {}) as { selectedIndex?: number; revision?: number };
+      const reading = (result.structuredContent ?? {}) as { selectedIndex?: number; revision?: number };
+      currentRevision = reading.revision ?? currentRevision;
+      return reading;
     },
     selectStep: async (stepIndex: number) => {
       const result = await client.callTool({
@@ -283,10 +292,12 @@ async function reading(
         arguments: { sessionId, tourId, stepIndex }
       });
       assert.notEqual(result.isError, true);
-      return (result.structuredContent ?? {}) as { selectedIndex?: number };
+      const reading = (result.structuredContent ?? {}) as { selectedIndex?: number; revision?: number };
+      currentRevision = reading.revision ?? currentRevision;
+      return reading;
     },
-    stop: async () => {
-      const result = await client.callTool({ name: "codetour_stop", arguments: { sessionId } });
+    stop: async (revision = currentRevision) => {
+      const result = await client.callTool({ name: "codetour_stop", arguments: { sessionId, revision } });
       assert.notEqual(result.isError, true);
       return shapeOf(result);
     },
@@ -326,6 +337,9 @@ test("the review tools are app-only, demand an explicit reading session, and rea
       assert.deepEqual(ui.visibility, ["app"], name + " stays app-only");
       assert.equal(ui.resourceUri, "ui://codetour/reader");
       assert.equal(ui.entrypoints, undefined, name + " declares no Entrypoint");
+      if (name !== "codetour_review_comments") {
+        assert.equal(tool.inputSchema.required?.includes("revision"), true, name + " requires the displayed revision");
+      }
     }
     const listTool = tools.find(candidate => candidate.name === "codetour_review_comments");
     assert.equal(
@@ -340,9 +354,20 @@ test("the review tools are app-only, demand an explicit reading session, and rea
     assert.match(JSON.stringify(noIdentity), /explicit reading session/i);
     const unknown = await session.client.callTool({
       name: "codetour_review_comment",
-      arguments: { sessionId: "file:///never-opened", body: "No session." }
+      arguments: { sessionId: "file:///never-opened", revision: 0, body: "No session." }
     });
     assert.equal(unknown.isError, true, "an identity the server does not hold is refused");
+    const noRevision = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: { sessionId: session.sessionId, body: "No displayed revision." }
+    });
+    assert.equal(noRevision.isError, true, "a comment without its displayed revision is refused");
+    assert.match(JSON.stringify(noRevision), /revision/i);
+    const analysisNoRevision = await session.client.callTool({
+      name: "codetour_review_ask",
+      arguments: { sessionId: session.sessionId, commentIds: [] }
+    });
+    assert.equal(analysisNoRevision.isError, true, "an analysis without its displayed revision is refused");
 
     // Reading and writing comments is model-free: no probe, no agent process.
     const created = await session.add("This loop looks quadratic.");
@@ -350,6 +375,115 @@ test("the review tools are app-only, demand an explicit reading session, and rea
     const listed = await session.list();
     assert.equal(listed.length, 1);
     assert.deepEqual(recordsOf(session.log), [], "annotating and listing start no probe and no agent process");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a review comment delayed from the displayed revision cannot attach to the newly selected Step", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+    assert.ok((moved.revision ?? 0) > (before.revision ?? 0));
+
+    const delayed = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        body: "Comment initiated on A"
+      }
+    });
+    const shape = shapeOf(delayed);
+    const listed = await session.list();
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision comment must be refused before attaching to B; result=${JSON.stringify(shape)}; B comments=${JSON.stringify(listed)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+    assert.deepEqual(listed, [], "no comment may be written on B");
+    assert.equal((await session.reading()).selectedIndex, 1, "the refusal leaves B selected");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a delayed analysis never sends A's own comment identities through B's Step Context", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const created = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: { sessionId: session.sessionId, revision: before.revision, body: "A's own comment" }
+    });
+    assert.notEqual(created.isError, true);
+    const commentId = shapeOf(created).comment?.id;
+    assert.ok(commentId);
+    await session.selectStep(1);
+
+    const delayed = await session.client.callTool({
+      name: "codetour_review_ask",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        commentIds: [commentId],
+        question: "Analyze A after moving to B"
+      }
+    });
+    // The starting tree already refuses this narrower A-id path in review.ask
+    // target validation. The revision guard must preserve that refusal; the
+    // separate stale-revision repro above proves the missing guard for a
+    // request whose ids are valid on the newly selected Step.
+    assert.equal(delayed.isError, true);
+    assert.deepEqual(promptBlocksOf(session.log), [], "A's comment and B's context are never sent together");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a review analysis carrying an old displayed revision cannot analyze the newly selected Step", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+
+    // B has a valid retained comment. A request labeled with A's older
+    // revision must be refused before this comment and B's Step Context are
+    // sent, even though the comment itself passes the current-Step validation.
+    const created = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: moved.revision,
+        body: "Comment retained on B"
+      }
+    });
+    assert.notEqual(created.isError, true);
+    const commentId = shapeOf(created).comment?.id;
+    assert.ok(commentId, "the B comment has an identity");
+
+    const delayed = await session.client.callTool({
+      name: "codetour_review_ask",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        commentIds: [commentId],
+        question: "Analyze the comment from the old display"
+      }
+    });
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision analysis must be refused before sending B; result=${JSON.stringify(shapeOf(delayed))}; prompts=${JSON.stringify(prompts)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+    assert.deepEqual(prompts, [], "neither B's comment nor its Step Context may reach the agent");
+    assert.equal((await session.list()).length, 1, "the refusal preserves B's retained comment");
   } finally {
     await session.cleanup();
   }
@@ -531,13 +665,13 @@ test("two workspaces with identical Tour ids keep their review comments apart", 
     process.env.CODETOUR_WORKSPACE = rootA;
     const addedA = await client.callTool({
       name: "codetour_review_comment",
-      arguments: { sessionId: sessionA, body: "Workspace A comment." }
+      arguments: { sessionId: sessionA, revision: 0, body: "Workspace A comment." }
     });
     assert.notEqual(addedA.isError, true);
     process.env.CODETOUR_WORKSPACE = rootB;
     const addedB = await client.callTool({
       name: "codetour_review_comment",
-      arguments: { sessionId: sessionB, body: "Workspace B comment." }
+      arguments: { sessionId: sessionB, revision: 0, body: "Workspace B comment." }
     });
     assert.notEqual(addedB.isError, true);
 

@@ -579,6 +579,7 @@ test("the written MCP registration launches from the host configuration", { time
             "codetour_close",
             "codetour_open",
             "codetour_reading",
+            "codetour_release",
             "codetour_review_ask",
             "codetour_review_comment",
             "codetour_review_comments",
