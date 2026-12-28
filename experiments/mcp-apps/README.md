@@ -22,6 +22,19 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
 - The served UI is a single bundled HTML file, and no outbound connections are
   needed by its iframe.
 
+## Shipped entry and this harness (ticket #471)
+
+The server and the UI sources are **production code** in `src/cli/mcpApp/`
+(`server.ts`, `serve.ts`, `ui.ts`, `mcp-app.html`): the standalone CLI archive
+ships them behind `codetour mcp-app serve` (`--stdio` or loopback-only
+`--http`), with the single-file UI as `dist/mcp-app.html` next to the CLI
+bundle, so an installed archive needs no development checkout. This experiment
+directory is now a thin development harness around that same server —
+`server.ts` here only injects the UI bundle this directory's own build
+produces, and `main.ts` remains the `tsx` development entry. There is one
+server, not a parallel reader. See `src/cli/standalone-distribution.md` for the
+shipped contract and `USER-GUIDE.md` for the installed-CLI usage.
+
 ## Portable Host contract
 
 - One `ui://codetour/reader` resource and one UI bundle across all Hosts. Never branch on VS Code, Web or Zed in UI code.
@@ -38,7 +51,9 @@ This uses the upstream `basic-host` example directly; the repository contains **
 
 Prerequisites: Node.js 20+, npm, a Git worktree with at least one Tour, and
 the usual CodeTour root dependencies installed. This spike is intentionally
-outside the root workspaces; dependencies are local to the experiment.
+outside the root workspaces; its own dependencies are local to the experiment,
+while the production server module it serves resolves the MCP SDK packages
+from the root install (they are root dependencies since ticket #471).
 
 ```bash
 # From the repository root

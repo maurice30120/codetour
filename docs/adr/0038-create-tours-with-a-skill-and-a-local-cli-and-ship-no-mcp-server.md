@@ -13,6 +13,23 @@
 > `create-changes-tour` commands; no generation tool, prompt or `codetour mcp`
 > entry is reintroduced, and the reader server exposes no write capability.
 > The text below remains the decision of record for generation.
+>
+> **Amended by ticket #471 (December 2026): the exception ships in the
+> standalone archive.** The reader server is no longer only a
+> development-checkout experiment: the standalone CLI archive carries it
+> behind the stable entry `codetour mcp-app serve` — `--stdio` for stdio Hosts
+> such as VS Code, `--http` for Streamable HTTP on the IPv4 loopback interface
+> only (no public bind, and no option to name another interface) — with the
+> single-file UI shipping as `dist/mcp-app.html` next to the CLI bundle, so an
+> installed archive needs no development checkout. The server module lives in
+> production code (`src/cli/mcpApp/`); the experiment reuses it rather than
+> forking a parallel reader. The bounds are unchanged and are now tested from
+> the installed archive: reading only, no generation tool and no `codetour
+> mcp` entry, no write capability, and nothing started or registered
+> automatically — a Host launches the command itself, and `--install` writes
+> no MCP server declaration. `codetour acp serve` remains the ACP entry, and
+> `mcp-app` joins `acp` as a reserved command token (the retired `mcp` token
+> stays an ordinary Tour title).
 
 CodeTour used to generate Tours through a stdio MCP server: the VS Code
 extension registered one definition provider per workspace folder (former ADR 0006),

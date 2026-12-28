@@ -9,10 +9,32 @@ https://code.visualstudio.com/api/extension-guides/ai/mcp
 
 ## Setup
 
-This experimental package currently imports CodeTour's TypeScript directly.
-Install the root dependencies, the description-renderer dependencies and then
-the experiment's local dependencies. Run these commands from the CodeTour
-checkout:
+Two ways to launch the same server:
+
+**From the installed CLI (ticket #471)** — the standalone archive ships the
+server and its UI bundle, so no checkout is needed. Point `.mcp.json` at the
+installed `codetour` launcher:
+
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "/ABSOLUTE/PATH/TO/codetour",
+      "args": ["mcp-app", "serve", "--stdio"],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+**From this checkout (development harness)** — this experimental package
+imports CodeTour's TypeScript directly. Install the root dependencies, the
+description-renderer dependencies and then the experiment's local dependencies.
+Run these commands from the CodeTour checkout:
 
 ```bash
 npm ci
@@ -27,7 +49,8 @@ UI bundle, so a clean checkout needs no pre-existing artifacts (ticket #459).
 
 Open the root CodeTour repository or another Git workspace containing Tours in
 VS Code. Create a workspace-root `.mcp.json` in the workspace you're testing,
-using the portable Copilot MCP configuration format:
+using the portable Copilot MCP configuration format (development-harness
+variant, launching the `tsx` entry from this checkout):
 
 ```json
 {

@@ -196,3 +196,22 @@ test("the CLI help names the ACP command a Host launches", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("the CLI help names the MCP App command a Host launches", () => {
+  const { root } = fixture();
+  try {
+    const help = run(root, ["--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /mcp-app\s+serve the CodeTour MCP App reader/);
+    const appHelp = run(root, ["mcp-app", "--help"]);
+    assert.equal(appHelp.status, 0, appHelp.stderr);
+    assert.match(appHelp.stdout, /serve \[options\]\s+serve the reader MCP App on one explicit local transport/);
+    const serveHelp = run(root, ["mcp-app", "serve", "--help"]);
+    assert.equal(serveHelp.status, 0, serveHelp.stderr);
+    assert.match(serveHelp.stdout, /--stdio/);
+    assert.match(serveHelp.stdout, /--http/);
+    assert.match(serveHelp.stdout, /--port/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

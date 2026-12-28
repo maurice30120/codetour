@@ -697,9 +697,15 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.8.0",
     "@b9g/termdom": "0.2.4",
+    "@modelcontextprotocol/express": "2.0.2",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@modelcontextprotocol/node": "2.1.1",
+    "@modelcontextprotocol/server": "2.3.1",
     "@resvg/resvg-js": "2.6.2",
     "@types/jexl": "^2.2.0",
     "axios": "^0.21.4",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
     "jexl": "^2.3.0",
     "markdown-it": "^12.3.2",
     "mobx": "^5.14.2",
@@ -710,6 +716,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.3.1",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.0",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^18.14.0",
     "@types/sanitize-html": "^2.11.0",
@@ -728,10 +737,13 @@
     "webpack": "^5.75.0",
     "webpack-cli": "^5.0.1",
     "webpack-merge": "^5.8.0",
-    "codetour-workspace-identity": "file:packages/workspace-identity"
+    "codetour-workspace-identity": "file:packages/workspace-identity",
+    "vite": "^6.0.0",
+    "vite-plugin-singlefile": "^2.3.0"
   },
   "scripts": {
-    "build": "npm --prefix packages/description-renderer run build && npm --prefix packages/tour-generation run build && npm --prefix packages/agent-management run build && webpack --mode production && node scripts/prepare-resvg-runtime.js",
+    "build": "npm --prefix packages/description-renderer run build && npm --prefix packages/tour-generation run build && npm --prefix packages/agent-management run build && webpack --mode production && npm run build:mcp-app-ui && node scripts/prepare-resvg-runtime.js",
+    "build:mcp-app-ui": "vite build --config src/cli/mcpApp/vite.config.ts",
     "check:fast": "tsc -p tsconfig.test.json --noEmit && node --test test/copilot-hook.test.mjs",
     "watch": "webpack --mode development --watch",
     "package": "node scripts/package-extension.js",

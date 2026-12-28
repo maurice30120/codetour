@@ -25,6 +25,12 @@
       ],
       "codetour-tour-generation": [
         "packages/tour-generation/dist/src/index"
+      ],
+      "@modelcontextprotocol/ext-apps": [
+        "node_modules/@modelcontextprotocol/ext-apps/dist/src/app.d.ts"
+      ],
+      "@modelcontextprotocol/ext-apps/server": [
+        "node_modules/@modelcontextprotocol/ext-apps/dist/src/server/index.d.ts"
       ]
     }
   },
@@ -32,6 +38,9 @@
     "src"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    // Vite entry for the MCP App UI bundle (import.meta); built by
+    // `npm run build:mcp-app-ui`, not by the CommonJS compile.
+    "src/cli/mcpApp/vite.config.ts"
   ]
 }

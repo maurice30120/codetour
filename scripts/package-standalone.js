@@ -18,12 +18,15 @@ const targets = {
 };
 
 // Measured standalone budget for dist/cli.js. The bundle carries the reader,
-// the terminal surface, the two creation commands and the plugin files the
-// installer writes; removing the embedded MCP server measured 6,901,524 bytes
-// (the retired entry and its dependencies are gone), so the budget keeps a finite margin above the measurement instead of
-// growing unbounded. Update it with a new measurement when the bundle
-// intentionally grows.
-const MAX_CLI_BUNDLE_BYTES = 8_000_000;
+// the terminal surface, the two creation commands, the plugin files the
+// installer writes and — since ticket #471 — the reading-only MCP App server
+// (`codetour mcp-app serve`) with its runtime dependencies, bundled so an
+// installed archive needs no development checkout. That addition measured
+// 8,271,859 bytes on macOS arm64 (the bundle was 6,901,524 bytes after the
+// retired generation MCP server was removed), so the budget keeps a finite
+// margin above the measurement instead of growing unbounded. Update it with a
+// new measurement when the bundle intentionally grows.
+const MAX_CLI_BUNDLE_BYTES = 9_600_000;
 
 function command(bin, args) {
   const result = spawnSync(bin, args, { encoding: "utf8" });
@@ -83,6 +86,11 @@ function main() {
     fs.mkdirSync(path.join(output, "dist"));
     fs.copyFileSync(path.join(build, "cli.js"), path.join(output, "dist", "cli.js"));
     fs.copyFileSync(path.join(build, "cli.js.LICENSE.txt"), path.join(output, "dist", "cli.js.LICENSE.txt"));
+    // The single-file MCP App UI that `codetour mcp-app serve` serves as
+    // ui://codetour/reader (ticket #471). It ships next to the CLI bundle,
+    // which resolves it relative to its own directory; a missing build
+    // artifact fails the packaging here, before any archive is produced.
+    fs.copyFileSync(path.join(build, "mcp-app.html"), path.join(output, "dist", "mcp-app.html"));
     fs.copyFileSync(path.join(root, "node_modules", "@resvg", "resvg-js", "LICENSE"), path.join(output, "RESVG-LICENSE"));
     fs.cpSync(path.join(build, "resvg-runtime"), path.join(output, "dist", "resvg-runtime"), { recursive: true });
     // Copy only the external dependency closures, preserving npm's nested resolution.
