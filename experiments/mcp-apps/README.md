@@ -552,7 +552,10 @@ distinct required acceptance check: **performed and VERIFIED on 2026-12-28 for
 ticket #460** (see the verification record above). **No live manual VS Code
 Stable/Insiders session has been performed** (ticket #463 record above; a
 human run with signed-in Copilot remains the next gate) and **no Zed run** has
-been performed (ticket #473). The basic-host browser check was also
+been performed — ticket #473 completed the Zed evaluation on 2026-12-28 with a
+motivated **NO-GO** verdict from static/documentary evidence (see
+[ZED.md](ZED.md) and the "Next gate: Zed" section below; a live Zed GUI
+confirmation remains an open manual gate, not a pass). The basic-host browser check was also
 **re-verified for ticket #461** (minimal opening result, View self-fetch,
 empty model-facing tool list — see the #461 record above) and **re-verified
 for ticket #462** against the reconciled explicit-session contract, this time
@@ -648,17 +651,15 @@ artifacts into the main checkout's pre-existing git-ignored `.playwright-mcp/`
 directory; the main checkout's git state was not touched. macOS only; no
 Linux/Windows local run. No instrumentation was added anywhere.
 
-## Next gate: Zed
+## Next gate: Zed — EVALUATED, verdict NO-GO (ticket #473, 2026-12-28)
 
-Only after a PASS in a compatible Host: experiment with a generic **MCP Apps
-Host bridge** for Zed's ACP panel, as discussed in
-https://github.com/zed-industries/zed/discussions/58470.
-The UI is not allowed to directly access Zed's buffers, docks, cursor,
-diff tabs or internal commands. Zed navigation is a separate host adapter.
-
-A standalone `pip` mode is not a guaranteed dock or sidebar. MCP Apps allows
-`inline`, `fullscreen` and `pip`, but the Host chooses what it can display.
-
-Official SDK/example:
-https://github.com/modelcontextprotocol/ext-apps
-https://github.com/modelcontextprotocol/ext-apps/tree/main/examples/basic-host
+Ticket #473 evaluated hosting this bundle in Zed and recorded a motivated
+**NO-GO** (does not block the migration): native MCP direct, external ACP and
+upstream branches are all verified absent (Zed 1.33.0 == latest stable; docs,
+installed-binary inspection and upstream code agree — zero `resources/read`,
+`_meta.ui`, `ui://` or webview support), and a generic bridge is not minimal
+(an in-Zed WebView needs deep gpui upstream work; an out-of-Zed host is not
+hosting in Zed). Full evidence, exact commands and limits:
+[experiments/mcp-apps/ZED.md](ZED.md); decision record: ADR 0055.
+The verified Zed path remains the ACP façade (`zed-acp`, ADR 0052), whose
+editor navigation via adapter exists independently of this verdict.
