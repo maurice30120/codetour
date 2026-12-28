@@ -52,6 +52,13 @@ export interface TourSession {
   readonly workspace: string;
   /** Every Tour the workspace holds, as discovery lists them. */
   readonly tours: CodeTour[];
+  /**
+   * The MCP server configurations the Host relayed on `session/new`, with the
+   * graphical CodeTour reader server already excluded (ticket #461, spec #457
+   * decision 3). Every other server is preserved; these are what a question
+   * relays to the answering agent. Empty when the Host relayed none.
+   */
+  readonly mcpServers: readonly acp.McpServer[];
   selection: TourSelection | undefined;
   /**
    * The identity of the current selection, bumped by every change of Tour or
@@ -66,12 +73,14 @@ export interface TourSession {
 export function tourSession(
   id: acp.SessionId,
   workspace: string,
-  tours: CodeTour[]
+  tours: CodeTour[],
+  mcpServers: readonly acp.McpServer[] = []
 ): TourSession {
   return {
     id,
     workspace,
     tours,
+    mcpServers,
     selection: tours.length > 0 ? { tour: tours[0], stepIndex: 0 } : undefined,
     selectionVersion: 0
   };

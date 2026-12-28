@@ -15,6 +15,7 @@
  * composition in `stepChatSupport`, and the per-Step lifecycle is the shared
  * `StepConversations` engine.
  */
+import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentController, AgentProfile } from "codetour-agent-management";
 import { StepConversations } from "../../agent/stepConversations";
 import type { CodeTour } from "../../store";
@@ -70,13 +71,20 @@ export function createAcpStepConversation(
     JSON.stringify([ hostSession, workspace ]);
 
   /** The reading a question is about to need. */
-  const readerFor = (hostSession: string, workspace: string): Reader => {
+  const readerFor = (
+    hostSession: string,
+    workspace: string,
+    mcpServers: readonly acp.McpServer[] = []
+  ): Reader => {
     const key = readerKey(hostSession, workspace);
     const existing = readers.get(key);
     if (existing) return existing;
     const controller = createReaderAgentController(workspace, {
       profiles: options.profiles,
-      env: options.env
+      env: options.env,
+      // Ticket #461: the session's relayed MCP configuration (graphical reader
+      // already excluded by the façade) reaches the answering agent.
+      mcpServers
     });
     const reader: Reader = {
       controller,
@@ -125,7 +133,7 @@ export function createAcpStepConversation(
       if (!step) {
         return "";
       }
-      const reader = readerFor(hostSession, workspace);
+      const reader = readerFor(hostSession, workspace, question.mcpServers);
       const refs = refsFor(workspace, tour);
       const key = keyOf(tour, stepIndex);
       const view = await reader.conversations.ask(

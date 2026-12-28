@@ -28,6 +28,7 @@ const SHIPPED_SOURCES = [
   "fakeAcpAgent.ts",
   "fallbackStepChatAgent.ts",
   "index.ts",
+  "mcpServerGuard.ts",
   "messageOf.ts",
   "piReadonlyLauncher.ts",
   "stepChatAgent.ts",

@@ -140,6 +140,33 @@ export function createCodeTourAppServer() {
         entrypoints: [{ type: "global" }, { type: "thread" }]
       }
     }
+  }, async () => {
+    // Minimal opening acknowledgement (ticket #461, spec #457 decision 2): the
+    // opening still establishes or restores the workspace's reading selection,
+    // but its result carries no reading data — only a text fallback for
+    // clients without MCP Apps support. The View fetches the reading itself
+    // through the app-only codetour_reading tool, so a Host has nothing
+    // graphical to re-inject into a later model message, structuredContent
+    // included — even where a Host exposes the opening tool to the model.
+    await currentReading();
+    return {
+      content: [{
+        type: "text" as const,
+        text: "CodeTour reader opened. The reading data stays in the app view and is not added to the model context."
+      }]
+    };
+  });
+
+  // The View's own data fetch (ticket #461, spec #457 decision 2): the opening
+  // result carries no reading data, so the View retrieves the current reading
+  // itself through this app-only tool. No arguments — the server restores the
+  // workspace's current selection, exactly like an opening did before #461.
+  registerAppTool(server, "codetour_reading", {
+    title: "Read the current CodeTour reading",
+    description: "Fetch the current reading for the interactive reader without an LLM call.",
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: true },
+    _meta: { ui: { resourceUri: RESOURCE_URI, visibility: ["app"] } }
   }, async () => answer(await currentReading()));
 
   registerAppTool(server, "codetour_step", {

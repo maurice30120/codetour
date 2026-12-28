@@ -33,7 +33,7 @@
 import { randomUUID } from "crypto";
 import * as path from "path";
 import * as acp from "@agentclientprotocol/sdk";
-import { messageOf } from "codetour-agent-management";
+import { excludeGraphicalMcpServers, messageOf } from "codetour-agent-management";
 import type { CodeTour } from "../../store";
 import { purgeStepDiffSnapshots } from "../stepDiffSnapshots";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
@@ -107,6 +107,13 @@ export interface StepSelection {
 export interface StepQuestion extends StepSelection {
   /** The reader's words, as the Host sent them. */
   readonly text: string;
+  /**
+   * The MCP server configurations relayed to the answering agent for this
+   * question: the Host's `session/new` configuration with the graphical
+   * CodeTour reader server already excluded (ticket #461). Every other server
+   * is preserved; empty when the Host relayed none.
+   */
+  readonly mcpServers: readonly acp.McpServer[];
 }
 
 /**
@@ -201,7 +208,13 @@ export function createCodeTourAcpAgent(
       // A reading starts by removing what a process that ended without closing
       // left under this workspace's Git directory (ADR 0048).
       purgeSnapshotsQuietly(workspace);
-      const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace));
+      // Ticket #461 (spec #457 decision 3): the Host may relay its MCP server
+      // configurations on `session/new`. The graphical CodeTour reader server
+      // is excluded before the session holds them — it is app-only and must
+      // never reach an answering agent's catalogue — and every other server is
+      // preserved for the questions of this session to relay.
+      const mcpServers = excludeGraphicalMcpServers(context.params.mcpServers);
+      const session = tourSession(randomUUID(), workspace, await discoverWorkspaceTours(workspace), mcpServers);
       sessions.set(session.id, session);
       const configOptions = sessionConfigOptions(session);
       if (!configOptions) {
@@ -318,7 +331,8 @@ export function createCodeTourAcpAgent(
           workspace: session.workspace,
           tour: selection.tour,
           stepIndex: selection.stepIndex,
-          text: questionOf(context.params.prompt)
+          text: questionOf(context.params.prompt),
+          mcpServers: session.mcpServers
         });
       } catch (error) {
         // A late failure of the Step left behind is ignored like its result.

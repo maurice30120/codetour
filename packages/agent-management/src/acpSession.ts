@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { AcpAgentTransport } from "./acpAgentProcess";
 import { clientCapabilities } from "./agentAuth";
 import { findModelSelector, type AcpModelSelector } from "./acpModelOptions";
+import { excludeGraphicalMcpServers } from "./mcpServerGuard";
 import type { StepChatAgentIdentity } from "./stepChatContract";
 
 /**
@@ -185,6 +186,13 @@ export interface OpenAskSessionOptions {
   onModelChange?(model: AcpModelSelector | undefined): void;
   transport: AcpAgentTransport;
   cwd: string;
+  /**
+   * The MCP server configurations the reader relays to the agent on
+   * `session/new`. The graphical CodeTour reader server is always excluded
+   * (ticket #461, spec #457 decision 3) and every other server is preserved
+   * unchanged; absent, no server is relayed.
+   */
+  mcpServers?: readonly acp.McpServer[];
   /**
    * Serves `fs/read_text_file` requests. Defaults to reading files inside the
    * session workspace only.
@@ -626,7 +634,9 @@ export function openAskSession(
             response.agentCapabilities?.sessionCapabilities?.close != null;
           return connection.agent.request(acp.methods.agent.session.new, {
             cwd: options.cwd,
-            mcpServers: []
+            // Ticket #461: the graphical CodeTour reader server is excluded
+            // from the relayed configuration; every other server is preserved.
+            mcpServers: excludeGraphicalMcpServers(options.mcpServers)
           });
         })
     )

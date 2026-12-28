@@ -9,6 +9,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type { AcpAgentEntry } from "../src/acpAgentProcess";
 import { spawnAcpAgent } from "../src/acpAgentProcess";
 import { openAskSession } from "../src/acpSession";
+import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME } from "../src/mcpServerGuard";
 
 /**
  * Session-layer tests drive a deterministic fake ACP agent at the real
@@ -997,5 +998,80 @@ test("a closed session sends session/close only to an agent that negotiated it",
     await plainAgent.dispose();
     negotiated.cleanup();
     plain.cleanup();
+  }
+});
+
+test("the graphical MCP server is excluded from the configuration relayed to the agent; other servers are preserved (ticket #461)", async () => {
+  // Spec #457 decision 3: the configurations relayed to an ACP agent never
+  // carry the graphical CodeTour reader server, and every other server the
+  // reader relays arrives unchanged. Observed on the wire: the fake agent
+  // records the exact `session/new` params it received.
+  const workspace = createWorkspace();
+  const logPath = path.join(workspace.workspace, "agent.log");
+  const agent = spawnAcpAgent(fakeAgentEntry(logPath));
+  const graphical = {
+    name: CODETOUR_GRAPHICAL_MCP_SERVER_NAME,
+    command: "/usr/bin/node",
+    args: ["/abs/path/experiments/mcp-apps/main.ts", "--stdio"],
+    env: []
+  };
+  const thirdParty = {
+    name: "filesystem",
+    command: "/usr/bin/node",
+    args: ["/abs/path/fs-server.js"],
+    env: []
+  };
+  try {
+    const session = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: agent,
+      cwd: workspace.workspace,
+      mcpServers: [graphical, thirdParty]
+    });
+    try {
+      const records = await waitForLog(logPath, found =>
+        found.some(record => record.method === "session/new")
+      );
+      const newSession = records.find(record => record.method === "session/new")!;
+      const relayed = (newSession.params as { mcpServers?: unknown[] }).mcpServers;
+      assert.deepEqual(
+        relayed,
+        [thirdParty],
+        "the agent receives every other server and never the graphical reader"
+      );
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await agent.dispose();
+    workspace.cleanup();
+  }
+});
+
+test("no MCP server configuration is relayed to the agent by default (ticket #461)", async () => {
+  // Status quo pinned: a reader that relays no configuration sends an empty
+  // list, so no server — graphical or other — reaches the agent unless the
+  // reader explicitly relays one through the guarded seam.
+  const workspace = createWorkspace();
+  const logPath = path.join(workspace.workspace, "agent.log");
+  const agent = spawnAcpAgent(fakeAgentEntry(logPath));
+  try {
+    const session = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: agent,
+      cwd: workspace.workspace
+    });
+    try {
+      const records = await waitForLog(logPath, found =>
+        found.some(record => record.method === "session/new")
+      );
+      const newSession = records.find(record => record.method === "session/new")!;
+      assert.deepEqual((newSession.params as { mcpServers?: unknown[] }).mcpServers, []);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await agent.dispose();
+    workspace.cleanup();
   }
 });

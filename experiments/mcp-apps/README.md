@@ -15,8 +15,15 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   the reader opens on an explicit **user action** from the Host's own UI —
   globally (app list) or inside a thread — with no arguments. ACP never forces
   an opening; no ACP code path references this server or its tools.
-- One app-only, read-only tool: `codetour_step`, called directly by the View
-  for previous/next and selectors without spending LLM tokens.
+- **Minimal opening result** (ticket #461, spec #457 decision 2): `show_codetour`
+  answers with a short text acknowledgement only — no reading data and no
+  `structuredContent`. Even where a Host exposes the opening tool to the model,
+  the result carries nothing graphical to re-inject into a later model message.
+- **The View fetches its own data** (ticket #461): two app-only, read-only
+  tools carry the reading, called directly by the View without spending LLM
+  tokens — `codetour_reading` (no arguments; restores the workspace's current
+  selection) for the View's own fetch on open, and `codetour_step` for
+  previous/next and selectors.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
   (`stepTitle`) and shared description renderer are reused, **not copied**.
 - Step descriptions render as **rich Markdown** — headings, lists, links, code
@@ -30,10 +37,19 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   (`diagramMode: "source"`, ADR 0045); diagram drawing is ticket #467.
   CodeTour Step conversations, code navigation and the Step Diff Link are
   intentionally *not* implemented yet.
-- Tool data is projected into the UI through `structuredContent`, with a short
-  fallback `content` message for clients that do not support MCP Apps. The step
-  carries both the prepared Markdown (`description`, the text fallback) and the
+- Tool data reaches the UI through `structuredContent` **on the app-only data
+  tools only** (`codetour_reading`, `codetour_step`), each with a short
+  fallback `content` message for clients that do not support MCP Apps. The
+  opening result carries no `structuredContent` (ticket #461). The step carries
+  both the prepared Markdown (`description`, the text fallback) and the
   sanitized HTML (`descriptionHtml`) the bundle renders.
+- **Graphical-context isolation** (ticket #461, spec #457 decision 3): the
+  graphical reader server is excluded from the MCP server configurations
+  relayed to ACP agents, and every other server is preserved. The guard lives
+  in `codetour-agent-management` (`src/mcpServerGuard.ts`) and is applied at
+  the ACP `session/new` relay seam and at the ACP façade's receipt of a Host's
+  configuration. Reading navigation launches no agent and sends no prompt — no
+  model call and no automatic context update.
 - The served UI is a single bundled HTML file, and no outbound connections are
   needed by its iframe. Its own Content-Security-Policy denies everything by
   default (`default-src 'none'`), allows images from `data:` URIs only, and
@@ -179,12 +195,67 @@ HTML/CSP. The contract suite was consolidated onto one shared fixture helper
 unavailable-image tests, assertions unchanged) and typecheck, contract and
 clean-install suites were re-run green on the merged tree.
 
+## Ticket #461 verification record (2026-12-28, macOS 26.6.2 arm64)
+
+**Automated** (Node 24.18.0, npm 12.0.1, the pinned toolchain):
+`npm run typecheck` clean; `npm run test:contract` **12/12**; `npm run
+test:clean-install` **1/1**; `codetour-agent-management` **101/101**; the root
+compiled suite **783 pass / 0 fail** (10 pre-existing terminal-conditional
+skips); the root script tests **132/132** (standalone bundle 6,959,750 bytes,
+under the 8,000,000 budget). New contract tests pin: the View's app-only
+`codetour_reading` fetch; the minimal opening acknowledgement (text fallback,
+no `structuredContent`, no reading fields); and a sentinel-data observation —
+every reader-bound tool is `visibility: ["app"]`, the opening result carries no
+sentinel, and the View's own fetches do (proving the sentinels are live and the
+isolation not vacuous). New ACP-seam tests (`packages/agent-management`
+`acpSession`/`mcpServerGuard`, and `src/cli/acp/mcpIsolation.test.ts`) observe
+on the wire, with the real Agent Controller and the deterministic fake ACP
+agent: the graphical reader server is excluded from the configuration relayed
+to an answering agent while a third-party server is preserved, and reading
+navigation launches no agent and sends no prompt (no model call, no automatic
+context update).
+
+**Manual Host run — VERIFIED** with the unmodified upstream `basic-host`
+(bun 1.3.5, host :8080 / sandbox :8081) against this server on Node 24.18.0,
+driven in Chromium 159 via Playwright against the real two-step fixture. The
+host persists tool calls in `localStorage` and restores them on reload, so the
+persisted state was cleared first for a clean observation:
+
+- The Host discovered `show_codetour`, `codetour_reading`, `codetour_step` and
+  `ui://codetour/reader` over Streamable HTTP.
+- Clicking the global Entrypoint called `show_codetour` with `{}`; the Host log
+  records the result sent to the app as `{content: Array(1)}` — **no
+  `structuredContent`** — and the Tool Result panel shows the **174-character**
+  text acknowledgement (pre-#461 it was 966 characters of full reading data).
+- The View nevertheless rendered the full reading — Tour, Step, position
+  **1 / 2**, target `src/first.ts:1`, rich description — proving it fetched the
+  data itself through the app-only `codetour_reading` tool.
+- **Next** rendered **2 / 2** (`src/second.ts:1`) through `codetour_step`; the
+  opening Tool Result stayed at 174 characters.
+- The model-facing **Tool list evaluated empty**: all three graphical tools are
+  app-only, so the Host presents none of them to the model.
+
+**Observation limits (honest)**: the basic-host contains no model, so "no LLM
+call" means no model exists in the Host, not a metered zero (that measurement
+is ticket #462). The fake ACP agent proves what the *agent* received on the
+wire, not what a final model sees — host-side model observation is tickets
+#462/#463. The ACP relay guard matches the reader server by its canonical
+registration name (`codetourApp`); a Host registering the same server under a
+different, user-chosen name bypasses that name match, and the app-only
+visibility declaration remains the primary defense. App-initiated
+`callServerTool` calls are not separately logged by the Host frontend; the
+self-fetch is proven by data rendering despite a minimal opening result. No
+screenshot file was saved (the Playwright output root is the off-limits main
+checkout); evidence is the snapshot transcripts and Host console log. macOS
+only; no VS Code (#463) or Zed (#473) run.
+
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
 The automated suites exercise the **official MCP Client SDK** over loopback
 HTTP but do not render a browser iframe; they run in CI on Linux, Windows and
 macOS (ticket #459). The official basic-host browser test is a distinct
 required acceptance check: **performed and VERIFIED on 2026-12-28 for ticket
-#460** (see the verification record above). **No manual VS Code or Zed run has
+#460** (see the verification record above) and **re-verified for ticket #461**
+(see the record above). **No manual VS Code or Zed run has
 yet been performed** (tickets #463 and #473).
 
 ## Next gate: Zed

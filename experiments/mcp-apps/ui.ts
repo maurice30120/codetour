@@ -93,6 +93,22 @@ async function change(tourId: string, stepIndex: number) {
   }
 }
 
+// Ticket #461: the opening result carries no reading data, so the View fetches
+// the current reading itself through the app-only codetour_reading tool — on
+// connect and whenever the Host delivers a tool result (the opening
+// acknowledgement). The server restores the workspace's current selection.
+async function refresh() {
+  const current = ++sequence;
+  error.textContent = "";
+  try {
+    await connected;
+    const result = await app.callServerTool({ name: "codetour_reading", arguments: {} });
+    if (current === sequence) render(readResult(result));
+  } catch (cause) {
+    if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
 tourSelect.addEventListener("change", () => void change(tourSelect.value, 0));
 stepSelect.addEventListener("change", () => void change(tourSelect.value, Number(stepSelect.value)));
 previous.addEventListener("click", () => {
@@ -102,16 +118,15 @@ next.addEventListener("click", () => {
   if (reading?.selectedTourId) void change(reading.selectedTourId, reading.selectedIndex + 1);
 });
 
-// Register initial tool result handler before connect to avoid losing the opening data.
-app.ontoolresult = result => {
-  try {
-    if (!reading) render(readResult(result));
-  } catch (cause) {
-    error.textContent = cause instanceof Error ? cause.message : String(cause);
-  }
-};
+// Register the tool result handler before connect so no Host delivery is
+// missed. The delivered result is the minimal opening acknowledgement (#461):
+// it carries no reading data, so the View fetches the reading itself.
+app.ontoolresult = () => { void refresh(); };
 app.onerror = cause => { error.textContent = String(cause); };
 app.onteardown = async () => ({});
-void app.connect().catch(cause => {
+const connected = app.connect().catch(cause => {
   error.textContent = cause instanceof Error ? cause.message : String(cause);
 });
+// Fetch on connect as well: a Host that opens the View without delivering a
+// tool result still leaves the View with the current reading.
+void connected.then(() => refresh());

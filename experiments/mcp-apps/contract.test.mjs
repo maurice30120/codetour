@@ -69,6 +69,20 @@ function tourId(root, name) {
 }
 
 /**
+ * The reading flow of the View since ticket #461: a user action opens the
+ * reader (`show_codetour`, whose minimal result carries no reading data), then
+ * the View fetches the current reading itself through the app-only
+ * `codetour_reading` tool. Returns the reading result the View renders.
+ */
+async function openAndRead(client) {
+  const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+  assert.notEqual(opened.isError, true);
+  const reading = await client.callTool({ name: "codetour_reading", arguments: {} });
+  assert.notEqual(reading.isError, true);
+  return reading;
+}
+
+/**
  * Boots the MCP App server on Streamable HTTP loopback against a real Git
  * workspace fixture holding `tourFiles` (file name → Tour JSON, or null for a
  * workspace without any Tour) plus optional extra `files` (workspace-relative
@@ -150,6 +164,102 @@ test("show_codetour declares app-only visibility, global and thread Entrypoints 
   });
 });
 
+test("the view fetches the current reading itself through an app-only data tool (ticket #461)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
+    const tools = (await client.listTools()).tools;
+    const reading = tools.find(t => t.name === "codetour_reading");
+    assert.ok(reading, "codetour_reading is discovered");
+    // App-only: the model neither sees nor calls the view's own data tool.
+    assert.deepEqual(reading._meta?.ui?.visibility, ["app"]);
+    assert.equal(reading._meta?.ui?.resourceUri, "ui://codetour/reader");
+    assert.equal(reading._meta?.ui?.entrypoints, undefined);
+    // The view fetches with no arguments: the server restores the selection.
+    assert.deepEqual(reading.inputSchema?.required ?? [], []);
+
+    // The view's own fetch returns the current reading: the Tour catalogue,
+    // the selection, and the step the view renders.
+    const current = await client.callTool({ name: "codetour_reading", arguments: {} });
+    assert.notEqual(current.isError, true);
+    assert.equal(current.structuredContent?.selectedTourId, tourId(root, "sample.tour"));
+    assert.equal(current.structuredContent?.selectedIndex, 0);
+    assert.equal(current.structuredContent?.step?.title, "Beginning");
+    assert.equal(current.structuredContent?.step?.target, "src/first.ts");
+    assert.equal(current.structuredContent?.tours?.length, 1);
+    assert.equal(current.structuredContent?.tours?.[0]?.steps?.length, 2);
+  });
+});
+
+test("show_codetour returns a minimal opening acknowledgement with a text fallback and no reading data (ticket #461)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
+    // The opening result itself, not the View's subsequent data fetch.
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    // Text fallback for clients that do not support MCP Apps: the opening
+    // still answers with a readable acknowledgement.
+    const text = opened.content?.find(item => item.type === "text")?.text;
+    assert.equal(typeof text, "string");
+    assert.ok(text.length > 0, "the opening acknowledgement carries a text fallback");
+    // Minimal: no reading data travels in the opening result, so a Host has
+    // nothing graphical to re-inject into a later model message —
+    // structuredContent included. The View fetches the reading itself through
+    // the app-only codetour_reading tool instead.
+    assert.equal(opened.structuredContent, undefined, "the opening result carries no structuredContent");
+    const serialized = JSON.stringify(opened);
+    assert.doesNotMatch(serialized, /Protocol fixture|Beginning|Next|First description|Second description|src\/first\.ts|src\/second\.ts/, "no catalogue, step, description or target data in the opening result");
+    assert.doesNotMatch(serialized, /selectedTourId|selectedIndex|descriptionHtml|"tours"|"step"/, "no reading fields in the opening result");
+  });
+});
+
+test("sentinel data stays out of the model-facing catalogue and the opening result (ticket #461)", { timeout: 20000 }, async () => {
+  // Ticket #461, criterion 3 (MCP seam): with sentinel data planted in a real
+  // Tour, observe the tool catalogue and the opening result. No graphical tool
+  // is model-visible, and the opening result carries nothing a Host could
+  // re-inject into a later model message — structuredContent included.
+  const sentinelTour = {
+    title: "SENTINEL_TOUR_TITLE_7f3a9b",
+    steps: [
+      { title: "SENTINEL_STEP_TITLE_2c4d6e", description: "SENTINEL_DESCRIPTION_8a1b3c", file: "src/sentinel.ts", line: 1 },
+      { title: "SENTINEL_OTHER_STEP_5e7f9a", description: "Second sentinel description.", file: "src/other.ts", line: 2 }
+    ]
+  };
+  await withMcpAppServer({ "sentinel.tour": sentinelTour }, async ({ client }) => {
+    // Catalogue observation: every tool bound to the reader resource is
+    // app-only, so a compliant Host presents none of them to the model.
+    const tools = (await client.listTools()).tools;
+    const graphical = tools.filter(t => t._meta?.ui?.resourceUri === "ui://codetour/reader");
+    assert.ok(graphical.length >= 3, "the opening, reading and step tools are discovered");
+    for (const tool of graphical) {
+      assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only");
+    }
+
+    // Opening observation: the opening result carries no sentinel data.
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    assert.doesNotMatch(JSON.stringify(opened), /SENTINEL_/, "no sentinel data in the opening result");
+
+    // The View's own fetch DOES carry the sentinels — proving they are live
+    // data and the isolation above is not vacuous. These app-only results
+    // travel to the app view, never to the model.
+    const reading = await client.callTool({ name: "codetour_reading", arguments: {} });
+    assert.notEqual(reading.isError, true);
+    assert.match(JSON.stringify(reading), /SENTINEL_TOUR_TITLE_7f3a9b/);
+    assert.match(JSON.stringify(reading), /SENTINEL_DESCRIPTION_8a1b3c/);
+
+    // Navigation observation: navigating carries sentinels to the view only…
+    const id = reading.structuredContent?.selectedTourId;
+    const navigated = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(navigated.isError, true);
+    assert.match(JSON.stringify(navigated), /SENTINEL_OTHER_STEP_5e7f9a/);
+
+    // …and re-opening after navigation still re-injects nothing.
+    const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(reopened.isError, true);
+    assert.doesNotMatch(JSON.stringify(reopened), /SENTINEL_/, "no sentinel data re-injected after navigation");
+  });
+});
+
 test("the served UI bundle is self-contained: no external origin is loaded (ticket #460)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const resource = await client.readResource({ uri: "ui://codetour/reader" });
@@ -171,8 +281,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
   await withMcpAppServer({ "empty.tour": { title: "Empty fixture", steps: [] } }, async ({ client, root }) => {
     // Opening a workspace whose only Tour has no steps is a safe, explicit
     // state — not an error and not a fabricated step.
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const id = opened.structuredContent?.selectedTourId;
     assert.equal(id, tourId(root, "empty.tour"));
     assert.equal(opened.structuredContent?.step, null);
@@ -190,8 +299,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
 
   await withMcpAppServer(null, async ({ client }) => {
     // A workspace without any Tour says so explicitly.
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     assert.equal(opened.structuredContent?.selectedTourId, null);
     assert.equal(opened.structuredContent?.step, null);
     assert.equal(opened.structuredContent?.message, "No Tours in this workspace.");
@@ -201,7 +309,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
 
 test("selections outside the Tour Workspace are refused without arbitrary access or state change (ticket #460)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
-    const first = await client.callTool({ name: "show_codetour", arguments: {} });
+    const first = await openAndRead(client);
     const id = first.structuredContent?.selectedTourId;
     await client.callTool({ name: "codetour_step", arguments: { tourId: id, stepIndex: 1 } });
 
@@ -250,8 +358,7 @@ test("selections outside the Tour Workspace are refused without arbitrary access
 
     // No refusal mutated the reading selection: reopening still reads the
     // last validly selected step.
-    const after = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(after.isError, true);
+    const after = await openAndRead(client);
     assert.equal(after.structuredContent?.selectedTourId, id);
     assert.equal(after.structuredContent?.selectedIndex, 1);
     assert.equal(after.structuredContent?.step?.title, "Next");
@@ -260,10 +367,10 @@ test("selections outside the Tour Workspace are refused without arbitrary access
 
 test("official MCP client navigates a real two-step Tour: opening, Next, Previous, direct selection, close and reopen (ticket #460)", { timeout: 20000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
-    // Opening on a user action selects the first Tour's first step and carries
-    // the data the view renders: title, position N/M and file/line target.
-    const first = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(first.isError, true);
+    // Opening on a user action selects the first Tour's first step; the View
+    // then fetches the data it renders itself (#461): title, position N/M and
+    // file/line target.
+    const first = await openAndRead(client);
     const id = first.structuredContent?.selectedTourId;
     assert.equal(id, tourId(root, "sample.tour"));
     assert.equal(first.structuredContent?.selectedIndex, 0);
@@ -300,8 +407,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
       name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
     });
     assert.notEqual(direct.isError, true);
-    const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(reopened.isError, true);
+    const reopened = await openAndRead(client);
     assert.equal(reopened.structuredContent?.selectedTourId, id);
     assert.equal(reopened.structuredContent?.selectedIndex, 1);
     assert.equal(reopened.structuredContent?.step?.title, "Next");
@@ -314,8 +420,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
     // A refused step leaves the current selection intact (ticket #459): the
     // next opening still reads the last validly selected step — no reset, no
     // mutation by the failed call.
-    const afterMissing = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(afterMissing.isError, true);
+    const afterMissing = await openAndRead(client);
     assert.equal(afterMissing.structuredContent?.selectedTourId, id);
     assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
     assert.equal(afterMissing.structuredContent?.step?.title, "Next");
@@ -351,8 +456,7 @@ test("rich Markdown and embedded images reach the reader through the shared ADR 
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const step = opened.structuredContent?.step;
     assert.equal(step?.title, "Rich step");
 
@@ -399,8 +503,7 @@ test("dangerous markup is filtered and the served bundle loads nothing external"
       }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const html = opened.structuredContent?.step?.descriptionHtml ?? "";
     assert.doesNotMatch(html, /<script|onerror=|href="javascript:/i, "scripts, event handlers and dangerous URI hrefs are filtered");
     assert.match(html, /<h1>Safe heading<\/h1>/, "filtering keeps the readable markup");
@@ -455,8 +558,7 @@ test("an unavailable image leaves the text and navigation usable without a model
       { title: "Plain step", description: "Second description", file: "src/second.ts", line: 2 }
     ]
   } }, async ({ client }) => {
-    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
-    assert.notEqual(opened.isError, true);
+    const opened = await openAndRead(client);
     const html = opened.structuredContent?.step?.descriptionHtml ?? "";
     assert.match(html, /could not be loaded/, "the shared compact warning replaces the image");
     assert.match(html, /Before the image\./, "the text before the image survives");

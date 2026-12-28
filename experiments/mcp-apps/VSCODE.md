@@ -68,6 +68,17 @@ inline in the Copilot conversation.
 > spec's opt-in experimental fallback that exposes only `show_codetour` to the
 > model) is validated in ticket #463; the model-invoked flow described above
 > applies only to that explicit opt-in, not to the default configuration.
+>
+> **Ticket #461 minimized the opening result and isolated the graphical
+> context.** `show_codetour` now answers with a short text acknowledgement
+> only — no reading data, no `structuredContent` — and the View fetches the
+> reading itself through the app-only `codetour_reading` and `codetour_step`
+> tools. The registration name `codetourApp` above is the **canonical name**
+> the ACP relay guard (`codetour-agent-management` `src/mcpServerGuard.ts`)
+> excludes from MCP server configurations relayed to ACP agents, while every
+> other server is preserved. Keep this registration name unchanged so the
+> exclusion keeps matching; a differently-named registration bypasses the name
+> match (the app-only visibility declaration remains the primary defense).
 
 Expected evidence:
 - Tool metadata has `_meta.ui.resourceUri`.

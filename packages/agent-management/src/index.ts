@@ -89,6 +89,12 @@ export {
 } from "./acpSession";
 
 export {
+  CODETOUR_GRAPHICAL_MCP_SERVER_NAME,
+  excludeGraphicalMcpServers,
+  isGraphicalCodeTourMcpServer
+} from "./mcpServerGuard";
+
+export {
   createAcpStepChatResponder,
   type AcpStepChatModelMemory,
   type AcpStepChatResponder,
