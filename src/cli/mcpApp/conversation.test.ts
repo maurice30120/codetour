@@ -446,6 +446,75 @@ test("opening and navigation start no agent; the first question opens one techni
   }
 });
 
+test("a question delayed from the displayed revision cannot ask the newly selected Step", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+    assert.ok((moved.revision ?? 0) > (before.revision ?? 0), "navigation selected B at a newer revision");
+
+    // This is the delayed call initiated while A was displayed. Its revision
+    // travels with the request; B has already been selected when it arrives.
+    const delayed = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        question: "Which Step was I viewing?"
+      }
+    });
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision question must be refused before asking B; result=${JSON.stringify(delayed)}; prompts=${JSON.stringify(prompts)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+    assert.deepEqual(prompts, [], "no Step Context or question may reach B's agent");
+    assert.equal((await session.reading()).selectedIndex, 1, "the refusal leaves B selected");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a stale-question refusal still observes the selection boundary and releases the Step left behind", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const initial = await session.reading();
+    const first = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, revision: initial.revision, question: "A's active question" }
+    });
+    assert.notEqual(first.isError, true);
+    const leftAgent = launches(session.log)[1];
+    assert.ok(leftAgent !== undefined && processAlive(leftAgent), "A holds its agent");
+    const before = session.manager.current(session.sessionId)!;
+
+    // Another adapter moves the authoritative selection. The delayed request
+    // must observe that boundary even when its revision refusal follows.
+    await session.manager.select({
+      sessionId: session.sessionId,
+      workspace: session.root,
+      tourId: session.tourId,
+      stepIndex: 1
+    });
+    const delayed = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, revision: before.revision, question: "Delayed A question" }
+    });
+    assert.equal(
+      delayed.isError,
+      true,
+      `the stale request unexpectedly ran; result=${JSON.stringify(askShapeOf(delayed))}; prompts=${promptBlocksOf(session.log).length}`
+    );
+    await waitUntil(() => !processAlive(leftAgent), "the stale-refusal path bypassed conversation.select cleanup");
+    assert.equal(promptBlocksOf(session.log).length, 1, "only A's original question reached an agent");
+  } finally {
+    await session.cleanup();
+  }
+});
+
 test("a follow-up question on the same Step sends only the question on the same technical session", { timeout: 60_000 }, async () => {
   const session = await reading();
   try {
@@ -575,6 +644,50 @@ test("a stop interrupts the answer in flight, releases its process, and the inte
     assert.equal(after[1], "After the stop?");
     assert.equal(next.conversation?.exchanges?.length, 2);
     assert.equal(next.conversation?.exchanges?.[1]?.answer, "Tour answer, part two.");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a stop delayed from the displayed revision cannot stop the newly selected Step's answer", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+
+    // B's answer is genuinely in flight when the old A stop arrives.
+    const asking = session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: session.sessionId, revision: moved.revision, question: "B is answering" }
+    });
+    // Observe a buggy early settlement without letting it become an unhandled
+    // rejection while the assertion is reporting the actual stop side effect.
+    void asking.catch(() => undefined);
+    await waitUntil(() => chunksOf(session.log).includes("Working"), "B's answer never started");
+    const delayed = await session.client.callTool({
+      name: "codetour_stop",
+      arguments: { sessionId: session.sessionId, revision: before.revision }
+    });
+    const earlyAsking = delayed.isError === true
+      ? undefined
+      : await asking.catch(cause => ({ cause: String(cause) }));
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision stop must be refused before stopping B; result=${JSON.stringify(askShapeOf(delayed))}; earlyAsking=${JSON.stringify(earlyAsking)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+
+    // A current-revision stop remains effective, so the test does not leave a
+    // genuine answer running and proves the guard is not a blanket stop refusal.
+    const current = await session.client.callTool({
+      name: "codetour_stop",
+      arguments: { sessionId: session.sessionId, revision: moved.revision }
+    });
+    assert.notEqual(current.isError, true);
+    const { structuredContent } = await asking;
+    assert.equal(askShapeOf({ structuredContent }).conversation?.exchanges?.[0]?.interrupted, true);
   } finally {
     await session.cleanup();
   }

@@ -193,7 +193,7 @@ interface ReviewReading {
   /** Fetches the current reading, as the View's own data fetch does. */
   reading(): Promise<{ selectedIndex?: number; revision?: number }>;
   /** Navigates to a Step, as the View's selectors do. */
-  selectStep(stepIndex: number): Promise<{ selectedIndex?: number }>;
+  selectStep(stepIndex: number): Promise<{ selectedIndex?: number; revision?: number }>;
   /** Stops the answer in flight, as the View's Stop action does. */
   stop(): Promise<AskShape>;
   /** Closes the reading session, as the View's teardown does. */
@@ -283,7 +283,7 @@ async function reading(
         arguments: { sessionId, tourId, stepIndex }
       });
       assert.notEqual(result.isError, true);
-      return (result.structuredContent ?? {}) as { selectedIndex?: number };
+      return (result.structuredContent ?? {}) as { selectedIndex?: number; revision?: number };
     },
     stop: async () => {
       const result = await client.callTool({ name: "codetour_stop", arguments: { sessionId } });
@@ -350,6 +350,115 @@ test("the review tools are app-only, demand an explicit reading session, and rea
     const listed = await session.list();
     assert.equal(listed.length, 1);
     assert.deepEqual(recordsOf(session.log), [], "annotating and listing start no probe and no agent process");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a review comment delayed from the displayed revision cannot attach to the newly selected Step", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+    assert.ok((moved.revision ?? 0) > (before.revision ?? 0));
+
+    const delayed = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        body: "Comment initiated on A"
+      }
+    });
+    const shape = shapeOf(delayed);
+    const listed = await session.list();
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision comment must be refused before attaching to B; result=${JSON.stringify(shape)}; B comments=${JSON.stringify(listed)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+    assert.deepEqual(listed, [], "no comment may be written on B");
+    assert.equal((await session.reading()).selectedIndex, 1, "the refusal leaves B selected");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a delayed analysis never sends A's own comment identities through B's Step Context", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const created = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: { sessionId: session.sessionId, revision: before.revision, body: "A's own comment" }
+    });
+    assert.notEqual(created.isError, true);
+    const commentId = shapeOf(created).comment?.id;
+    assert.ok(commentId);
+    await session.selectStep(1);
+
+    const delayed = await session.client.callTool({
+      name: "codetour_review_ask",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        commentIds: [commentId],
+        question: "Analyze A after moving to B"
+      }
+    });
+    // The starting tree already refuses this narrower A-id path in review.ask
+    // target validation. The revision guard must preserve that refusal; the
+    // separate stale-revision repro above proves the missing guard for a
+    // request whose ids are valid on the newly selected Step.
+    assert.equal(delayed.isError, true);
+    assert.deepEqual(promptBlocksOf(session.log), [], "A's comment and B's context are never sent together");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a review analysis carrying an old displayed revision cannot analyze the newly selected Step", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const before = await session.reading();
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+
+    // B has a valid retained comment. A request labeled with A's older
+    // revision must be refused before this comment and B's Step Context are
+    // sent, even though the comment itself passes the current-Step validation.
+    const created = await session.client.callTool({
+      name: "codetour_review_comment",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: moved.revision,
+        body: "Comment retained on B"
+      }
+    });
+    assert.notEqual(created.isError, true);
+    const commentId = shapeOf(created).comment?.id;
+    assert.ok(commentId, "the B comment has an identity");
+
+    const delayed = await session.client.callTool({
+      name: "codetour_review_ask",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: before.revision,
+        commentIds: [commentId],
+        question: "Analyze the comment from the old display"
+      }
+    });
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(
+      delayed.isError,
+      true,
+      `a stale-revision analysis must be refused before sending B; result=${JSON.stringify(shapeOf(delayed))}; prompts=${JSON.stringify(prompts)}`
+    );
+    assert.match(JSON.stringify(delayed), /revision|reading moved/i);
+    assert.deepEqual(prompts, [], "neither B's comment nor its Step Context may reach the agent");
+    assert.equal((await session.list()).length, 1, "the refusal preserves B's retained comment");
   } finally {
     await session.cleanup();
   }
