@@ -1,9 +1,16 @@
 # Serve the web reader from the standalone CLI on loopback
 
-> **Superseded by issue #457 (December 2026).** This ADR describes the
-> removed custom HTTP Web reader. The Web renderer and static HTML export were
-> deleted in PR #458 in favor of one standard MCP App rendered by generic
-> MCP Apps Hosts. Kept only as historical design context.
+> **Superseded by issue #457 (December 2026); removal completed and verified
+> by ticket #459.** This ADR describes the removed custom HTTP Web reader. The
+> Web renderer, the static HTML export, the `--no-open` option and this
+> proprietary loopback server were deleted in PR #458 in favor of one standard
+> MCP App (`ui://codetour/reader`) rendered by generic MCP Apps Hosts; #459
+> stabilized that replacement (clean-install build of the server's transitive
+> workspace packages, official-client contract suites on Linux, Windows and
+> macOS) and removed the last web-reader leftovers from `scripts/install-local.sh`.
+> The CLI keeps only the `terminal` and `vscode` renderers. Kept only as
+> historical design context; see `experiments/mcp-apps/README.md` for the
+> replacement.
 
 Status: accepted (spec #383)
 

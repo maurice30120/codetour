@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 
@@ -94,6 +94,39 @@ test("official MCP client can load the same UI and navigate a real Tour", { time
       name: "codetour_step", arguments: { tourId: id, stepIndex: 123 }
     });
     assert.equal(missing.isError, true);
+
+    // A refused step leaves the current selection intact (ticket #459): the
+    // next opening still reads the last validly selected step — no reset, no
+    // mutation by the failed call.
+    const afterMissing = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(afterMissing.isError, true);
+    assert.equal(afterMissing.structuredContent?.selectedTourId, id);
+    assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
+    assert.equal(afterMissing.structuredContent?.step?.title, "Next");
+
+    // A Tour identifier from outside this workspace is refused the same way,
+    // without mutating the selection either (workspace confinement).
+    const foreignRoot = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-foreign-"));
+    try {
+      execFileSync("git", ["init", "-q", foreignRoot]);
+      mkdirSync(path.join(foreignRoot, ".tours"));
+      writeFileSync(path.join(foreignRoot, ".tours", "foreign.tour"), JSON.stringify({
+        title: "Foreign fixture",
+        steps: [{ title: "Foreign step", description: "Not in this workspace", file: "src/x.ts", line: 1 }]
+      }));
+      const foreignId = pathToFileURL(path.join(foreignRoot, ".tours", "foreign.tour")).toString();
+      const foreign = await client.callTool({
+        name: "codetour_step", arguments: { tourId: foreignId, stepIndex: 0 }
+      });
+      assert.equal(foreign.isError, true);
+      const afterForeign = await client.callTool({ name: "show_codetour", arguments: {} });
+      assert.notEqual(afterForeign.isError, true);
+      assert.equal(afterForeign.structuredContent?.selectedTourId, id);
+      assert.equal(afterForeign.structuredContent?.selectedIndex, 1);
+      assert.equal(afterForeign.structuredContent?.step?.title, "Next");
+    } finally {
+      rmSync(foreignRoot, { force: true, recursive: true });
+    }
   } finally {
     await client?.close().catch(() => {});
     child?.kill();

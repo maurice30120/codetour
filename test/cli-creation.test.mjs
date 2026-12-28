@@ -369,7 +369,7 @@ test("create-changes-tour accepts the critical review mode without persisting it
   assert.equal("reviewMode" in tour, false);
 });
 
-test("the created Tours are readable by the existing reader", () => {
+test("the created Tours are readable by the existing readers", () => {
   const root = workspace({}, { git: true });
   const baseRef = commit(root, "base.txt", "base\n", "add base");
   const headRef = commit(root, "feature.ts", "export function feature() {}\n", "add feature");
@@ -400,19 +400,25 @@ test("the created Tours are readable by the existing reader", () => {
   ]);
   assert.equal(changes.status, 0, changes.stderr);
 
-  const projectPage = path.join(root, "project.html");
-  const projectRead = runCli(root, ["Project walkthrough", "--renderer", "html"], {
-    env: { CODETOUR_TEST_HTML_OUTPUT: projectPage }
-  });
-  assert.equal(projectRead.status, 0, projectRead.stderr);
-  assert.match(readFileSync(projectPage, "utf8"), /The feature module\./);
+  // The html renderer was removed with the bespoke browser reader (PR #458,
+  // ticket #459). Readability is verified through the preserved reader seams:
+  // the discovery listing, title resolution and workspace validation.
+  const listed = runCli(root, ["--internal-list-tours"]);
+  assert.equal(listed.status, 0, listed.stderr);
+  const titles = JSON.parse(listed.stdout).map(tour => tour.title);
+  assert.ok(titles.includes("Project walkthrough"), "the project Tour is discoverable");
+  assert.ok(titles.includes("Changes walkthrough"), "the changes Tour is discoverable");
 
-  const changesPage = path.join(root, "changes.html");
-  const changesRead = runCli(root, ["Changes walkthrough", "--renderer", "html"], {
-    env: { CODETOUR_TEST_HTML_OUTPUT: changesPage }
-  });
-  assert.equal(changesRead.status, 0, changesRead.stderr);
-  assert.match(readFileSync(changesPage, "utf8"), /The new function\./);
+  const resolved = runCli(root, ["--internal-resolve-tour", "Project walkthrough"]);
+  assert.equal(resolved.status, 0, resolved.stderr);
+  assert.equal(JSON.parse(resolved.stdout).title, "Project walkthrough");
+
+  for (const created of [project, changes]) {
+    const tourPath = JSON.parse(created.stdout).tourPath;
+    const valid = runCli(root, ["--internal-validate-tour", tourPath]);
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(JSON.parse(valid.stdout).ok, true, tourPath + " validates against its workspace");
+  }
 });
 
 test("--workspace selects the creation workspace independently of the current directory", () => {

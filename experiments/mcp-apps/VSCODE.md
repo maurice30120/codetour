@@ -10,15 +10,20 @@ https://code.visualstudio.com/api/extension-guides/ai/mcp
 ## Setup
 
 This experimental package currently imports CodeTour's TypeScript directly.
-Install the root dependencies and then the experiment's local dependencies.
-Run these commands from the CodeTour checkout:
+Install the root dependencies, the description-renderer dependencies and then
+the experiment's local dependencies. Run these commands from the CodeTour
+checkout:
 
 ```bash
-npm install
-cd experiments/mcp-apps
-npm install
-npm run test:contract
+npm ci
+npm ci --prefix packages/description-renderer
+npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund
+npm run build --prefix experiments/mcp-apps
 ```
+
+The build compiles the transitive workspace packages the server imports
+(`codetour-description-renderer` and `codetour-agent-management`) before the
+UI bundle, so a clean checkout needs no pre-existing artifacts (ticket #459).
 
 Open the root CodeTour repository or another Git workspace containing Tours in
 VS Code. Create a workspace-root `.mcp.json` in the workspace you're testing,
@@ -77,8 +82,9 @@ The old browser reader and its static HTML export are removed in this branch. No
 - The CodeTour extension and Zed ACP port remain unchanged.
 - The harness can apply permissions and tool filters; `readOnlyHint` is
   an annotation, not a bypass of approval.
-- A build/typecheck/runtime verification is still necessary; this code has
-  **not** yet passed a local build or VS Code runtime test.
+- The build, typecheck and official-client protocol contract are verified in
+  CI on Linux, Windows and macOS (ticket #459); a **VS Code runtime test has
+  not yet been performed** and remains a required acceptance check.
 
 ## Next gate
 

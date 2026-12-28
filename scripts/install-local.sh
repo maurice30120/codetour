@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build this checkout and install it on this machine: the VS Code extension,
 # the `codetour` command on PATH, the Pi and GitHub Copilot CLI integrations,
-# and, on request, the standalone archive that carries the local web reader.
+# and, on request, the standalone CLI archive.
 #
 # Every run replaces what the previous run installed with the revision it just
 # built, so re-run it after source changes. It only writes into this checkout's
@@ -27,8 +27,8 @@ Targets:
 
 Options:
   --standalone[=DIR]    also build the standalone archive (default:
-                        $TMPDIR/codetour-standalone), the artifact that serves
-                        the local web reader without the global install
+                        $TMPDIR/codetour-standalone), the standalone CLI
+                        usable without the global install
   --verify              run the fast type check and the standalone test suite
                         against the build before installing anything
   --dry-run             print every step without running it; nothing is built,
@@ -119,10 +119,11 @@ prepare_codetour_dependencies() {
 
 # The generated modules travel inside the bundle: a local build must regenerate
 # them from the sources it just checked out, or the installed reader serves the
-# previous revision's assets, plugins and review skill.
+# previous revision's plugins and review skill. The removed web reader has no
+# embed step left; its script was deleted with the renderer (PR #458, #459).
 regenerate_embedded_sources() {
   local script
-  for script in embed:copilot-plugin embed:pi-plugin embed:web-assets embed:review-skill; do
+  for script in embed:copilot-plugin embed:pi-plugin embed:review-skill; do
     run npm --prefix "$ct" run "$script"
   done
 }
@@ -271,7 +272,7 @@ printf '\nInstallation complete. Start new sessions in a trusted project.\n'
 (( pi == 0 )) || printf 'Pi: /codetour-read and /codetour-write.\n'
 (( copilot == 0 )) || printf 'Copilot: /codetour-read and /codetour-write.\n'
 if (( standalone )); then
-  printf 'Standalone archive: %s (run its codetour launcher with --renderer web).\n' "$standalone_dir"
+  printf 'Standalone archive: %s (run its codetour launcher; terminal is the default renderer).\n' "$standalone_dir"
 fi
 if (( vscode_only == 0 )); then
   printf 'The global codetour command is a copy of this checkout: this script replaces it on every run.\n'

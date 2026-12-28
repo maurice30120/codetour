@@ -93,7 +93,12 @@ test("CLI errors do not write or launch", () => {
     assert.match(run(empty, ["Architecture"]).stderr, /Git worktree/);
     assert.notEqual(run(root, ["Missing Tour"]).status, 0);
     assert.match(run(root, ["Missing Tour"]).stderr, /not found/);
-    assert.match(run(root, ["Architecture", "--renderer", "unknown"]).stderr, /Unknown renderer/);
+    // The web and html renderers were removed with the bespoke browser reader
+    // (PR #458, ticket #459): only terminal and vscode remain, and the removed
+    // names must keep being refused rather than silently accepted.
+    for (const removed of ["unknown", "web", "html"]) {
+      assert.match(run(root, ["Architecture", "--renderer", removed]).stderr, /Unknown renderer/);
+    }
     assert.match(run(root, ["Architecture", "--unexpected"]).stderr, /Unknown option/);
     assert.match(run(root, ["Architecture", "--renderer"]).stderr, /Missing value/);
   } finally {

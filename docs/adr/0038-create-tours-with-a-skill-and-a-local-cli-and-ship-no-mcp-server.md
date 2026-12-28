@@ -1,5 +1,19 @@
 # Create Tours with a skill and a local CLI, and ship no MCP server
 
+> **Amended by issue #457 (December 2026), stabilized by ticket #459: a
+> reading-only exception.** Spec #457 migrates the CodeTour *reader* to one
+> standard MCP App: `experiments/mcp-apps/` serves the `ui://codetour/reader`
+> resource with the model-visible `show_codetour` opening tool and the
+> app-only, read-only `codetour_step` selection tool, reusing the production
+> discovery, title and description code. This is a deliberate, bounded
+> exception to "ship no MCP server": it covers **reading only** — Tour
+> discovery, titles, step selection and descriptions. **Generation is
+> unchanged and stays out of MCP**: Tours are still created exclusively by the
+> shipped skill and the local `codetour create-project-tour` /
+> `create-changes-tour` commands; no generation tool, prompt or `codetour mcp`
+> entry is reintroduced, and the reader server exposes no write capability.
+> The text below remains the decision of record for generation.
+
 CodeTour used to generate Tours through a stdio MCP server: the VS Code
 extension registered one definition provider per workspace folder (former ADR 0006),
 the standalone artifact embedded the same entry behind a reserved `mcp` token
