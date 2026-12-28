@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["server.ts", "main.ts", "vite.config.ts"]
+  "include": ["server.ts", "main.ts", "vite.config.ts", "reading-session.test.ts"]
 }

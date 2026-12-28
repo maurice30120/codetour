@@ -33,6 +33,10 @@ type Step = {
   targetUrl?: string;
 };
 type Reading = {
+  /** The reading-session identity the server issued (ticket #464). */
+  sessionId: string;
+  /** The selection revision of this reading (ticket #464). */
+  revision: number;
   tours: TourLabel[];
   selectedTourId: string | null;
   selectedIndex: number;
@@ -70,6 +74,9 @@ const error = element<HTMLParagraphElement>("error");
 
 let reading: Reading | null = null;
 let sequence = 0;
+/** The session this view is associated with, and the newest revision painted. */
+let sessionId: string | null = null;
+let lastRevision = -1;
 const app = new App({ name: "CodeTour MCP App", version: "0.1.0" });
 
 function fillSelect(select: HTMLSelectElement, items: { value: string; label: string }[], selected: string) {
@@ -200,15 +207,52 @@ function readResult(result: { structuredContent?: unknown; isError?: boolean }) 
   return value as Reading;
 }
 
+/**
+ * The session identity a minimal opening acknowledgement carries (ticket
+ * #461): the opening result holds no reading data, only the opaque handle the
+ * View presents back on every app-only call (ticket #464). `null` when the
+ * result carries no identity.
+ */
+function openingSessionId(result: { structuredContent?: unknown }): string | null {
+  const value = result.structuredContent;
+  if (value && typeof value === "object" && typeof (value as { sessionId?: unknown }).sessionId === "string") {
+    return (value as { sessionId: string }).sessionId;
+  }
+  return null;
+}
+
+/**
+ * Whether a result may repaint this view (ticket #464): a response that
+ * settled against an older selection revision belongs to a selection the
+ * reader has left, so it is ignored; a different session identity is a new
+ * association and repaints whatever it carries.
+ */
+function adopt(value: Reading): boolean {
+  if (value.sessionId !== sessionId) {
+    sessionId = value.sessionId;
+    lastRevision = value.revision;
+    return true;
+  }
+  if (value.revision < lastRevision) {
+    return false;
+  }
+  lastRevision = value.revision;
+  return true;
+}
+
 async function change(tourId: string, stepIndex: number) {
   const current = ++sequence;
   error.textContent = "";
   try {
     const result = await app.callServerTool({
       name: "codetour_step",
-      arguments: { tourId, stepIndex }
+      // The association is explicit (ticket #464): every call presents the
+      // session identity the opening result issued, never a thread identity.
+      arguments: { sessionId: sessionId ?? undefined, tourId, stepIndex }
     });
-    if (current === sequence) render(readResult(result));
+    if (current !== sequence) return;
+    const value = readResult(result);
+    if (adopt(value)) render(value);
   } catch (cause) {
     if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
   }
@@ -216,15 +260,28 @@ async function change(tourId: string, stepIndex: number) {
 
 // Ticket #461: the opening result carries no reading data, so the View fetches
 // the current reading itself through the app-only codetour_reading tool — on
-// connect and whenever the Host delivers a tool result (the opening
-// acknowledgement). The server restores the workspace's current selection.
+// connect and whenever the Host delivers the opening acknowledgement. The
+// session identity is presented explicitly on every call (ticket #464); when
+// the View holds none yet it opens a session to obtain one.
 async function refresh() {
   const current = ++sequence;
   error.textContent = "";
   try {
     await connected;
-    const result = await app.callServerTool({ name: "codetour_reading", arguments: {} });
-    if (current === sequence) render(readResult(result));
+    if (!sessionId) {
+      const opened = await app.callServerTool({ name: "show_codetour", arguments: {} });
+      const id = openingSessionId(opened);
+      if (!id) throw new Error("The opening result carried no session identity.");
+      sessionId = id;
+      lastRevision = -1;
+    }
+    const result = await app.callServerTool({
+      name: "codetour_reading",
+      arguments: { sessionId }
+    });
+    if (current !== sequence) return;
+    const value = readResult(result);
+    if (adopt(value)) render(value);
   } catch (cause) {
     if (current === sequence) error.textContent = cause instanceof Error ? cause.message : String(cause);
   }
@@ -240,14 +297,35 @@ next.addEventListener("click", () => {
 });
 
 // Register the tool result handler before connect so no Host delivery is
-// missed. The delivered result is the minimal opening acknowledgement (#461):
-// it carries no reading data, so the View fetches the reading itself.
-app.ontoolresult = () => { void refresh(); };
+// missed. A delivered result is either the minimal opening acknowledgement
+// (#461: the session identity only, no reading data) — adopt the identity and
+// fetch the reading — or a full reading the Host relayed, painted directly.
+app.ontoolresult = result => {
+  const value = result.structuredContent;
+  const isFullReading = value !== null && typeof value === "object" && "tours" in value;
+  if (isFullReading) {
+    try {
+      const reading = readResult(result);
+      if (adopt(reading)) render(reading);
+    } catch (cause) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
+    return;
+  }
+  const id = openingSessionId(result);
+  if (id) {
+    if (id !== sessionId) {
+      sessionId = id;
+      lastRevision = -1;
+    }
+    void refresh();
+  }
+};
 app.onerror = cause => { error.textContent = String(cause); };
 app.onteardown = async () => ({});
 const connected = app.connect().catch(cause => {
   error.textContent = cause instanceof Error ? cause.message : String(cause);
 });
 // Fetch on connect as well: a Host that opens the View without delivering a
-// tool result still leaves the View with the current reading.
+// tool result still leaves the View with the current reading (#461).
 void connected.then(() => refresh());

@@ -64,6 +64,8 @@ function envWith(workspaceRoot: string): Record<string, string> {
 
 /** The reading the tools project into structuredContent, as the UI reads it. */
 interface ReadingShape {
+  sessionId?: string;
+  revision?: number;
   selectedTourId?: string;
   selectedIndex?: number;
   step?: {
@@ -85,10 +87,18 @@ function readingOf(result: { structuredContent?: unknown }): ReadingShape {
  * the View fetches the current reading itself through the app-only
  * `codetour_reading` tool. Returns the reading the View renders.
  */
-async function openAndRead(client: Client): Promise<ReadingShape> {
-  const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+async function openAndRead(client: Client, sessionId?: string): Promise<ReadingShape> {
+  const opened = await client.callTool({
+    name: "show_codetour",
+    arguments: sessionId ? { sessionId } : {}
+  });
   assert.notEqual(opened.isError, true);
-  const reading = await client.callTool({ name: "codetour_reading", arguments: {} });
+  // The opening result is the minimal acknowledgement (#461): the opaque
+  // session identity, not reading data. The reading is fetched through the
+  // app-only codetour_reading tool, presenting that identity (#464).
+  const id = (opened.structuredContent as { sessionId?: string } | undefined)?.sessionId;
+  assert.ok(id, "the minimal opening returned a session identity");
+  const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId: id } });
   assert.notEqual(reading.isError, true);
   return readingOf(reading);
 }
@@ -246,6 +256,8 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       );
 
       const opened = await openAndRead(client);
+      const sessionId = opened.sessionId;
+      assert.equal(typeof sessionId, "string", "the opening issues the reading-session identity (ticket #464)");
       assert.equal(typeof opened.selectedTourId, "string");
       assert.equal(opened.step?.title, "Beginning");
       // Ticket #468 ships in the bundle too: the step carries the shared Step
@@ -256,7 +268,7 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
 
       const second = await client.callTool({
         name: "codetour_step",
-        arguments: { tourId: opened.selectedTourId, stepIndex: 1 }
+        arguments: { sessionId, tourId: opened.selectedTourId, stepIndex: 1 }
       });
       assert.notEqual(second.isError, true);
       const navigated = readingOf(second);
@@ -270,10 +282,10 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       // A refused Step leaves the current selection intact (ticket #459).
       const missing = await client.callTool({
         name: "codetour_step",
-        arguments: { tourId: opened.selectedTourId, stepIndex: 123 }
+        arguments: { sessionId, tourId: opened.selectedTourId, stepIndex: 123 }
       });
       assert.equal(missing.isError, true);
-      const afterMissing = await openAndRead(client);
+      const afterMissing = await openAndRead(client, sessionId);
       assert.equal(afterMissing.selectedTourId, opened.selectedTourId);
       assert.equal(afterMissing.selectedIndex, 1);
 

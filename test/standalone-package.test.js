@@ -285,14 +285,18 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     assert.ok(served.includes(`<script type="module" crossorigin nonce="${nonce}">`));
 
     // Ticket #461 ships in the archive too: the opening result is a minimal
-    // acknowledgement (no reading data), and the View fetches the reading
-    // itself through the app-only codetour_reading tool.
+    // acknowledgement (only the opaque session identity, no reading data), and
+    // the View fetches the reading itself through the app-only codetour_reading
+    // tool, presenting that identity (ticket #464).
     const opened = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(opened.isError, true);
-    assert.equal(opened.structuredContent, undefined, "the opening result carries no reading data");
-    const first = await client.callTool({ name: "codetour_reading", arguments: {} });
+    assert.deepEqual(Object.keys(opened.structuredContent ?? {}), ["sessionId"], "the opening result carries only the session identity, no reading data");
+    const sessionId = opened.structuredContent?.sessionId;
+    assert.equal(typeof sessionId, "string");
+    const first = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
     assert.notEqual(first.isError, true);
     const id = first.structuredContent?.selectedTourId;
+    assert.equal(first.structuredContent?.sessionId, sessionId);
     assert.equal(typeof id, "string");
     assert.equal(first.structuredContent?.step?.title, "Beginning");
     // Ticket #468 ships in the archive too: the step carries the shared Step
@@ -301,7 +305,7 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     assert.equal(typeof first.structuredContent?.step?.provenance, "string");
 
     const second = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1);
