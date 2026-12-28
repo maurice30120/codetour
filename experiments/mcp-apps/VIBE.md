@@ -38,7 +38,9 @@ impersonate another:
 ## Host environment (verified, read-only inspection)
 
 - **Mistral Vibe 3.2.9**, distributed build installed as the `mistral-vibe`
-  uv tool (`vibe --version` → `vibe 3.2.9`). Three components matter:
+  uv tool (`vibe --version` → `vibe 3.2.9`). This is the **published,
+  distributed version** — not a build of `main`; every result below describes
+  that published version only. Three components matter:
   - `vibe-app-server` 3.2.9 — the Python App Server every client talks to
     (stdio JSON-RPC, newline-delimited); it owns the MCP routes and serves
     `session/mcpApp/readResource` and `session/mcpApp/callTool`.
@@ -97,6 +99,18 @@ vibe mcp add codetour --transport stdio \
   pins; the App Server spawns it per session.
 
 ## Verification record — App Server boundary (verified live, no model call)
+
+**Configuration actually tried** (spec #490 documentation decision): published
+Vibe 3.2.9 (uv tool, not `main`); transport **stdio** (`vibe mcp add
+--transport stdio`, the App Server spawning `node dist/cli.js mcp-app serve
+--stdio` per session); launch via the App Server's public stdio JSON-RPC;
+server version vibe-app-server 3.2.9, client probe 0.1.0; CodeTour revision
+`3527253` (integration tip, bundle built with Node 24.18.0); workspace the
+fixture Git worktree named by `CODETOUR_WORKSPACE`. **Permissions needed:
+none beyond registering the server** — the App Server serves app-initiated
+calls without asking the user (its own rule: an app-visible tool "runs when
+the app calls it"; only explicit denial rules and user tool filters refuse),
+and no approval prompt appeared in any run.
 
 Method: the distributed `vibe-app-server` 3.2.9 was driven over its public
 stdio JSON-RPC protocol — the same boundary a graphical client uses — with
