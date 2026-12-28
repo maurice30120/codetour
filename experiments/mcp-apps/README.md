@@ -26,10 +26,18 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   bundle receives sanitized HTML and never instantiates its own Markdown engine
   or sanitizer. Local images arrive inlined as `data:` URIs; an unavailable
   image becomes the shared compact warning and leaves the text and navigation
-  usable. Mermaid fences still reach the bundle as the author's source
-  (`diagramMode: "source"`, ADR 0045); diagram drawing is ticket #467.
-  CodeTour Step conversations, code navigation and the Step Diff Link are
-  intentionally *not* implemented yet.
+  usable. Mermaid fences are drawn by the shared description renderer in its
+  default rasterized mode (ADR 0045, amended for this surface by ticket #467):
+  the bundle has no Mermaid runtime of its own and its CSP forbids fetching
+  one, so — like the web reader and the static export — it receives each
+  captioned fence as a sanitized SVG `data:` URI through the same ADR 0007
+  pipeline. The bundle adds zoom, pan and reset controls over that image
+  (pure view-state module `diagramView.ts`, unit-tested; no diagram source is
+  re-rendered client-side). An invalid fence shows the shared compact warning
+  inline without blocking the description or navigation, and a hostile fence
+  is neutralized by the renderer's strict mode plus `sanitizeSvg` beneath the
+  bundle CSP. CodeTour Step conversations, code navigation and the Step Diff
+  Link are intentionally *not* implemented yet.
 - Tool data is projected into the UI through `structuredContent`, with a short
   fallback `content` message for clients that do not support MCP Apps. The step
   carries both the prepared Markdown (`description`, the text fallback) and the
@@ -94,6 +102,14 @@ rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
 filtering of scripts, event-handler attributes and dangerous URIs; the served
 bundle's CSP (no external origin, per-read script nonce matching the inlined
 script tag); and an unavailable image leaving the text and navigation usable.
+Since ticket #467 the contract also verifies: an existing captioned Mermaid
+fence drawn as a sanitized SVG image through the shared pipeline; the served
+bundle carrying the diagram zoom/reset controls under the unchanged CSP; an
+invalid Mermaid syntax producing the readable shared warning without blocking
+the description or navigation; and a hostile Mermaid fence (script injection
+in labels, `javascript:`/external click callbacks) rendered as sanitized SVG
+with no executable markup and no external reference. `npm run test:ui` runs
+the unit tests of the diagram view-state module (zoom/pan/reset transitions).
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 

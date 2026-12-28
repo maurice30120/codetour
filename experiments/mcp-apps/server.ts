@@ -88,8 +88,14 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
   // renderMarkdownToHtml every extension-owned HTML surface uses. The bundle
   // never instantiates its own Markdown engine or sanitizer; the sanitized
   // HTML travels beside the prepared Markdown, which stays the text fallback.
+  // Diagrams use the renderer's default rasterized mode (ADR 0045, amended
+  // for this surface by ticket #467): the single-file bundle has no Mermaid
+  // runtime of its own and its CSP forbids fetching one, so — like the web
+  // reader and the static export — it receives the author's fence drawn by
+  // the shared renderer as a sanitized SVG data URI. Zoom, pan and reset are
+  // client-side presentation over that image, not a second rendering engine.
   const description = step
-    ? await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+    ? await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "rasterized" })
     : null;
   return {
     tours: tours.map(tour => ({
