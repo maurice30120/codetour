@@ -1087,15 +1087,18 @@ checkout and the shared basic-host checkout were left untouched (Playwright
 output artifacts written into the main checkout's `.playwright-mcp/` by the
 automation were removed after every call).
 
-### Merge integration verification (final tree `b14393c`)
+### Merge integration verification (final tree `89911e2`, content identical to the verified `b14393c`/`fb6266a` tree)
 
 While this ticket worked, the integration branch advanced from `5ed664c` to
 `4c5aa89` (merge of `fix/457-agent-path` — the trusted PATH recording in the
-VS Code MCP registration). `git merge integration/457-mcp-apps-acp` into
-`ticket/457-470` produced merge commit `b14393c` with no conflicts (the
-incoming changes touched `USER-GUIDE.md`, ADR 0054, `VSCODE.md`'s setup
-section, `src/cli/hostConfiguration.ts` and its test — disjoint from this
-ticket's record sections). The wording above was updated to reflect that the
+VS Code MCP registration), then was re-created as `53a8881` with an
+**identical tree** (empty diff). `git merge integration/457-mcp-apps-acp`
+into `ticket/457-470` produced merge commits `b14393c` then `89911e2` with no
+conflicts (the incoming changes touched `USER-GUIDE.md`, ADR 0054,
+`VSCODE.md`'s setup section, `src/cli/hostConfiguration.ts` and its test —
+disjoint from this ticket's record sections), and the final HEAD tree is
+byte-identical to the tree the checks below ran on (the only delta is this
+record's own Markdown). The wording above was updated to reflect that the
 PATH fix is merged while its live GUI-launched-host gate remains open. All
 checks below were rerun on the merged tree with Node 24.18.0 / npm 12.0.1:
 
