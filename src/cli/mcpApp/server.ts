@@ -13,6 +13,7 @@
  * the skill and the local creation commands, and no write capability is
  * exposed here.
  */
+import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -20,6 +21,7 @@ import { z } from "zod";
 import { discoverWorkspaceTours, repositoryRoot } from "../workspaceTours";
 import { stepTitle } from "../displayedStep";
 import { renderStepDescriptionMarkdown } from "../stepDescription";
+import { renderMarkdownToHtml } from "../../player/markdown";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js); a
 // compiled test, the experiment or another embedder runs without it.
@@ -104,6 +106,20 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
     readingSelections.set(workspace, { tourId: selected.id, stepIndex: index });
   }
   const step = selected?.steps[index];
+  // One shared pipeline (ADR 0007): the prepared Markdown of
+  // renderStepDescriptionMarkdown, converted to sanitized HTML by the same
+  // renderMarkdownToHtml every extension-owned HTML surface uses. The bundle
+  // never instantiates its own Markdown engine or sanitizer; the sanitized
+  // HTML travels beside the prepared Markdown, which stays the text fallback.
+  // Diagrams use the renderer's default rasterized mode (ADR 0045, amended
+  // for this surface by ticket #467): the single-file bundle has no Mermaid
+  // runtime of its own and its CSP forbids fetching one, so — like the web
+  // reader and the static export — it receives the author's fence drawn by
+  // the shared renderer as a sanitized SVG data URI. Zoom, pan and reset are
+  // client-side presentation over that image, not a second rendering engine.
+  const description = step
+    ? await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "rasterized" })
+    : null;
   return {
     tours: tours.map(tour => ({
       id: tour.id,
@@ -112,11 +128,12 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
     })),
     selectedTourId: selected?.id ?? null,
     selectedIndex: index,
-    step: step ? {
+    step: step && description !== null ? {
       title: stepTitle(step, index),
       target: step.file || step.uri || step.directory || step.view || "",
       line: step.line ?? null,
-      description: await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
+      description,
+      descriptionHtml: renderMarkdownToHtml(description)
     } : null,
     message: selected ? "This Tour has no steps." : "No Tours in this workspace."
   };
@@ -133,6 +150,31 @@ function answer(reading: Awaited<ReturnType<typeof currentReading>>) {
   return { content: [{ type: "text" as const, text: summary || "No Tour available." }], structuredContent: reading };
 }
 
+/**
+ * Stamps a fresh per-read CSP nonce on the built bundle (ticket #466): the
+ * CSP meta and the inlined module script carry the same nonce, so script-src
+ * needs no 'unsafe-inline' and inline event-handler attributes stay blocked
+ * by the policy itself. vite does not preserve extra attributes when it
+ * inlines the script, so the nonce is stamped on the built tag here. Fails
+ * closed: without the nonce on its only script the bundle cannot run under
+ * its own policy.
+ *
+ * The placeholder is replaced with split/join rather than replaceAll because
+ * the root compile targets ES2019, whose lib has no replaceAll.
+ */
+function stampCspNonce(html: string): string {
+  const nonce = randomBytes(16).toString("base64url");
+  const substituted = html.split("__CSP_NONCE__").join(nonce);
+  const stamped = substituted.replace(
+    '<script type="module" crossorigin>',
+    `<script type="module" crossorigin nonce="${nonce}">`
+  );
+  if (stamped === substituted) {
+    throw new Error("The built bundle's module script tag changed shape; cannot stamp the CSP nonce.");
+  }
+  return stamped;
+}
+
 export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   const server = new McpServer({ name: "codetour", version: cliVersion() });
 
@@ -141,7 +183,17 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     description: "Open the guided CodeTour reader for this workspace.",
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true },
-    _meta: { ui: { resourceUri: READER_RESOURCE_URI } }
+    _meta: {
+      ui: {
+        resourceUri: READER_RESOURCE_URI,
+        // App-only (ticket #460, spec #457 decision 2): the model neither sees
+        // nor calls the opening tool. The reader opens on an explicit user
+        // action from the Host's own UI — globally (app list) or inside a
+        // thread — with no arguments; ACP never forces an opening.
+        visibility: ["app"],
+        entrypoints: [{ type: "global" }, { type: "thread" }]
+      }
+    }
   }, async () => answer(await currentReading()));
 
   registerAppTool(server, "codetour_step", {
@@ -157,7 +209,7 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
       contents: [{
         uri: READER_RESOURCE_URI,
         mimeType: RESOURCE_MIME_TYPE,
-        text: await options.loadReaderHtml()
+        text: stampCspNonce(await options.loadReaderHtml())
         // No network access or external origin is required by this bundled UI.
       }]
     })

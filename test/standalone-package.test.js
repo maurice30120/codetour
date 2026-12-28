@@ -259,10 +259,22 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
     await client.connect(transport);
     const tools = (await client.listTools()).tools;
     assert.deepEqual(tools.map(tool => tool.name).sort(), ["codetour_step", "show_codetour"]);
+    // Ticket #460 ships in the archive too: the opening tool is app-only
+    // with global and thread Entrypoints.
+    const opening = tools.find(tool => tool.name === "show_codetour");
+    assert.deepEqual(opening?._meta?.ui?.visibility, ["app"]);
+    assert.deepEqual(opening?._meta?.ui?.entrypoints, [{ type: "global" }, { type: "thread" }]);
 
     const resource = await client.readResource({ uri: "ui://codetour/reader" });
     assert.equal(resource.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
     assert.match(resource.contents[0]?.text ?? "", /CodeTour MCP App/);
+    // Ticket #466 ships in the archive too: the served UI carries its CSP
+    // with a fresh per-read nonce stamped on the inlined module script.
+    const served = resource.contents[0]?.text ?? "";
+    assert.doesNotMatch(served, /__CSP_NONCE__/);
+    const nonce = /script-src 'nonce-([A-Za-z0-9_-]+)'/.exec(served)?.[1];
+    assert.ok(nonce, "script-src requires a nonce");
+    assert.ok(served.includes(`<script type="module" crossorigin nonce="${nonce}">`));
 
     const first = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(first.isError, true);

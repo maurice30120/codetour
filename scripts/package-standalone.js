@@ -22,10 +22,12 @@ const targets = {
 // installer writes and — since ticket #471 — the reading-only MCP App server
 // (`codetour mcp-app serve`) with its runtime dependencies, bundled so an
 // installed archive needs no development checkout. That addition measured
-// 8,271,859 bytes on macOS arm64 (the bundle was 6,901,524 bytes after the
-// retired generation MCP server was removed), so the budget keeps a finite
-// margin above the measurement instead of growing unbounded. Update it with a
-// new measurement when the bundle intentionally grows.
+// 8,271,859 bytes on macOS arm64 (8,272,394 after tickets #460/#466/#467
+// added the shared Markdown pipeline and diagram view to the same bundle;
+// the bundle was 6,901,524 bytes after the retired generation MCP server was
+// removed), so the budget keeps a finite margin above the measurement instead
+// of growing unbounded. Update it with a new measurement when the bundle
+// intentionally grows.
 const MAX_CLI_BUNDLE_BYTES = 9_600_000;
 
 function command(bin, args) {

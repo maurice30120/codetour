@@ -1,8 +1,9 @@
 import { App } from "@modelcontextprotocol/ext-apps";
+import { enhanceDiagrams } from "./diagramView";
 
 type StepLabel = { index: number; title: string };
 type TourLabel = { id: string; title: string; steps: StepLabel[] };
-type Step = { title: string; target: string; line: number | null; description: string };
+type Step = { title: string; target: string; line: number | null; description: string; descriptionHtml?: string };
 type Reading = {
   tours: TourLabel[];
   selectedTourId: string | null;
@@ -23,7 +24,7 @@ const next = element<HTMLButtonElement>("next");
 const position = element<HTMLSpanElement>("position");
 const title = element<HTMLHeadingElement>("title");
 const target = element<HTMLDivElement>("target");
-const description = element<HTMLPreElement>("description");
+const description = element<HTMLDivElement>("description");
 const error = element<HTMLParagraphElement>("error");
 
 let reading: Reading | null = null;
@@ -55,8 +56,20 @@ function render(value: Reading) {
   target.textContent = value.step?.target
     ? value.step.target + (value.step.line ? ":" + value.step.line : "")
     : "";
-  // Do not interpolate Tour Markdown as HTML; its content is untrusted.
-  description.textContent = value.step?.description ?? "";
+  // The server converts the prepared Markdown through the one shared ADR 0007
+  // pipeline (renderMarkdownToHtml) and the bundle renders that sanitized
+  // HTML; it never instantiates its own Markdown engine or sanitizer, and the
+  // bundle's CSP denies any external load. The prepared Markdown remains the
+  // text-only fallback when no sanitized HTML was provided.
+  if (value.step?.descriptionHtml !== undefined) {
+    description.innerHTML = value.step.descriptionHtml;
+  } else {
+    description.textContent = value.step?.description ?? "";
+  }
+  // Ticket #467: drawn Mermaid diagrams (sanitized SVG data URIs from the
+  // shared renderer) gain zoom, pan and reset controls. A no-op when the
+  // description carries no diagram.
+  enhanceDiagrams(description);
   error.textContent = "";
 }
 

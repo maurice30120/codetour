@@ -84,6 +84,14 @@ For testing, launch VS Code with a **Copilot** agent session that has the
 `show_codetour` tool. The resource `ui://codetour/reader` should appear
 inline in the Copilot conversation.
 
+> **Ticket #460 changed the opening flow.** `show_codetour` is now app-only
+> (`visibility: ["app"]`) with `global` and `thread` Entrypoints, so a model
+> no longer sees or calls it by default: the reader opens on a user action
+> from the Host's own UI. Whether VS Code surfaces those Entrypoints (and the
+> spec's opt-in experimental fallback that exposes only `show_codetour` to the
+> model) is validated in ticket #463; the model-invoked flow described above
+> applies only to that explicit opt-in, not to the default configuration.
+
 Expected evidence:
 - Tool metadata has `_meta.ui.resourceUri`.
 - One real Tour is displayed in a sandboxed UI with at least two Steps.
@@ -100,7 +108,12 @@ The old browser reader and its static HTML export are removed in this branch. No
 ## Important limitations
 
 - MCP Apps in VS Code are supported **inline**, not a permanent CodeTour dock.
-- This spike renders Markdown as *plain text*, not as a rich Markdown renderer.
+- Descriptions render as rich Markdown (headings, lists, links, code blocks,
+  images) through the shared ADR 0007 pipeline, sanitized server-side. Mermaid
+  fences are drawn by the shared description renderer as sanitized SVG data
+  URIs (ADR 0045 rasterized mode — the bundle has no Mermaid runtime of its
+  own), with zoom, pan and reset controls in the bundle (ticket #467); an
+  invalid fence shows the shared compact warning without blocking reading.
 - This spike does **not** control the editor or implement navigation to the line.
 - The CodeTour extension and Zed ACP port remain unchanged.
 - The harness can apply permissions and tool filters; `readOnlyHint` is

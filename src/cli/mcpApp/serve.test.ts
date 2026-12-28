@@ -66,7 +66,7 @@ function envWith(workspaceRoot: string): Record<string, string> {
 interface ReadingShape {
   selectedTourId?: string;
   selectedIndex?: number;
-  step?: { title?: string; description?: string } | null;
+  step?: { title?: string; description?: string; descriptionHtml?: string } | null;
 }
 
 function readingOf(result: { structuredContent?: unknown }): ReadingShape {
@@ -79,8 +79,14 @@ function resourceTextOf(resource: { contents?: unknown }): { mimeType?: string; 
   return { mimeType: content?.mimeType, text: content?.text ?? "" };
 }
 
-function uiOf(tool: { _meta?: unknown } | undefined): { resourceUri?: string; visibility?: string[] } | undefined {
-  return (tool?._meta as { ui?: { resourceUri?: string; visibility?: string[] } } | undefined)?.ui;
+function uiOf(tool: { _meta?: unknown } | undefined): {
+  resourceUri?: string;
+  visibility?: string[];
+  entrypoints?: { type?: string }[];
+} | undefined {
+  return (tool?._meta as {
+    ui?: { resourceUri?: string; visibility?: string[]; entrypoints?: { type?: string }[] };
+  } | undefined)?.ui;
 }
 
 /** Reads a child process's standard error while its standard output is the wire. */
@@ -190,6 +196,11 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       const opening = tools.find(tool => tool.name === "show_codetour");
       const selection = tools.find(tool => tool.name === "codetour_step");
       assert.equal(uiOf(opening)?.resourceUri, "ui://codetour/reader");
+      // Ticket #460 ships in the bundle too: the opening tool is app-only
+      // with global and thread Entrypoints, so the model neither sees nor
+      // calls it — the reader opens on a user action from the Host's own UI.
+      assert.deepEqual(uiOf(opening)?.visibility, ["app"]);
+      assert.deepEqual(uiOf(opening)?.entrypoints, [{ type: "global" }, { type: "thread" }]);
       assert.deepEqual(uiOf(selection)?.visibility, ["app"]);
 
       // The single-file UI ships next to the bundle and is served as the resource.
@@ -197,6 +208,15 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       const resourceContent = resourceTextOf(resource);
       assert.equal(resourceContent.mimeType, RESOURCE_MIME_TYPE);
       assert.match(resourceContent.text, /CodeTour MCP App/);
+      // Ticket #466 ships in the bundle too: the served UI carries its CSP
+      // with a fresh per-read nonce stamped on the inlined module script.
+      assert.doesNotMatch(resourceContent.text, /__CSP_NONCE__/);
+      const nonce = /script-src 'nonce-([A-Za-z0-9_-]+)'/.exec(resourceContent.text)?.[1];
+      assert.ok(nonce, "script-src requires a nonce");
+      assert.ok(
+        resourceContent.text.includes(`<script type="module" crossorigin nonce="${nonce}">`),
+        "the inlined module script carries the same nonce as the policy"
+      );
 
       const first = await client.callTool({ name: "show_codetour", arguments: {} });
       assert.notEqual(first.isError, true);
@@ -213,6 +233,9 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       assert.equal(navigated.selectedIndex, 1);
       assert.equal(navigated.step?.title, "Next");
       assert.equal(navigated.step?.description, "Second description");
+      // Tickets #466/#467 ship in the bundle too: the step carries the
+      // sanitized HTML of the shared ADR 0007 pipeline beside the Markdown.
+      assert.match(navigated.step?.descriptionHtml ?? "", /Second description/);
 
       // A refused Step leaves the current selection intact (ticket #459).
       const missing = await client.callTool({
@@ -272,7 +295,10 @@ test("the HTTP transport binds the loopback interface only", { timeout: 30_000 }
   assert.equal(MCP_APP_LOOPBACK_HOST, "127.0.0.1");
   const server = startMcpAppHttpServer({
     port: 0,
-    loadReaderHtml: async () => "<!doctype html><title>CodeTour MCP App</title>"
+    // The stub carries the built bundle's module-script shape: the server
+    // stamps the per-read CSP nonce on that tag and fails closed without it.
+    loadReaderHtml: async () =>
+      "<!doctype html><title>CodeTour MCP App</title><script type=\"module\" crossorigin></script>"
   });
   try {
     await new Promise<void>(resolve => server.once("listening", () => resolve()));
