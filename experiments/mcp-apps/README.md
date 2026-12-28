@@ -16,14 +16,17 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   globally (app list) or inside a thread — with no arguments. ACP never forces
   an opening; no ACP code path references this server or its tools.
 - **Minimal opening result** (ticket #461, spec #457 decision 2): `show_codetour`
-  answers with a short text acknowledgement only — no reading data and no
-  `structuredContent`. Even where a Host exposes the opening tool to the model,
-  the result carries nothing graphical to re-inject into a later model message.
+  answers with a short text acknowledgement carrying no reading data — its only
+  `structuredContent` is the opaque `sessionId` handle the View presents back on
+  every call (ticket #464). Even where a Host exposes the opening tool to the
+  model, the result carries nothing graphical to re-inject into a later model
+  message.
 - **The View fetches its own data** (ticket #461): two app-only, read-only
   tools carry the reading, called directly by the View without spending LLM
-  tokens — `codetour_reading` (no arguments; restores the workspace's current
-  selection) for the View's own fetch on open, and `codetour_step` for
-  previous/next and selectors.
+  tokens — `codetour_reading` (presenting the explicit `sessionId` the opening
+  issued; the server never infers a reader from the thread, ticket #464) for
+  the View's own fetch on open, and `codetour_step` for previous/next and
+  selectors.
 - Experimental, **default-off** fallback (ticket #463, spec #457 decision 4):
   `CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` in the server environment exposes
   **only** `show_codetour` to the model (`visibility: ["model", "app"]`);
@@ -77,10 +80,11 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   (`resolveReadonlyStepContext`, `describeDisplayedStep`, `stepDiffLinkData`,
   `hostFileUrl`), not from a parallel reader. Opening a target goes through the
   Host's link adapter when the Host offers one, and states the limit otherwise.
-- Tool data reaches the UI through `structuredContent` **on the app-only data
-  tools only** (`codetour_reading`, `codetour_step`), each with a short
+- Tool data reaches the UI through `structuredContent` on the app-only data
+  tools (`codetour_reading`, `codetour_step`), each with a short
   fallback `content` message for clients that do not support MCP Apps. The
-  opening result carries no `structuredContent` (ticket #461). The step carries
+  opening result's `structuredContent` carries only the opaque `sessionId`, no
+  reading data (tickets #461/#464). The step carries
   both the prepared Markdown (`description`, the text fallback) and the
   sanitized HTML (`descriptionHtml`) the bundle renders.
 - **Graphical-context isolation** (ticket #461, spec #457 decision 3): the
@@ -343,6 +347,17 @@ unavailable-image tests, assertions unchanged) and typecheck, contract and
 clean-install suites were re-run green on the merged tree.
 
 ## Ticket #461 verification record (2026-12-28, macOS 26.6.2 arm64)
+
+> **Scope note (integration merge of #461 on top of #464/#472):** this record
+> documents the original #461 run against the pre-#464 server (implicit
+> workspace-keyed selection, no-argument `codetour_reading`, opening result
+> without `structuredContent`). The reconciled contract on the current tree
+> keeps the minimal opening but carries only the opaque `sessionId` in
+> `structuredContent`, and `codetour_reading`/`codetour_step` require that
+> explicit identity (ticket #464); the current contract, session and
+> standalone suites pin the reconciled flow. The basic-host run below predates
+> the reconciliation — re-verifying close/reopen restoration in a real Host
+> belongs to the #463/#470 host matrix.
 
 **Automated** (Node 24.18.0, npm 12.0.1, the pinned toolchain):
 `npm run typecheck` clean; `npm run test:contract` **12/12**; `npm run

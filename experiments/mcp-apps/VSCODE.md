@@ -263,9 +263,11 @@ from the CLI".
 >
 > **Ticket #461 minimized the opening result and isolated the graphical
 > context.** `show_codetour` now answers with a short text acknowledgement
-> only — no reading data, no `structuredContent` — and the View fetches the
-> reading itself through the app-only `codetour_reading` and `codetour_step`
-> tools, so even the model-invoked opt-in above leaks no reading data. The
+> carrying no reading data — its only `structuredContent` is the opaque
+> `sessionId` handle the View presents back on every call (ticket #464) — and
+> the View fetches the reading itself through the app-only `codetour_reading`
+> and `codetour_step` tools, so even the model-invoked opt-in above leaks no
+> reading data. The
 > registration name `codetourApp` above is the **canonical name** the ACP relay
 > guard (`codetour-agent-management` `src/mcpServerGuard.ts`) excludes from MCP
 > server configurations relayed to ACP agents, while every other server is
