@@ -15,6 +15,13 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   the reader opens on an explicit **user action** from the Host's own UI —
   globally (app list) or inside a thread — with no arguments. ACP never forces
   an opening; no ACP code path references this server or its tools.
+- Experimental, **default-off** fallback (ticket #463, spec #457 decision 4):
+  `CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` in the server environment exposes
+  **only** `show_codetour` to the model (`visibility: ["model", "app"]`);
+  `codetour_step` stays app-only, and the Entrypoints and resource are
+  unchanged. Any value other than exactly `"1"` keeps the default. The
+  absent-direct-opening evidence and the cost are documented in VSCODE.md;
+  the fallback does **not** validate model-free opening.
 - One app-only, read-only tool: `codetour_step`, called directly by the View
   for previous/next and selectors without spending LLM tokens.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
@@ -94,6 +101,12 @@ rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
 filtering of scripts, event-handler attributes and dangerous URIs; the served
 bundle's CSP (no external origin, per-read script nonce matching the inlined
 script tag); and an unavailable image leaving the text and navigation usable.
+Since ticket #463 the same command also runs `contract-stdio.test.mjs`, which
+pins the same contract over **stdio** — the transport VS Code uses — plus the
+experimental default-off model-opening fallback (default stays app-only; the
+exact opt-in `"1"` exposes only `show_codetour` to the model): 13 tests total
+across the two transports. These are automated official-client protocol tests,
+not a manual VS Code host validation (see VSCODE.md).
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
@@ -179,13 +192,50 @@ HTML/CSP. The contract suite was consolidated onto one shared fixture helper
 unavailable-image tests, assertions unchanged) and typecheck, contract and
 clean-install suites were re-run green on the merged tree.
 
+## Ticket #463 verification record (2026-12-28, macOS 26.6.2 arm64)
+
+**Automated** (Node 24.18.0 / npm 12.0.1, the pinned toolchain):
+`npm run typecheck` clean; `npm run test:contract` **13/13 pass** (the 9 HTTP
+tests above plus 4 new stdio tests in `contract-stdio.test.mjs`);
+`npm run test:clean-install` **1/1 pass**. The new stdio suite pins, over the
+exact transport VS Code uses: discovery/metadata/resource read (Entrypoints,
+app-only visibility, CSP nonce), navigation on a real two-step Tour with
+restoration on reopen and refusal without mutation, the fallback default-off
+(including non-`"1"` opt-in values), and the opt-in exposing only
+`show_codetour` to the model. TDD record: the three characterization tests
+passed on first run (they pin existing stdio behavior); the opt-in test failed
+first (`visibility` actual `["app"]` vs expected `["model", "app"]`), then the
+`server.ts` opt-in made it green.
+
+**Host evidence (verified, read-only)**: VS Code Insiders **1.152.0-insider**
+(commit `c8a9e84ff2ee7145a054e64601e1e08d43ac3951`) with built-in Copilot Chat
+**0.80.2026121808** is installed; VS Code **Stable is not installed** (and the
+ticket forbids installing software). Static inspection of the installed
+Insiders build: `_meta.ui.visibility` **is** implemented (workbench
+`_normalizeTool` filters on `includes("model")`/`includes("app")`);
+`entrypoints` has **zero** reads in workbench/sessions code — direct
+Entrypoint opening is **absent** in this build, which is why the
+experimental default-off fallback exists. Full matrix, documented VS Code
+capabilities (inline-only, experimental, CSP sandbox), known upstream issues
+and the fallback cost: see **VSCODE.md**.
+
+**Not run (honest)**: no live VS Code Stable session (host absent); no live
+Insiders + Copilot session (browser-only UI automation tooling, no Copilot
+sign-in in an isolated profile, and driving the real profile risks prohibited
+user-setting changes). Permissions, inline rendering, restoration and
+navigation inside a real Copilot session remain **unverified** — automated
+protocol tests are not represented as manual host validation. Zed: not run
+(ticket #473).
+
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
 The automated suites exercise the **official MCP Client SDK** over loopback
-HTTP but do not render a browser iframe; they run in CI on Linux, Windows and
-macOS (ticket #459). The official basic-host browser test is a distinct
-required acceptance check: **performed and VERIFIED on 2026-12-28 for ticket
-#460** (see the verification record above). **No manual VS Code or Zed run has
-yet been performed** (tickets #463 and #473).
+HTTP and stdio but do not render a host iframe; they run in CI on Linux,
+Windows and macOS (ticket #459). The official basic-host browser test is a
+distinct required acceptance check: **performed and VERIFIED on 2026-12-28 for
+ticket #460** (see the verification record above). **No live manual VS Code
+Stable/Insiders session has been performed** (ticket #463 record above; a
+human run with signed-in Copilot remains the next gate) and **no Zed run** has
+been performed (ticket #473).
 
 ## Next gate: Zed
 

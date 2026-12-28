@@ -1,0 +1,217 @@
+/**
+ * Stdio transport contract tests of the CodeTour MCP App (ticket #463).
+ *
+ * VS Code connects to this server over stdio (see the `.mcp.json` template in
+ * VSCODE.md), so the official-client contract pinned over Streamable HTTP in
+ * contract.test.mjs is pinned here over the exact VS Code transport. These
+ * are automated protocol tests: they are NOT a manual VS Code host
+ * validation — the honest per-host matrix lives in VSCODE.md.
+ *
+ * Seams (spec #457 testing decision 1, ticket #463): tool discovery and
+ * metadata, resource read, navigation on a real two-step Tour, restoration on
+ * reopen, refusal without selection mutation, and the experimental
+ * default-off model-opening fallback (spec #457 decision 4).
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
+
+const packageDir = path.dirname(fileURLToPath(import.meta.url));
+
+/** The real two-step Tour fixture the contract navigates (same as the HTTP suite). */
+const twoStepTour = {
+  title: "Protocol fixture",
+  steps: [
+    { title: "Beginning", description: "First description", file: "src/first.ts", line: 1 },
+    { title: "Next", description: "Second description", file: "src/second.ts", line: 2 }
+  ]
+};
+
+/** The identifier discovery assigns to a Tour file of the fixture workspace. */
+function tourId(root, name) {
+  return pathToFileURL(path.join(root, ".tours", name)).toString();
+}
+
+/**
+ * Boots the MCP App server on stdio — the transport VS Code uses — against a
+ * real Git workspace fixture holding `tourFiles` (file name → Tour JSON, or
+ * null for a workspace without any Tour), connects the official MCP client
+ * through StdioClientTransport (which spawns and owns the server process) and
+ * runs `fn({ client, root })`. `env` adds explicit server environment
+ * variables (e.g. the experimental opt-in). Server, client and fixture are
+ * always cleaned up. One shared seam for every stdio contract test (#463).
+ */
+async function withMcpAppServerStdio(tourFiles, fn, env = {}) {
+  // Canonical spelling: the server resolves the workspace through Git, which
+  // returns the real path (macOS /private/... vs the /var/... tmpdir spelling).
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-stdio-")));
+  let client;
+  try {
+    execFileSync("git", ["init", "-q", root]);
+    if (tourFiles) {
+      mkdirSync(path.join(root, ".tours"));
+      for (const [name, tour] of Object.entries(tourFiles)) {
+        writeFileSync(path.join(root, ".tours", name), JSON.stringify(tour));
+      }
+    }
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["--import", "tsx", "main.ts", "--stdio"],
+      cwd: packageDir,
+      env: { ...process.env, CODETOUR_WORKSPACE: root, ...env },
+      stderr: "pipe"
+    });
+    let stderr = "";
+    transport.stderr?.setEncoding("utf8");
+    transport.stderr?.on("data", chunk => { stderr += chunk; });
+    client = new Client({ name: "CodeTour stdio contract", version: "0.1.0" });
+    try {
+      await client.connect(transport);
+    } catch (error) {
+      throw new Error("Cannot connect MCP stdio server: " + String(error) + "\n" + stderr);
+    }
+    await fn({ client, root });
+  } finally {
+    await client?.close().catch(() => {});
+    rmSync(root, { force: true, recursive: true });
+  }
+}
+
+test("stdio transport discovers the same app tools, Entrypoints and UI resource as HTTP (ticket #463)", { timeout: 60000 }, async () => {
+  await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client }) => {
+    const tools = (await client.listTools()).tools;
+    const opening = tools.find(t => t.name === "show_codetour");
+    const selection = tools.find(t => t.name === "codetour_step");
+    assert.ok(opening, "show_codetour is discovered over stdio");
+    assert.ok(selection, "codetour_step is discovered over stdio");
+    assert.equal(opening._meta?.ui?.resourceUri, "ui://codetour/reader");
+    assert.deepEqual(opening._meta?.ui?.entrypoints, [{ type: "global" }, { type: "thread" }]);
+    assert.deepEqual(opening._meta?.ui?.visibility, ["app"]);
+    assert.deepEqual(selection._meta?.ui?.visibility, ["app"]);
+    assert.equal(selection._meta?.ui?.resourceUri, "ui://codetour/reader");
+    assert.equal(selection._meta?.ui?.entrypoints, undefined);
+
+    // The same self-contained bundle is served over stdio, with its CSP and
+    // per-read script nonce intact (ticket #466 behavior on the VS Code transport).
+    const resource = await client.readResource({ uri: "ui://codetour/reader" });
+    assert.equal(resource.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
+    const html = resource.contents[0]?.text ?? "";
+    assert.match(html, /CodeTour MCP App/);
+    const csp = html.match(/<meta[^>]+http-equiv="Content-Security-Policy"[^>]+content="([^"]+)"/i)?.[1];
+    assert.ok(csp, "the bundle declares a Content-Security-Policy over stdio");
+    assert.match(csp, /default-src 'none'/);
+    const nonce = csp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+    assert.ok(nonce, "script-src requires a nonce over stdio");
+    assert.ok(
+      html.includes(`<script type="module" crossorigin nonce="${nonce}">`),
+      "the inlined module script carries the same nonce as the policy over stdio"
+    );
+  });
+});
+
+test("stdio transport navigates a real two-step Tour, restores the selection on reopen and refuses invalid steps without mutation (ticket #463)", { timeout: 60000 }, async () => {
+  await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client, root }) => {
+    // Opening on a user action selects the first Tour's first step.
+    const first = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(first.isError, true);
+    const id = first.structuredContent?.selectedTourId;
+    assert.equal(id, tourId(root, "sample.tour"));
+    assert.equal(first.structuredContent?.selectedIndex, 0);
+    assert.equal(first.structuredContent?.step?.title, "Beginning");
+    assert.equal(first.structuredContent?.step?.target, "src/first.ts");
+
+    // Next, then Previous: quick navigation without any model involved.
+    const second = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(second.isError, true);
+    assert.equal(second.structuredContent?.selectedIndex, 1);
+    assert.equal(second.structuredContent?.step?.title, "Next");
+    assert.equal(second.structuredContent?.step?.target, "src/second.ts");
+    const previous = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+    });
+    assert.notEqual(previous.isError, true);
+    assert.equal(previous.structuredContent?.selectedIndex, 0);
+
+    // Direct selection, then close and reopen the view: the reading selection
+    // is restored, not reset to the first step.
+    const direct = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(direct.isError, true);
+    const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(reopened.isError, true);
+    assert.equal(reopened.structuredContent?.selectedTourId, id);
+    assert.equal(reopened.structuredContent?.selectedIndex, 1);
+    assert.equal(reopened.structuredContent?.step?.title, "Next");
+
+    // A refused step leaves the current selection intact on stdio too.
+    const missing = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 123 }
+    });
+    assert.equal(missing.isError, true);
+    const afterMissing = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(afterMissing.isError, true);
+    assert.equal(afterMissing.structuredContent?.selectedTourId, id);
+    assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
+    assert.equal(afterMissing.structuredContent?.step?.title, "Next");
+  });
+});
+
+test("the experimental model-opening fallback stays off by default on stdio (ticket #463)", { timeout: 60000 }, async () => {
+  // No opt-in variable: the #460 app-only contract is unchanged.
+  await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client }) => {
+    const tools = (await client.listTools()).tools;
+    assert.deepEqual(tools.find(t => t.name === "show_codetour")?._meta?.ui?.visibility, ["app"]);
+    assert.deepEqual(tools.find(t => t.name === "codetour_step")?._meta?.ui?.visibility, ["app"]);
+  });
+  // Only the exact opt-in value "1" may enable the fallback; any other value
+  // keeps the default app-only contract.
+  await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client }) => {
+    const tools = (await client.listTools()).tools;
+    assert.deepEqual(tools.find(t => t.name === "show_codetour")?._meta?.ui?.visibility, ["app"]);
+    assert.deepEqual(tools.find(t => t.name === "codetour_step")?._meta?.ui?.visibility, ["app"]);
+  }, { CODETOUR_EXPERIMENTAL_MODEL_OPENING: "true" });
+});
+
+test("the experimental opt-in exposes only show_codetour to the model on stdio (ticket #463)", { timeout: 60000 }, async () => {
+  // Spec #457 decision 4: where the Host offers no direct (Entrypoint)
+  // opening, an explicitly activated experimental option may expose ONLY
+  // show_codetour to the model. This is the fallback, not the default, and it
+  // does not validate model-free opening.
+  await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client, root }) => {
+    const tools = (await client.listTools()).tools;
+    const opening = tools.find(t => t.name === "show_codetour");
+    const selection = tools.find(t => t.name === "codetour_step");
+    assert.deepEqual(opening?._meta?.ui?.visibility, ["model", "app"],
+      "the opt-in makes show_codetour model-visible");
+    // The same interface is kept: Entrypoints and the resource are unchanged.
+    assert.deepEqual(opening?._meta?.ui?.entrypoints, [{ type: "global" }, { type: "thread" }]);
+    assert.equal(opening?._meta?.ui?.resourceUri, "ui://codetour/reader");
+    // Navigation stays app-only: the model never sees codetour_step.
+    assert.deepEqual(selection?._meta?.ui?.visibility, ["app"]);
+    assert.equal(selection?._meta?.ui?.entrypoints, undefined);
+
+    // The model-called opening path works and returns the reading.
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    const id = opened.structuredContent?.selectedTourId;
+    assert.equal(id, tourId(root, "sample.tour"));
+    assert.equal(opened.structuredContent?.step?.title, "Beginning");
+    // App-side navigation is unchanged under the opt-in.
+    const next = await client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(next.isError, true);
+    assert.equal(next.structuredContent?.selectedIndex, 1);
+    assert.equal(next.structuredContent?.step?.title, "Next");
+  }, { CODETOUR_EXPERIMENTAL_MODEL_OPENING: "1" });
+});
