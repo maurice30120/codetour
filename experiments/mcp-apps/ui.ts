@@ -2,7 +2,34 @@ import { App } from "@modelcontextprotocol/ext-apps";
 
 type StepLabel = { index: number; title: string };
 type TourLabel = { id: string; title: string; steps: StepLabel[] };
-type Step = { title: string; target: string; line: number | null; description: string };
+type CodeSection = {
+  kind: "code" | "diff" | "unavailable";
+  label?: string;
+  text?: string;
+  diagnostic?: string;
+  anchorLine?: number;
+};
+type DiffLink = {
+  kind: "unavailable" | "ready";
+  label: string;
+  targetUrl?: string;
+  baseUrl?: string;
+  arrivalUrl?: string;
+  baseAbsent?: boolean;
+  arrivalAbsent?: boolean;
+  command?: string;
+};
+type Step = {
+  title: string;
+  target: string;
+  line: number | null;
+  description: string;
+  provenance?: string;
+  note?: string;
+  code?: CodeSection;
+  diffLink?: DiffLink;
+  targetUrl?: string;
+};
 type Reading = {
   tours: TourLabel[];
   selectedTourId: string | null;
@@ -22,8 +49,21 @@ const previous = element<HTMLButtonElement>("previous");
 const next = element<HTMLButtonElement>("next");
 const position = element<HTMLSpanElement>("position");
 const title = element<HTMLHeadingElement>("title");
+const provenance = element<HTMLDivElement>("provenance");
 const target = element<HTMLDivElement>("target");
+const openTarget = element<HTMLButtonElement>("openTarget");
+const note = element<HTMLParagraphElement>("note");
+const openLimit = element<HTMLParagraphElement>("openLimit");
 const description = element<HTMLPreElement>("description");
+const codeSection = element<HTMLDivElement>("codeSection");
+const codeLabel = element<HTMLHeadingElement>("codeLabel");
+const code = element<HTMLPreElement>("code");
+const diffLinkSection = element<HTMLDivElement>("diffLinkSection");
+const diffLinkLabel = element<HTMLParagraphElement>("diffLinkLabel");
+const openArrival = element<HTMLButtonElement>("openArrival");
+const openBase = element<HTMLButtonElement>("openBase");
+const diffLinkCommand = element<HTMLParagraphElement>("diffLinkCommand");
+const diffLinkLimit = element<HTMLParagraphElement>("diffLinkLimit");
 const error = element<HTMLParagraphElement>("error");
 
 let reading: Reading | null = null;
@@ -40,6 +80,35 @@ function fillSelect(select: HTMLSelectElement, items: { value: string; label: st
   select.value = selected;
 }
 
+/** Whether the Host advertised the link-opening capability this UI can use. */
+function hostCanOpenLinks(): boolean {
+  return app.getHostCapabilities()?.openLinks !== undefined;
+}
+
+/** The limit stated when no Host adapter can open a target (ticket #468). */
+function limitText(url: string): string {
+  return "This host cannot open links; open " + url + " manually.";
+}
+
+/**
+ * Ask the Host adapter to open a Host file URL, stating the limit when the
+ * Host cannot or refuses. The outcome is reported as text; nothing is
+ * pretended about an opening the Host did not perform.
+ */
+async function openViaHost(url: string, limit: HTMLElement): Promise<void> {
+  if (!hostCanOpenLinks()) {
+    limit.textContent = limitText(url);
+    return;
+  }
+  try {
+    const result = await app.openLink({ url });
+    limit.textContent = result.isError ? "The host refused to open " + url + "." : "";
+  } catch (cause) {
+    limit.textContent = "The host could not open the link: " +
+      (cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
 function render(value: Reading) {
   reading = value;
   const tour = value.tours.find(item => item.id === value.selectedTourId);
@@ -51,12 +120,57 @@ function render(value: Reading) {
   next.disabled = !tour || value.selectedIndex >= count - 1;
   tourSelect.disabled = value.tours.length === 0;
   stepSelect.disabled = count === 0;
-  title.textContent = value.step?.title ?? (value.message ?? "No Tour available");
-  target.textContent = value.step?.target
-    ? value.step.target + (value.step.line ? ":" + value.step.line : "")
-    : "";
+  const step = value.step;
+  title.textContent = step?.title ?? (value.message ?? "No Tour available");
+  // The Code Provenance of the displayed version, beside the title.
+  provenance.textContent = step?.provenance ?? "";
+  // The target is spelled by the shared display decision, anchor line included.
+  target.textContent = step?.target ?? "";
+  // The anchor diagnostic or the note of an action only VS Code can run; the
+  // description below stays visible whatever it says.
+  note.textContent = step?.note ?? "";
   // Do not interpolate Tour Markdown as HTML; its content is untrusted.
-  description.textContent = value.step?.description ?? "";
+  description.textContent = step?.description ?? "";
+
+  // Open the target through the Host adapter when it offers one; state the
+  // limit otherwise (ticket #468).
+  const targetUrl = step?.targetUrl;
+  openTarget.hidden = !targetUrl;
+  openTarget.onclick = targetUrl ? () => void openViaHost(targetUrl, openLimit) : null;
+  openLimit.textContent = targetUrl && !hostCanOpenLinks() ? limitText(targetUrl) : "";
+
+  // The code section: the shared Step Context resolution's display text —
+  // the numbered preview around the Tour Anchor or the complete unified
+  // diff — or the diagnostic of a target that cannot be shown.
+  const section = step?.code;
+  codeSection.hidden = !section;
+  if (section) {
+    codeLabel.textContent = section.label ?? "";
+    code.textContent = section.kind === "unavailable"
+      ? section.diagnostic ?? "Target unavailable"
+      : section.text ?? "";
+  }
+
+  // The Step Diff Link: the label naming the file and both commits, the two
+  // materialised sides the Host adapter can open, and the native-diff command.
+  const diffLink = step?.diffLink;
+  diffLinkSection.hidden = !diffLink;
+  diffLinkLimit.textContent = "";
+  if (diffLink) {
+    diffLinkLabel.textContent = diffLink.label;
+    const ready = diffLink.kind === "ready";
+    const arrivalUrl = ready ? diffLink.arrivalUrl : undefined;
+    const baseUrl = ready ? diffLink.baseUrl : undefined;
+    openArrival.hidden = !arrivalUrl;
+    openBase.hidden = !baseUrl;
+    openArrival.onclick = arrivalUrl ? () => void openViaHost(arrivalUrl, diffLinkLimit) : null;
+    openBase.onclick = baseUrl ? () => void openViaHost(baseUrl, diffLinkLimit) : null;
+    diffLinkCommand.textContent = ready ? diffLink.command ?? "" : "";
+    const anyUrl = diffLink.targetUrl ?? arrivalUrl ?? baseUrl;
+    if (ready && anyUrl && !hostCanOpenLinks()) {
+      diffLinkLimit.textContent = limitText(anyUrl);
+    }
+  }
   error.textContent = "";
 }
 

@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,49 @@ import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function git(root, ...args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+}
+
+/** Boots the experiment server against `root` and connects the official client. */
+async function startServer(root) {
+  const port = await unusedPort();
+  let stderr = "";
+  const child = spawn(process.execPath, ["--import", "tsx", "main.ts", "--http"], {
+    cwd: packageDir,
+    env: { ...process.env, PORT: String(port), CODETOUR_WORKSPACE: root },
+    stdio: ["ignore", "ignore", "pipe"]
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  const client = await connectEventually("http://127.0.0.1:" + port + "/mcp", () => stderr);
+  return { client, child };
+}
+
+/**
+ * A Git workspace with one committed source file and a Tour that reads it:
+ * the fixture every code-reading contract test below shares (ticket #468).
+ */
+function codeReadingFixture(tour) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-code-"));
+  git(root, "init", "-q");
+  git(root, "config", "user.name", "Test");
+  git(root, "config", "user.email", "test@example.invalid");
+  mkdirSync(path.join(root, "src"), { recursive: true });
+  writeFileSync(path.join(root, "src", "first.ts"), [
+    "// shared header",
+    "const alpha = 1;",
+    "const beta = 2;",
+    "const gamma = 3;",
+    "const delta = 4;"
+  ].join("\n") + "\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "base");
+  mkdirSync(path.join(root, ".tours"), { recursive: true });
+  writeFileSync(path.join(root, ".tours", "code.tour"), JSON.stringify(tour));
+  return root;
+}
 
 async function unusedPort() {
   const net = createServer();
@@ -133,3 +176,398 @@ test("official MCP client can load the same UI and navigate a real Tour", { time
     rmSync(root, { force: true, recursive: true });
   }
 });
+
+test("a file step reading surfaces the target, Tour Anchor, Code Provenance and code", { timeout: 20000 }, async () => {
+  const root = codeReadingFixture({
+    title: "Code reading",
+    steps: [
+      { title: "Beginning", description: "First description", file: "src/first.ts", line: 2 }
+    ]
+  });
+  let server;
+  try {
+    server = await startServer(root);
+    const opening = await server.client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opening.isError, true);
+    const step = opening.structuredContent?.step;
+    // The cible and the Tour Anchor: the target with the anchor line the
+    // shared resolution settled on, spelled the way every reader spells it.
+    assert.equal(step?.target, "src/first.ts:2");
+    assert.equal(step?.line, 2);
+    // The Code Provenance of the displayed version: a clean Tour Workspace
+    // reads as the current code.
+    assert.equal(step?.provenance, "Current code");
+    // The code the shared Step Context resolution displays: the numbered
+    // preview around the Tour Anchor.
+    assert.equal(step?.code?.kind, "code");
+    assert.equal(step?.code?.anchorLine, 2);
+    // Line 2 of the fixture file is `const alpha = 1;`, numbered 1-based.
+    assert.match(step?.code?.text ?? "", /^\s*2\s+const alpha = 1;/m);
+    assert.match(step?.code?.text ?? "", /const gamma = 3;/);
+    // The description travels with the code, never instead of it.
+    assert.equal(step?.description, "First description");
+
+    // A local edit changes the provenance label, not the reading flow.
+    writeFileSync(path.join(root, "src", "first.ts"), "const locallyEdited = 1;\n");
+    const id = opening.structuredContent?.selectedTourId;
+    const edited = await server.client.callTool({
+      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+    });
+    assert.notEqual(edited.isError, true);
+    assert.equal(edited.structuredContent?.step?.provenance, "Local changes");
+    assert.equal(edited.structuredContent?.step?.description, "First description");
+  } finally {
+    await server?.client.close().catch(() => {});
+    server?.child.kill();
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test("an invalid anchor and unavailable code keep the description visible", { timeout: 20000 }, async () => {
+  const root = codeReadingFixture({
+    title: "Edge cases",
+    steps: [
+      { title: "Clamped anchor", description: "Anchor past the end.", file: "src/first.ts", line: 999 },
+      { title: "Invalid pattern", description: "A broken pattern.", file: "src/first.ts", pattern: "([invalid" },
+      { title: "Missing file", description: "The file is gone.", file: "src/gone.ts", line: 1 },
+      { title: "Binary file", description: "A binary target.", file: "src/logo.bin", line: 1 }
+    ]
+  });
+  // A committed binary target: a NUL byte makes it undisplayable, and the
+  // commit keeps the Tour Workspace clean for the other steps.
+  writeFileSync(path.join(root, "src", "logo.bin"), Buffer.from([0x61, 0x00, 0x62]));
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "binary");
+  let server;
+  try {
+    server = await startServer(root);
+    const opening = await server.client.callTool({ name: "show_codetour", arguments: {} });
+    const id = opening.structuredContent?.selectedTourId;
+    const read = async index => {
+      const result = await server.client.callTool({
+        name: "codetour_step", arguments: { tourId: id, stepIndex: index }
+      });
+      assert.notEqual(result.isError, true, "step " + index + " must not error");
+      return result.structuredContent?.step;
+    };
+
+    // An anchor past the end of the file is clamped with its diagnostic shown;
+    // the code and the description both stay readable (ADR 0043).
+    const clamped = await read(0);
+    assert.equal(clamped?.target, "src/first.ts:5");
+    assert.equal(clamped?.line, 5);
+    assert.match(clamped?.note ?? "", /beyond the file's 5 lines; line 5 is used/);
+    assert.equal(clamped?.code?.kind, "code");
+    assert.equal(clamped?.code?.anchorLine, 5);
+    assert.equal(clamped?.description, "Anchor past the end.");
+
+    // An invalid anchor pattern sends the whole file with its diagnostic; the
+    // description is not masked.
+    const pattern = await read(1);
+    assert.equal(pattern?.note, "The anchor pattern is invalid; the whole file is sent.");
+    assert.equal(pattern?.code?.kind, "code");
+    assert.match(pattern?.code?.text ?? "", /const delta = 4;/);
+    assert.equal(pattern?.description, "A broken pattern.");
+
+    // A missing file is reported as unavailable, never substituted by another
+    // version; the description stays visible.
+    const missing = await read(2);
+    assert.equal(missing?.code?.kind, "unavailable");
+    assert.equal(missing?.code?.diagnostic, "file not found");
+    assert.equal(missing?.code?.text, undefined);
+    assert.equal(missing?.provenance, "Code unavailable");
+    assert.equal(missing?.description, "The file is gone.");
+
+    // A binary target is reported, never displayed.
+    const binary = await read(3);
+    assert.equal(binary?.code?.kind, "unavailable");
+    assert.equal(binary?.code?.diagnostic, "binary file not displayable");
+    assert.equal(binary?.description, "A binary target.");
+  } finally {
+    await server?.client.close().catch(() => {});
+    server?.child.kill();
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+/**
+ * A Changes Tour workspace: two commits (base, arrival) holding a modified, a
+ * created, a deleted and a renamed file, and a Tour whose Steps display the
+ * comparison of each (ADR 0018).
+ */
+function changesFixture() {
+  const root = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-changes-"));
+  git(root, "init", "-q");
+  git(root, "config", "user.name", "Test");
+  git(root, "config", "user.email", "test@example.invalid");
+  mkdirSync(path.join(root, "src"), { recursive: true });
+  writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 2;\n");
+  writeFileSync(path.join(root, "src", "removed.ts"), "const removed = 1;\n");
+  writeFileSync(path.join(root, "src", "old.ts"), "const before = 1;\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "base");
+  const baseRef = git(root, "rev-parse", "HEAD");
+  writeFileSync(path.join(root, "src", "example.ts"),
+    "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n");
+  rmSync(path.join(root, "src", "removed.ts"));
+  renameSync(path.join(root, "src", "old.ts"), path.join(root, "src", "new.ts"));
+  writeFileSync(path.join(root, "src", "new.ts"), "const before = 1;\nconst after = 2;\n");
+  writeFileSync(path.join(root, "src", "created.ts"), "export const created = true;\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "arrival");
+  const ref = git(root, "rev-parse", "HEAD");
+  mkdirSync(path.join(root, ".tours"), { recursive: true });
+  writeFileSync(path.join(root, ".tours", "changes.tour"), JSON.stringify({
+    title: "Changes",
+    baseRef,
+    ref,
+    steps: [
+      { title: "Modified", description: "The modification.", file: "src/example.ts", display: "diff", line: 2 },
+      { title: "Created", description: "The creation.", file: "src/created.ts", display: "diff" },
+      { title: "Deleted", description: "The deletion.", file: "src/removed.ts", display: "diff" },
+      { title: "Renamed", description: "The rename.", file: "src/new.ts", baseFile: "src/old.ts", display: "diff" }
+    ]
+  }));
+  return { root, baseRef, ref };
+}
+
+test("a Changes Tour reads its diffs and Step Diff Links from the persisted snapshots, never the modified worktree",
+  { timeout: 20000 }, async () => {
+    const { root, baseRef, ref } = changesFixture();
+    // Local, uncommitted modifications that must not leak into the reading:
+    // the persisted snapshots are the only version a diff Step displays
+    // (ADR 0018, ADR 0043 — no silent substitution).
+    writeFileSync(path.join(root, "src", "example.ts"), "WRONG WORKTREE CONTENT\n");
+    writeFileSync(path.join(root, "src", "new.ts"), "WRONG RENAME CONTENT\n");
+    writeFileSync(path.join(root, "src", "removed.ts"), "WRONG RESURRECTED CONTENT\n");
+    rmSync(path.join(root, "src", "created.ts"));
+    let server;
+    try {
+      server = await startServer(root);
+      const opening = await server.client.callTool({ name: "show_codetour", arguments: {} });
+      const id = opening.structuredContent?.selectedTourId;
+      const read = async index => {
+        const result = await server.client.callTool({
+          name: "codetour_step", arguments: { tourId: id, stepIndex: index }
+        });
+        assert.notEqual(result.isError, true, "step " + index + " must not error");
+        return result.structuredContent?.step;
+      };
+      const base7 = baseRef.slice(0, 7);
+      const ref7 = ref.slice(0, 7);
+
+      // The modified file: the complete unified diff of the two commits.
+      const modified = await read(0);
+      assert.equal(modified?.code?.kind, "diff");
+      const rows = (modified?.code?.text ?? "").split("\n");
+      assert.equal(rows[0], "diff --git a/src/example.ts b/src/example.ts");
+      assert.ok(rows.includes("-const beta = 2;"), rows.join("\n"));
+      assert.ok(rows.includes("+const beta = 22;"), rows.join("\n"));
+      assert.ok(rows.includes("+const gamma = 3;"), rows.join("\n"));
+      assert.doesNotMatch(modified?.code?.text ?? "", /WRONG WORKTREE CONTENT/);
+      assert.deepEqual(modified?.code?.comparison, {
+        baseFile: "src/example.ts", baseRef, file: "src/example.ts", ref
+      });
+      assert.equal(modified?.provenance, "Comparison " + base7 + " → " + ref7);
+      assert.equal(modified?.target, "src/example.ts:2");
+      assert.equal(modified?.description, "The modification.");
+      // The Step Diff Link names the file and both commits, and its sides are
+      // the materialised snapshots — the commits' bytes, not the worktree's.
+      const link = modified?.diffLink;
+      assert.equal(link?.kind, "ready");
+      assert.equal(
+        link?.label,
+        "Step Diff Link — src/example.ts: base `" + base7 + "` → arrival `" + ref7 + "`"
+      );
+      assert.equal(link?.baseAbsent, false);
+      assert.equal(link?.arrivalAbsent, false);
+      assert.equal(link?.targetUrl, link?.arrivalUrl);
+      assert.equal(
+        link?.command,
+        "Native diff: `codetour --internal-open-step-diff .tours/changes.tour 1`"
+      );
+      const pair = base7 + ".." + ref7;
+      const arrivalPath = fileURLToPath(link?.arrivalUrl ?? "");
+      assert.ok(
+        arrivalPath.endsWith(path.join(pair, "arrival", "src", "example.ts")),
+        arrivalPath
+      );
+      assert.equal(readFileSync(arrivalPath, "utf8"),
+        "const alpha = 1;\nconst beta = 22;\nconst gamma = 3;\n");
+      const basePath = fileURLToPath(link?.baseUrl ?? "");
+      assert.ok(basePath.endsWith(path.join(pair, "base", "src", "example.ts")), basePath);
+      assert.equal(readFileSync(basePath, "utf8"), "const alpha = 1;\nconst beta = 2;\n");
+
+      // The created file: every line an addition, the empty base side named.
+      const created = await read(1);
+      assert.equal(created?.code?.kind, "diff");
+      assert.match(created?.code?.text ?? "", /--- \/dev\/null/);
+      assert.match(created?.code?.text ?? "", /\+export const created = true;/);
+      assert.doesNotMatch(created?.code?.text ?? "", /WRONG/);
+      assert.equal(created?.diffLink?.baseAbsent, true);
+      assert.equal(created?.diffLink?.arrivalAbsent, false);
+      assert.match(created?.diffLink?.label ?? "", / — created in the arrival commit$/);
+      assert.equal(created?.description, "The creation.");
+
+      // The deleted file: every line a deletion, the empty arrival side named,
+      // and the link opening the side that exists.
+      const deleted = await read(2);
+      assert.equal(deleted?.code?.kind, "diff");
+      assert.match(deleted?.code?.text ?? "", /\+\+\+ \/dev\/null/);
+      assert.match(deleted?.code?.text ?? "", /-const removed = 1;/);
+      assert.doesNotMatch(deleted?.code?.text ?? "", /WRONG RESURRECTED CONTENT/);
+      assert.equal(deleted?.diffLink?.arrivalAbsent, true);
+      assert.equal(deleted?.diffLink?.targetUrl, deleted?.diffLink?.baseUrl);
+      assert.match(deleted?.diffLink?.label ?? "", / — absent from the arrival commit$/);
+      assert.equal(
+        readFileSync(fileURLToPath(deleted?.diffLink?.baseUrl ?? ""), "utf8"),
+        "const removed = 1;\n"
+      );
+      assert.equal(deleted?.description, "The deletion.");
+
+      // The renamed file: one diff of both declared paths, each side read at
+      // its own path in its own commit.
+      const renamed = await read(3);
+      assert.equal(renamed?.code?.kind, "diff");
+      const renamedRows = (renamed?.code?.text ?? "").split("\n");
+      assert.equal(renamedRows[0], "diff --git a/src/old.ts b/src/new.ts");
+      assert.ok(renamedRows.includes("rename from src/old.ts"), renamedRows.join("\n"));
+      assert.ok(renamedRows.includes("rename to src/new.ts"), renamedRows.join("\n"));
+      assert.ok(renamedRows.includes("+const after = 2;"), renamedRows.join("\n"));
+      assert.doesNotMatch(renamed?.code?.text ?? "", /WRONG RENAME CONTENT/);
+      assert.deepEqual(renamed?.code?.comparison, {
+        baseFile: "src/old.ts", baseRef, file: "src/new.ts", ref
+      });
+      assert.equal(
+        readFileSync(fileURLToPath(renamed?.diffLink?.baseUrl ?? ""), "utf8"),
+        "const before = 1;\n"
+      );
+      assert.equal(
+        readFileSync(fileURLToPath(renamed?.diffLink?.arrivalUrl ?? ""), "utf8"),
+        "const before = 1;\nconst after = 2;\n"
+      );
+      assert.equal(renamed?.description, "The rename.");
+    } finally {
+      await server?.client.close().catch(() => {});
+      server?.child.kill();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+test("an inaccessible commit is reported as unavailable, never substituted, and the description stays",
+  { timeout: 20000 }, async () => {
+    const { root, baseRef } = changesFixture();
+    // The Tour names an arrival commit Git cannot read; the worktree holds a
+    // file of the same name that must never be shown in its place (ADR 0043).
+    const missing = "f".repeat(40);
+    writeFileSync(path.join(root, ".tours", "broken.tour"), JSON.stringify({
+      title: "Broken changes",
+      baseRef,
+      ref: missing,
+      steps: [
+        { title: "Modified", description: "The modification.", file: "src/example.ts", display: "diff" }
+      ]
+    }));
+    let server;
+    try {
+      server = await startServer(root);
+      const opening = await server.client.callTool({ name: "show_codetour", arguments: {} });
+      // The broken Tour is discovered and listed; selecting it reads the
+      // unavailable comparison rather than failing the whole reading.
+      const tours = opening.structuredContent?.tours ?? [];
+      const broken = tours.find(tour => tour.title === "Broken changes");
+      assert.ok(broken, "the broken Tour is discovered: " + JSON.stringify(tours.map(t => t.title)));
+      const result = await server.client.callTool({
+        name: "codetour_step", arguments: { tourId: broken.id, stepIndex: 0 }
+      });
+      assert.notEqual(result.isError, true);
+      const step = result.structuredContent?.step;
+      const reason =
+        "The comparison of src/example.ts between " + baseRef + " and " + missing +
+        " is unavailable: Invalid persisted Git commit " + missing + ".";
+      assert.equal(step?.code?.kind, "unavailable");
+      assert.equal(step?.code?.diagnostic, reason);
+      assert.equal(step?.code?.text, undefined, "no other version of the code is substituted");
+      assert.doesNotMatch(JSON.stringify(step?.code ?? {}), /const alpha = 1;/);
+      assert.equal(step?.provenance, "Code unavailable (" + missing.slice(0, 7) + " inaccessible)");
+      assert.equal(step?.diffLink?.kind, "unavailable");
+      assert.equal(step?.diffLink?.label, "Step Diff Link — " + reason);
+      assert.equal(step?.diffLink?.targetUrl, undefined, "an unavailable comparison opens no link");
+      assert.equal(step?.description, "The modification.");
+    } finally {
+      await server?.client.close().catch(() => {});
+      server?.child.kill();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+test("the step target carries a Host file URL the host adapter can open, and states the limit when it cannot",
+  { timeout: 20000 }, async () => {
+    const root = codeReadingFixture({
+      title: "Targets",
+      steps: [
+        { title: "File", description: "A file target.", file: "src/first.ts", line: 3 },
+        { title: "Missing", description: "A missing target.", file: "src/gone.ts", line: 1 },
+        { title: "View", description: "A view target.", view: "explorer" },
+        { title: "External", description: "A web URI.", uri: "https://example.com/doc" }
+      ]
+    });
+    let server;
+    try {
+      server = await startServer(root);
+
+      // The reading tools stay away from the model: the selection tool is
+      // app-only and read-only, so everything below is reading without LLM.
+      const tools = (await server.client.listTools()).tools;
+      const selection = tools.find(t => t.name === "codetour_step");
+      assert.deepEqual(selection?._meta?.ui?.visibility, ["app"]);
+      assert.equal(selection?.annotations?.readOnlyHint, true);
+      assert.equal(tools.find(t => t.name === "show_codetour")?._meta?.ui?.resourceUri, "ui://codetour/reader");
+
+      const opening = await server.client.callTool({ name: "show_codetour", arguments: {} });
+      const id = opening.structuredContent?.selectedTourId;
+      const read = async index => {
+        const result = await server.client.callTool({
+          name: "codetour_step", arguments: { tourId: id, stepIndex: index }
+        });
+        assert.notEqual(result.isError, true, "step " + index + " must not error");
+        return result.structuredContent?.step;
+      };
+
+      // An existing workspace file: the Host file URL of the target, its
+      // anchor line travelling as the #L fragment the Host parses.
+      const file = await read(0);
+      assert.equal(typeof file?.targetUrl, "string");
+      const url = file.targetUrl;
+      assert.ok(url.startsWith("file://"), url);
+      assert.ok(url.endsWith("#L3"), url);
+      assert.equal(
+        realpathSync(fileURLToPath(url.slice(0, url.indexOf("#")))),
+        realpathSync(path.join(root, "src", "first.ts"))
+      );
+
+      // A missing file, a view and a non-file URI name no openable target:
+      // the limit is stated, never a substituted target.
+      const missing = await read(1);
+      assert.equal(missing?.targetUrl, undefined);
+      assert.equal(missing?.code?.diagnostic, "file not found");
+      const view = await read(2);
+      assert.equal(view?.targetUrl, undefined);
+      assert.equal(view?.note, "action available only in VS Code");
+      assert.equal(view?.description, "A view target.");
+      const external = await read(3);
+      assert.equal(external?.targetUrl, undefined);
+      assert.equal(external?.note, "action available only in VS Code");
+
+      // The bundled UI carries the surfaces these facts render into.
+      const resource = await server.client.readResource({ uri: "ui://codetour/reader" });
+      const html = resource.contents[0]?.text ?? "";
+      for (const id of ["provenance", "note", "code", "diffLinkLabel", "openTarget"]) {
+        assert.ok(html.includes(`id="${id}"`), "the bundle carries #" + id);
+      }
+    } finally {
+      await server?.client.close().catch(() => {});
+      server?.child.kill();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
