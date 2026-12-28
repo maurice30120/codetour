@@ -1139,3 +1139,45 @@ checks below were rerun on the merged tree with Node 24.18.0 / npm 12.0.1:
 
 No real Host run, push, GitHub mutation or real host-settings change was
 performed for the merge; the live gates listed above remain open.
+
+## Review-sync verification record — static verdict reproduced and fixed
+
+**Scope and evidence class.** The static verdict against `4c5aa89` (identical for
+the reviewed files to `53a8881`) was reproduced red-first at the compiled View
+and production server seams before production edits. The fix branch then merged
+#470 at `3527253` and recursive MCP isolation at `8831890`. **A** below means
+automated JSDOM/official-client/real-server evidence with the deterministic fake
+ACP agent. No real VS Code UI was driven for this record.
+
+| Finding | Red evidence before the fix | Fix and green result (**A**) |
+|---|---|---|
+| Displayed-revision substitution | A delayed Ask reached B at revision 1 and sent `Description: The other half.`; Annotate retained `stepIndex: 1`; a stale-labeled analysis sent B's comment/context; Stop marked B's answer interrupted. The compiled calls omitted `revision`. | Ask/Stop/Annotate/Analyze now capture the painted identity/revision. The server restores, runs `conversation.select`, refuses a stale revision, and only then acts. Original UI/server repros pass, including agent-boundary cleanup. **Narrowed result:** A's own comment ID on B was already refused by target validation; that path was not reproduced as a B prompt. |
+| Late opening and sequence coupling | A late A opening fetched/repainted A after B was delivered; a conversation request also suppressed an earlier navigation repaint. | Refresh owns a captured session identity and navigation sequence; conversation ordering is separate; stale display/identity checks remain. Both opening variants and the counter repro pass. |
+| Teardown disposal | Agent PIDs exited, but reopening returned `Unknown reading session` and the manager held `undefined`. | App-only `codetour_release` releases the technical reader while retaining the ReadingSession; explicit `codetour_close` still disposes it. The integrated repro proves PID exit, same-identity B/revision restoration, and fresh-session A/revision-0 isolation. |
+| Review Ask state | Stop left Analyze disabled; a reading with `responding: true` incorrectly enabled it. Counter separation alone did not fix either red test. | Button state now derives from the painted Step, active operation identity and `responding`. Both repros pass without permitting duplicate work in flight. |
+
+**Exact automated evidence after the fixes and merges** (Node 24.18.0 / npm
+12.0.1):
+
+- Final focused compiled run (`ui.test.js`, `uiOpenTarget.test.js`,
+  `conversation.test.js`, `reviewComments.test.js`): **43/43 pass, 0 fail**,
+  including every original repro.
+- Root `npm test`: **exit 0**, including root build/dist rebuild and test
+  typecheck; compiled suite **920 tests: 910 pass, 0 fail, 10 pre-existing
+  skips**; workspace-identity **2/2**, description-renderer **87/87**,
+  tour-generation **82/82**, agent-management **110/110**; root scripts
+  **124/124**.
+- `npm run check:fast`: **20/20**. `npm run test:standalone`: **13/13**.
+  Rebuilt host-configuration + serve contracts: **34/34**.
+- Experiment typecheck: **clean**. After the recursive-isolation merge:
+  contract **34/34**, session **2/2**, UI **7/7**, clean-install **1/1**.
+
+**Remaining real-host gates — not claimed here.** Live Host painting of the
+deferred-action refusals and Review Ask after Stop; real teardown/process
+observation; and same-identity selection restoration **when the Host actually
+re-presents `sessionId`**. The #470 basic-host run did not replay that identity,
+so its Entrypoint reopen correctly starts a new isolated session instead; this
+record does not claim a real-host restoration pass. Real VS Code Stable and
+Insiders/Copilot runs, live recursive-discovery behavior, Linux/Windows local
+runs and cross-platform CI remain separate gates. No push, PR, tracker mutation
+or real host-settings change was performed for this record.
