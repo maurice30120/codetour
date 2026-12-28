@@ -91,6 +91,22 @@ async function withZedSettings(file: string, run: () => Promise<void>): Promise<
   }
 }
 
+/**
+ * Run a test with a controlled PATH: the registration records the PATH of the
+ * shell that performed the setup, so a test names that PATH explicitly instead
+ * of depending on the machine the test runs on.
+ */
+async function withPath(value: string, run: () => Promise<void>): Promise<void> {
+  const previous = process.env.PATH;
+  process.env.PATH = value;
+  try {
+    await run();
+  } finally {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  }
+}
+
 test("a refusal displays the exact proposed changes and writes nothing", async () => {
   const workspace = fixtureWorkspace("codetour-host-refusal-");
   try {
@@ -184,8 +200,9 @@ test("an approval writes the Zed ACP registration and no MCP registration", asyn
 test("an approval writes the registration into a fresh configuration", async () => {
   const workspace = fixtureWorkspace("codetour-host-fresh-");
   const vscodeCli = path.join(workspace, "bin", "code-insiders");
+  const setupPath = ["/usr/bin", "/bin", "/fixture/agent-bin"].join(path.delimiter);
   try {
-    await withCliEntry(() => withVsCodeCli(vscodeCli, async () => {
+    await withCliEntry(() => withVsCodeCli(vscodeCli, () => withPath(setupPath, async () => {
       const terminal = session("y");
       const report = await runHostSetup("vscode", terminal, workspace);
       assert.equal(report.exitCode, 0, report.errors.join("\n"));
@@ -203,10 +220,42 @@ test("an approval writes the registration into a fresh configuration", async () 
       assert.deepEqual(entry.args, [cli, "mcp-app", "serve", "--stdio"]);
       assert.deepEqual(entry.env, {
         CODETOUR_WORKSPACE: workspace,
+        PATH: setupPath,
         CODETOUR_EDITOR_ADAPTER: expectedEditorAdapter(vscodeCli)
       });
       assert.deepEqual(entry.tools, ["*"]);
       assert.match(terminal.printed.join("\n"), /Applied mcpServers\.codetourApp/);
+    })));
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("the VS Code registration records the setup shell's PATH for agent discovery", async () => {
+  // A GUI-launched Host spawns the server with the minimal launchd PATH, on
+  // which no agent CLI lives: the catalogue resolves its fixed commands on
+  // PATH, so every profile would report not-installed. The registration
+  // therefore records the PATH of the shell that performed the setup — the
+  // exact entry, PATH included, is displayed before approval.
+  const workspace = fixtureWorkspace("codetour-host-path-");
+  const setupPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/fixture/agent-bin"].join(path.delimiter);
+  try {
+    await withCliEntry(() => withPath(setupPath, async () => {
+      // The plan carries the setup PATH before anything is written.
+      const plans = await planHostRegistrations("vscode", workspace);
+      const plan = plans.find(candidate => candidate.id === "vscode-mcp");
+      assert.equal(plan?.state, "ready");
+      const planned = (plan?.entry ?? {}) as { env?: Record<string, unknown> };
+      assert.equal(planned.env?.PATH, setupPath, "the proposed entry records the setup shell's PATH");
+
+      // The approval writes exactly what was displayed.
+      const terminal = session("y");
+      const report = await runHostSetup("vscode", terminal, workspace);
+      assert.equal(report.exitCode, 0, report.errors.join("\n"));
+      const written = JSON.parse(readFileSync(path.join(workspace, ".mcp.json"), "utf8"));
+      assert.equal(written.mcpServers.codetourApp.env.PATH, setupPath);
+      // The display showed the recorded PATH for approval.
+      assert.match(terminal.printed.join("\n"), /"PATH"/);
     }));
   } finally {
     rmSync(workspace, { recursive: true, force: true });
@@ -553,6 +602,129 @@ test("the written MCP registration launches from the host configuration", { time
   }
 });
 
+// ---------------------------------------------------------------------------
+// Agent discovery under a GUI launch PATH (spec #457 agent-path fix)
+// ---------------------------------------------------------------------------
+
+/** The minimal PATH a GUI-launched Host (Dock/Spotlight) gives its children. */
+const GUI_LAUNCH_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter);
+
+/** The deterministic fake ACP agent the agent-management package builds. */
+const fakeAgentScript = path.resolve(
+  __dirname, "../../../packages/agent-management/dist/src/fakeAcpAgent.js"
+);
+
+const fakeAgentSkip = process.platform === "win32"
+  ? "the fixture agent is a POSIX shell wrapper, which Windows does not provide"
+  : existsSync(fakeAgentScript)
+    ? false
+    : "the agent-management package build (packages/agent-management/dist) is missing";
+
+/** Single-quote one word for the POSIX shell the fixture wrapper runs on. */
+function shellWord(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The environment a GUI-launched Host gives the server it spawns from the
+ * written registration: its own minimal PATH and HOME, with the entry's
+ * declared env merged over them — exactly the merge the reproduction script
+ * performs. `withRecordedPath` false simulates a registration that declares
+ * no PATH (the pre-fix shape).
+ */
+function guiLaunchEnv(entryEnv: Record<string, unknown>, withRecordedPath: boolean): Record<string, string> {
+  const env: Record<string, string> = { PATH: GUI_LAUNCH_PATH };
+  if (process.env.HOME !== undefined) env.HOME = process.env.HOME;
+  for (const [key, value] of Object.entries(entryEnv)) {
+    if (typeof value !== "string") continue;
+    if (!withRecordedPath && key === "PATH") continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+/**
+ * Open the reader and ask its agent picker, on a server launched the way a
+ * GUI Host launches the written registration. Returns the picker's catalogue.
+ */
+async function pickAgents(
+  entry: { command: string; args: string[]; env: Record<string, unknown> },
+  workspace: string,
+  withRecordedPath: boolean
+): Promise<Array<{ name: string; state: string; selected: boolean }>> {
+  const transport = new StdioClientTransport({
+    command: entry.command,
+    args: entry.args,
+    env: guiLaunchEnv(entry.env, withRecordedPath),
+    stderr: "pipe",
+    cwd: workspace
+  });
+  const client = new Client({ name: "codetour-host-agent-path-test", version: "0.1.0" });
+  try {
+    await client.connect(transport);
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = (opened.structuredContent as { sessionId?: string } | undefined)?.sessionId;
+    assert.ok(sessionId, "the opening issued a reading session");
+    const picked = await client.callTool({ name: "codetour_agent", arguments: { sessionId } });
+    assert.ok(!picked.isError, JSON.stringify(picked.content));
+    const agents = (picked.structuredContent as { agents?: { agents?: unknown } } | undefined)
+      ?.agents as { agents?: Array<{ name: string; state: string; selected: boolean }> } | undefined;
+    return agents?.agents ?? [];
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+test("a GUI-PATH launch discovers and spawns the agents on the recorded PATH", { skip: fakeAgentSkip, timeout: 120_000 }, async () => {
+  const workspace = fixtureWorkspace("codetour-host-agent-path-");
+  try {
+    // A fixture agent CLI on a bin directory the GUI PATH does not have: the
+    // same shape as an installed agent CLI living in a user bin directory.
+    const bin = path.join(workspace, "fixture-bin");
+    mkdirSync(bin, { recursive: true });
+    const agentLog = path.join(workspace, "fixture-agent.log");
+    writeFileSync(
+      path.join(bin, "copilot"),
+      `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(fakeAgentScript)} ${shellWord(agentLog)}\n`,
+      { mode: 0o755 }
+    );
+    const setupPath = [bin, GUI_LAUNCH_PATH].join(path.delimiter);
+    await withCliEntry(() => withPath(setupPath, async () => {
+      const report = await runHostSetup("vscode", session("y"), workspace);
+      assert.equal(report.exitCode, 0, report.errors.join("\n"));
+    }));
+    const entry = JSON.parse(readFileSync(path.join(workspace, ".mcp.json"), "utf8")).mcpServers.codetourApp as {
+      command: string; args: string[]; env: Record<string, unknown>;
+    };
+    assert.equal(entry.env.PATH, setupPath, "the registration recorded the setup shell's PATH");
+
+    // The Host launch merges the entry env over its own minimal GUI PATH, so
+    // the server discovers and really spawns the fixture agent through the
+    // recorded PATH: the probe's ACP handshake reached the fake agent.
+    const discovered = await pickAgents(entry, workspace, true);
+    const copilot = discovered.find(agent => agent.name === "Copilot");
+    assert.equal(copilot?.state, "available", JSON.stringify(discovered));
+    assert.equal(copilot?.selected, true);
+    const records = readFileSync(agentLog, "utf8").split("\n").filter(line => line.trim())
+      .map(line => (JSON.parse(line) as { method?: string }).method);
+    assert.ok(records.includes("initialize"), "the probe spawned the agent and initialized it");
+    assert.ok(records.includes("session/new"), "the probe opened and released a session");
+
+    // The contrast that proves the mechanism: the same server launched under
+    // the GUI PATH without the recorded PATH finds nothing — the reproduced
+    // failure — so discovery genuinely depends on the registration's PATH,
+    // not on a path hardcoded into the product.
+    const withoutRecorded = await pickAgents(entry, workspace, false);
+    assert.equal(
+      withoutRecorded.find(agent => agent.name === "Copilot")?.state,
+      "not-installed",
+      JSON.stringify(withoutRecorded)
+    );
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("the written Zed ACP registration launches from the host configuration", { timeout: 60_000 }, async () => {
   const workspace = fixtureWorkspace("codetour-host-launch-acp-");
   const zedSettings = path.join(workspace, "zed-home", "settings.json");
@@ -666,6 +838,7 @@ test("the CLI rejects an unknown host explicitly", () => {
 test("the CLI removes only the managed entry from a pre-existing configuration", () => {
   const workspace = fixtureWorkspace("codetour-host-cli-remove-");
   const file = path.join(workspace, ".mcp.json");
+  const setupPath = ["/usr/bin", "/bin", "/fixture/agent-bin"].join(path.delimiter);
   try {
     // The exact entry the CLI would write, next to a third-party server.
     writeFileSync(file, JSON.stringify({
@@ -676,6 +849,7 @@ test("the CLI removes only the managed entry from a pre-existing configuration",
           args: [cli, "mcp-app", "serve", "--stdio"],
           env: {
             CODETOUR_WORKSPACE: workspace,
+            PATH: setupPath,
             CODETOUR_EDITOR_ADAPTER: expectedEditorAdapter()
           },
           tools: ["*"]
@@ -683,7 +857,7 @@ test("the CLI removes only the managed entry from a pre-existing configuration",
         playwright: { command: "npx", args: ["-y", "@playwright/mcp@latest"] }
       }
     }, null, 2) + "\n");
-    const removed = runCli(workspace, ["host", "remove", "vscode"]);
+    const removed = runCli(workspace, ["host", "remove", "vscode"], { PATH: setupPath });
     assert.equal(removed.status, 0, removed.stderr);
     assert.match(removed.stdout, /vscode-mcp: removed/);
     const written = JSON.parse(readFileSync(file, "utf8"));

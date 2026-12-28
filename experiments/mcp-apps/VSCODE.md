@@ -32,6 +32,7 @@ Add one string-valued environment entry to the existing `mcpServers.codetourApp`
       "args": ["/ABSOLUTE/PATH/TO/dist/cli.js", "mcp-app", "serve", "--stdio"],
       "env": {
         "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE",
+        "PATH": "/THE/PATH/OF/THE/SHELL/THAT/PERFORMED/THE/SETUP",
         "CODETOUR_EDITOR_ADAPTER": "{\"type\":\"vscode-cli\",\"command\":\"/ABSOLUTE/PATH/TO/code-insiders\",\"args\":[\"--goto\"]}"
       },
       "tools": ["*"]
@@ -46,6 +47,19 @@ For Stable, name `code` instead of `code-insiders`. The automated proposal write
 CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode
 # or: CODETOUR_VSCODE_CLI=/absolute/path/to/code-insiders codetour host setup vscode
 ```
+
+**The registration also records the setup shell's `PATH`.** A VS Code launched
+from the Dock or Spotlight spawns the server with the minimal launchd PATH
+(`/usr/bin:/bin:/usr/sbin:/sbin`), on which no agent CLI lives: the reader's
+Agent Catalogue resolves its fixed commands on PATH, so every profile would
+report *not-installed* and no answering agent could ever be spawned (the
+`codetour_agent` picker would list nothing selectable). The `env.PATH` entry
+carries the PATH of the shell that performed the setup, so the Host-launched
+server discovers and spawns the same agents a terminal launch would.
+`codetour host setup vscode` records it automatically from the approving
+shell; a hand-written registration must add it explicitly. No machine path is
+hardcoded in the product, and the catalogue's commands, arguments and
+read-only confinement are unchanged.
 
 The proposal displays the exact JSON before approval. An older entry without the declaration is a **conflict** and is preserved, not silently migrated or removed; add the displayed environment entry manually or create a fresh registration after reviewing the conflict.
 
@@ -306,7 +320,9 @@ model-opening opt-in above works identically through the installed entry
 
 **Automated alternative (ticket #472):** from the Git worktree to register,
 `codetour host setup vscode` proposes exactly this `.mcp.json` entry, displays
-it, and writes it only after an interactive approval; `codetour host remove
+it, and writes it only after an interactive approval — the written entry
+records the approving shell's `PATH` (see above), so agent discovery and
+spawn work when VS Code was launched from the GUI; `codetour host remove
 vscode` deletes only the entry this CLI wrote. `codetour host list` shows the
 state of every proposal. See ADR 0054 and `USER-GUIDE.md` §"Registering a Host
 from the CLI".
