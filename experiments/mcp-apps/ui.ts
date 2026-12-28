@@ -24,6 +24,7 @@ type Step = {
   target: string;
   line: number | null;
   description: string;
+  descriptionHtml?: string;
   provenance?: string;
   note?: string;
   code?: CodeSection;
@@ -54,7 +55,7 @@ const target = element<HTMLDivElement>("target");
 const openTarget = element<HTMLButtonElement>("openTarget");
 const note = element<HTMLParagraphElement>("note");
 const openLimit = element<HTMLParagraphElement>("openLimit");
-const description = element<HTMLPreElement>("description");
+const description = element<HTMLDivElement>("description");
 const codeSection = element<HTMLDivElement>("codeSection");
 const codeLabel = element<HTMLHeadingElement>("codeLabel");
 const code = element<HTMLPreElement>("code");
@@ -129,8 +130,16 @@ function render(value: Reading) {
   // The anchor diagnostic or the note of an action only VS Code can run; the
   // description below stays visible whatever it says.
   note.textContent = step?.note ?? "";
-  // Do not interpolate Tour Markdown as HTML; its content is untrusted.
-  description.textContent = step?.description ?? "";
+  // The server converts the prepared Markdown through the one shared ADR 0007
+  // pipeline (renderMarkdownToHtml) and the bundle renders that sanitized
+  // HTML; it never instantiates its own Markdown engine or sanitizer, and the
+  // bundle's CSP denies any external load. The prepared Markdown remains the
+  // text-only fallback when no sanitized HTML was provided (ticket #466).
+  if (step?.descriptionHtml !== undefined) {
+    description.innerHTML = step.descriptionHtml;
+  } else {
+    description.textContent = step?.description ?? "";
+  }
 
   // Open the target through the Host adapter when it offers one; state the
   // limit otherwise (ticket #468).
@@ -141,7 +150,8 @@ function render(value: Reading) {
 
   // The code section: the shared Step Context resolution's display text —
   // the numbered preview around the Tour Anchor or the complete unified
-  // diff — or the diagnostic of a target that cannot be shown.
+  // diff — or the diagnostic of a target that cannot be shown. Rendered as
+  // text, never interpolated HTML: the code is untrusted too.
   const section = step?.code;
   codeSection.hidden = !section;
   if (section) {

@@ -4,6 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <!-- Ticket #466: the single-file bundle inlines its module script and its
+       styles, and the shared renderer inlines every image as a data: URI, so
+       the policy denies everything else — no external script, style, image,
+       connection or frame origin is ever loaded. The server replaces
+       __CSP_NONCE__ with a fresh nonce on every resource read and stamps the
+       same nonce on the inlined module script, so script-src needs no
+       'unsafe-inline' and inline event-handler attributes stay blocked by the
+       CSP itself — defense in depth under the shared ADR 0007 sanitizer,
+       which already strips scripts, event-handler attributes and dangerous
+       URIs from the description HTML. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__CSP_NONCE__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>CodeTour MCP App</title>
   <style>
     :root { font: 14px/1.5 system-ui, sans-serif; color-scheme: light dark; }
@@ -21,10 +32,20 @@
     #position, #target { font-size: 12px; opacity: .8; overflow-wrap: anywhere; }
     #provenance { font-size: 12px; opacity: .8; }
     #note, #openLimit, #diffLinkLimit { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
-    #description, #code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font: inherit; }
-    #code { font-family: ui-monospace, monospace; font-size: 12px; }
+    #code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font-family: ui-monospace, monospace; font-size: 12px; }
     #codeLabel { font-size: 12px; margin: 0; opacity: .8; overflow-wrap: anywhere; }
     #diffLinkLabel, #diffLinkCommand { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+    #description { overflow-wrap: anywhere; padding: 12px; margin: 0; border-radius: 6px; background: var(--color-background-secondary, transparent); border: 1px solid var(--color-border-secondary, GrayText); font: inherit; }
+    /* Ticket #466: the description arrives as sanitized HTML from the shared
+       ADR 0007 pipeline; these rules only present it. */
+    #description h1 { font-size: 16px; margin: 0 0 8px; }
+    #description h2, #description h3 { font-size: 14px; margin: 12px 0 6px; }
+    #description p, #description ul, #description ol, #description pre, #description blockquote { margin: 0 0 10px; }
+    #description ul, #description ol { padding-left: 22px; }
+    #description pre { overflow-x: auto; padding: 8px; border-radius: 4px; background: var(--color-background-primary, Canvas); }
+    #description code { font-family: ui-monospace, monospace; font-size: 12px; }
+    #description img { max-width: 100%; height: auto; }
+    #description blockquote { margin-left: 0; padding-left: 10px; border-left: 3px solid var(--color-border-primary, GrayText); opacity: .85; }
     #error { color: #b84d4d; min-height: 1em; }
   </style>
 </head>
@@ -46,7 +67,7 @@
     </div>
     <p id="note"></p>
     <p id="openLimit"></p>
-    <pre id="description"></pre>
+    <div id="description"></div>
     <div id="codeSection" hidden>
       <h3 id="codeLabel"></h3>
       <pre id="code"></pre>
@@ -62,6 +83,8 @@
     </div>
     <p id="error" role="status"></p>
   </main>
+  <!-- The build inlines this module script; the server stamps the per-read
+       CSP nonce on the inlined tag (vite does not preserve extra attributes). -->
   <script type="module" src="./ui.ts"></script>
 </body>
 </html>

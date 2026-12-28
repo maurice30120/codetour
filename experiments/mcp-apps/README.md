@@ -14,9 +14,17 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   for previous/next and selectors without spending LLM tokens.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
   (`stepTitle`) and shared description renderer are reused, **not copied**.
-- The UI displays the step Markdown **as text** for now. Rich Markdown/Mermaid
-  rendering and CodeTour Step conversations are intentionally *not* implemented
-  in this wiring experiment.
+- Step descriptions render as **rich Markdown** — headings, lists, links, code
+  blocks and embedded images (ticket #466). The server prepares the Markdown
+  with `renderStepDescriptionMarkdown` and converts it through the one shared
+  ADR 0007 pipeline (`renderMarkdownToHtml` in `src/player/markdown.ts`), so the
+  bundle receives sanitized HTML and never instantiates its own Markdown engine
+  or sanitizer. Local images arrive inlined as `data:` URIs; an unavailable
+  image becomes the shared compact warning and leaves the text and navigation
+  usable. Mermaid fences still reach the bundle as the author's source
+  (`diagramMode: "source"`, ADR 0045); diagram drawing is ticket #467, and
+  CodeTour Step conversations are intentionally *not* implemented in this
+  wiring experiment.
 - Code reading **is** implemented (ticket #468): the target, the Tour Anchor,
   the Code Provenance, the shared Step Context code preview or complete diff,
   and the Step Diff Link all come from the production seams
@@ -24,9 +32,16 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   `hostFileUrl`), not from a parallel reader. Opening a target goes through the
   Host's link adapter when the Host offers one, and states the limit otherwise.
 - Tool data is projected into the UI through `structuredContent`, with a short
-  fallback `content` message for clients that do not support MCP Apps.
+  fallback `content` message for clients that do not support MCP Apps. The step
+  carries both the prepared Markdown (`description`, the text fallback) and the
+  sanitized HTML (`descriptionHtml`) the bundle renders.
 - The served UI is a single bundled HTML file, and no outbound connections are
-  needed by its iframe.
+  needed by its iframe. Its own Content-Security-Policy denies everything by
+  default (`default-src 'none'`), allows images from `data:` URIs only, and
+  runs its single inlined module script under a fresh per-read nonce stamped by
+  the server — no `script-src 'unsafe-inline'`, so inline event-handler
+  attributes stay blocked by the policy itself, beneath the shared sanitizer
+  (ticket #466).
 
 ## Reading code and diffs (ticket #468)
 
@@ -62,8 +77,10 @@ The Tour's refs are frozen once per workspace and Tour, as the ACP façade
 freezes them (ADR 0043): a branch or tag resolves to the commit it pointed at
 when the reading first touched the Tour.
 
-The UI renders all of this as text (`textContent`, never interpolated HTML).
-Opening a target or a diff side calls the Host's `ui/open-link` adapter
+The UI renders the provenance, note, code and Step Diff Link sections as text
+(`textContent`, never interpolated HTML — the code is untrusted too); the
+description renders as the sanitized HTML of the shared ADR 0007 pipeline
+(ticket #466). Opening a target or a diff side calls the Host's `ui/open-link` adapter
 (`app.openLink`) only when the Host advertised the `openLinks` capability;
 when it did not, or refuses, the UI states the limit and shows the URL. Whether
 a real Host opens `file://` URLs this way is a **manual host measurement**, not
@@ -113,13 +130,19 @@ artifact, rebuilds from zero and boots the server against the official MCP
 client; `npm run test:contract --prefix experiments/mcp-apps` runs the full
 protocol contract (discovery, metadata, resource read, initial selection,
 navigation on a real two-step Tour, and refused invalid or out-of-workspace
-selections leaving the current selection intact), plus the ticket #468 code
-reading contract: target, Tour Anchor and Code Provenance on a file Step,
-invalid-anchor and unavailable-code cases keeping the description visible,
-Changes Tour diffs (modified, created, deleted, renamed) and their Step Diff
-Links read from the persisted snapshots despite local worktree modifications,
-an inaccessible commit reported without substitution, and the Host file URL of
-an openable target with the limit stated for the others.
+selections leaving the current selection intact). Since ticket #466 the
+contract also verifies, through the official client on a real Tour fixture:
+rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
+filtering of scripts, event-handler attributes and dangerous URIs; the served
+bundle's CSP (no external origin, per-read script nonce matching the inlined
+script tag); and an unavailable image leaving the text and navigation usable.
+Since ticket #468 it also verifies the code reading contract: target, Tour
+Anchor and Code Provenance on a file Step, invalid-anchor and unavailable-code
+cases keeping the description visible, Changes Tour diffs (modified, created,
+deleted, renamed) and their Step Diff Links read from the persisted snapshots
+despite local worktree modifications, an inaccessible commit reported without
+substitution, and the Host file URL of an openable target with the limit
+stated for the others.
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
