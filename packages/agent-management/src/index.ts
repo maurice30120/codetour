@@ -39,6 +39,7 @@ export {
 } from "./stepChatContract";
 
 export {
+  ACP_AGENT_CHILD_ENV,
   spawnAcpAgent,
   type AcpAgentEntry,
   type AcpAgentProcess,

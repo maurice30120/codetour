@@ -8,6 +8,7 @@ import { Readable, Writable } from "node:stream";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import * as acp from "@agentclientprotocol/sdk";
+import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME } from "codetour-agent-management";
 import type { SelectionSession } from "./agentSelection";
 import { planHostRegistrations, runHostRemove, runHostSetup } from "./hostConfiguration";
 
@@ -191,6 +192,11 @@ test("an approval writes the registration into a fresh configuration", async () 
       assert.deepEqual(report.applied, ["vscode-mcp"]);
       const written = JSON.parse(readFileSync(path.join(workspace, ".mcp.json"), "utf8"));
       assert.deepEqual(Object.keys(written), ["mcpServers"]);
+      // One owner of the server identity (spec #457 follow-up): the
+      // registration key is the same constant the #461 relay guard filters by
+      // and the Copilot launch entry disables — renaming that constant turns
+      // this assertion red, proving the three owners share one name.
+      assert.deepEqual(Object.keys(written.mcpServers), [CODETOUR_GRAPHICAL_MCP_SERVER_NAME]);
       const entry = written.mcpServers.codetourApp;
       assert.equal(entry.type, "stdio");
       assert.equal(entry.command, process.execPath);

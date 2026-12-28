@@ -49,6 +49,15 @@ CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode
 
 The proposal displays the exact JSON before approval. An older entry without the declaration is a **conflict** and is preserved, not silently migrated or removed; add the displayed environment entry manually or create a fresh registration after reviewing the conflict.
 
+### Recursive agent-side discovery defenses (spec #457 follow-up to #461)
+
+An ACP agent CodeTour launches to answer a Step question runs with this workspace as its working directory, so it can discover the `.mcp.json` above **itself** and spawn a second `codetourApp` — outside the #461 relay guard, which only sees the configurations CodeTour relays. Two defenses in depth keep that recursive server inert, and neither touches a Host's own launch of this registration:
+
+1. **Launch flag (Copilot profile).** The catalogue's Copilot entry passes `--disable-mcp-server codetourApp` — the same canonical name constant (`CODETOUR_GRAPHICAL_MCP_SERVER_NAME`) the #461 relay guard filters by and this registration writes, so the three owners never drift.
+2. **Environment marker + server refusal (every agent).** Every ACP agent process CodeTour launches carries the `CODETOUR_ACP_AGENT_CHILD` marker, stamped only at the agent spawn seam. `codetour mcp-app serve` refuses to start when it inherits that marker — non-zero exit, a stderr diagnostic naming the marker, no tool registered, no transport bound — whatever name the agent registered the server under and whichever agent discovered the file. A Host's own spawn carries no marker and serves normally; the CLI's self-stamped `CODETOUR_CLI_ENTRY` never triggers the refusal.
+
+Both are pinned by automated tests at the catalogue, spawn and shipped-bundle seams. **Not live-verified here:** that the real Copilot CLI honors `--disable-mcp-server` in `--acp` mode by not spawning the server, and that an agent passes the marker env through to the MCP servers it spawns — those remain manual gates, with the exact steps in `spec-457-notes/implementation-recursive-mcp.md`.
+
 ### The common opening port
 
 With a valid declaration, the reading carries `editorOpen: true` and the server exposes `codetour_open` with `visibility: ["app"]` and no Entrypoint. The View sends only:
