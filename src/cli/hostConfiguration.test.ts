@@ -485,7 +485,9 @@ test("the written MCP registration launches from the host configuration", { time
       try {
         await client.connect(transport);
         const tools = (await client.listTools()).tools;
-        assert.deepEqual(tools.map(tool => tool.name).sort(), ["codetour_step", "show_codetour"]);
+        // The reader's catalogue includes the app-only codetour_reading tool
+        // added by ticket #461 (integrated after this test was written).
+        assert.deepEqual(tools.map(tool => tool.name).sort(), ["codetour_reading", "codetour_step", "show_codetour"]);
       } finally {
         await client.close().catch(() => {});
       }
