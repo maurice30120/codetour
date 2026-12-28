@@ -163,6 +163,12 @@ export interface StepConversation {
    * answers with the first visit.
    */
   status?(selection: StepSelection): StepVisit;
+  /**
+   * The Host Session closed: its reader and every agent process it started
+   * are released, with the exchanges it held (ticket #465, ADR 0042). A Host
+   * Session that never asked anything is not an error.
+   */
+  close?(hostSession: acp.SessionId): Promise<void> | void;
 }
 
 /** What a Host needs served on the other side of the wire. */
@@ -316,7 +322,7 @@ export function createCodeTourAcpAgent(
       }
       return { configOptions };
     })
-    .onRequest(acp.methods.agent.session.close, context => {
+    .onRequest(acp.methods.agent.session.close, async context => {
       const session = readingSessions.current(context.params.sessionId);
       // The Tour is closed: the two sides of every comparison it materialised
       // are its residue, and they go with it (ADR 0048). A Session the Host
@@ -326,6 +332,10 @@ export function createCodeTourAcpAgent(
         readingSessions.close(session.id);
         sessionMcpServers.delete(session.id);
       }
+      // The Host Session ended: its conversation reader and every agent
+      // process it started are released (ticket #465). Idempotent when the
+      // session never asked anything.
+      await options.conversation?.close?.(context.params.sessionId);
       return {};
     })
     .onRequest(acp.methods.agent.session.prompt, async context => {

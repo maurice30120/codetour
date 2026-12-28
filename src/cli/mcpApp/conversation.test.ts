@@ -1,0 +1,726 @@
+import { test } from "node:test";
+import * as assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { AgentProfile } from "codetour-agent-management";
+import { ReadingSessionManager } from "../readingSession";
+import { discoverWorkspaceTours } from "../workspaceTours";
+import { createCodeTourAppServer } from "./server";
+import { createMcpAppConversation, type McpAppConversation } from "./conversation";
+import { workspace } from "../../test/acpHost";
+import { processAlive, recordsOf } from "../../test/fakeAgentJournal";
+
+/**
+ * Ticket #465 — explicit Tour Step questions on the MCP App reader, asserted
+ * on the wire a reader and its agent observe.
+ *
+ * The server is the production `createCodeTourAppServer` driven by the official
+ * MCP client over a linked in-memory transport; the agent that answers is the
+ * repository's deterministic fake ACP agent behind the real Agent Controller,
+ * keeping the journal every assertion reads. Nothing here is a stubbed
+ * protocol: the questions travel the shipped path — reading-session manager,
+ * conversation composition, shared StepConversations engine, Agent Controller,
+ * ACP session — and what is asserted is what the View observes in tool results
+ * plus what the agent was really sent and when its process was released
+ * (spec #457 testing decision 2, ADR 0027, ADR 0042, ADR 0043).
+ */
+
+/** The fake ACP agent the package ships as its test double, as a real child process. */
+const fakeAgent = path.join(
+  path.dirname(require.resolve("codetour-agent-management")),
+  "fakeAcpAgent.js"
+);
+
+/** The one Agent Profile this machine is made to hold: the fake agent. */
+function fakeProfile(log: string, behavior?: string): AgentProfile {
+  return {
+    name: "Fake",
+    rank: 0,
+    entry: cwd => ({
+      command: process.execPath,
+      args: behavior ? [fakeAgent, log, behavior] : [fakeAgent, log],
+      cwd
+    })
+  };
+}
+
+/** A profile whose journal lives inside the workspace it answers for. */
+function workspaceJournalProfile(behavior?: string): AgentProfile {
+  return {
+    name: "Fake",
+    rank: 0,
+    entry: cwd => ({
+      command: process.execPath,
+      args: behavior
+        ? [fakeAgent, path.join(cwd, "agent.log"), behavior]
+        : [fakeAgent, path.join(cwd, "agent.log")],
+      cwd
+    })
+  };
+}
+
+/** The UI metadata of a discovered tool, as the contract asserts it. */
+interface ToolUiMeta {
+  visibility?: string[];
+  resourceUri?: string;
+  entrypoints?: unknown;
+}
+
+function uiMetaOf(tool: { _meta?: unknown }): ToolUiMeta {
+  return (tool._meta as { ui?: ToolUiMeta } | undefined)?.ui ?? {};
+}
+
+/** The text blocks of one prompt the agent was sent, as one string per block. */
+function promptBlocksOf(log: string): string[][] {
+  return recordsOf(log)
+    .filter(record => record.method === "session/prompt")
+    .map(record => {
+      const prompt = (record.params as { prompt?: { type: string; text?: string }[] } | undefined)?.prompt ?? [];
+      return prompt.flatMap(block => (block.type === "text" && block.text !== undefined ? [block.text] : []));
+    });
+}
+
+/** The ACP session ids the agent was prompted on, oldest first. */
+function promptSessionIds(log: string): string[] {
+  return recordsOf(log)
+    .filter(record => record.method === "session/prompt")
+    .map(record => (record.params as { sessionId?: string } | undefined)?.sessionId ?? "");
+}
+
+/** How many sessions the agent opened, probes included: one per conversation. */
+function sessionsOpened(log: string): number {
+  return recordsOf(log).filter(record => record.method === "session/new").length;
+}
+
+/** The process ids the fake agent announced, oldest first — one per launch. */
+function launches(log: string): number[] {
+  return recordsOf(log)
+    .filter(record => record.method === "agent-process")
+    .map(record => record.pid as number);
+}
+
+/** The fragments the fake agent emitted, oldest first. */
+function chunksOf(log: string): string[] {
+  return recordsOf(log)
+    .filter(record => record.method === "agent_message_chunk")
+    .map(record => record.content as string);
+}
+
+/** Waits until `condition` holds, so a released process never races the assertion. */
+async function waitUntil(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (!condition() && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.ok(condition(), what);
+}
+
+/**
+ * A Step's code, longer than one Context Window, so a test can tell what the
+ * agent was sent from what the workspace holds: the window is 100 lines centred
+ * on the anchor, and this file has 140.
+ */
+const SOURCE = Array.from({ length: 140 }, (_, index) => `const value${index + 1} = ${index + 1};`).join("\n");
+
+const DESCRIPTION = "The pipeline reads one row at a time.";
+
+const ARCHITECTURE = {
+  title: "Architecture",
+  steps: [
+    { title: "Reading", description: DESCRIPTION, file: "src/pipeline.ts", line: 70 },
+    { title: "Writing", description: "The other half.", file: "src/pipeline.ts", line: 120 }
+  ]
+};
+
+/** A workspace holding the given Tours and the file they comment on. */
+function fixture(tours: Record<string, unknown> = { "architecture.tour": ARCHITECTURE }, source: string = SOURCE): string {
+  const root = workspace(tours);
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "pipeline.ts"), source);
+  return root;
+}
+
+/** The conversation a tool result carries, as the View reads it. */
+interface ConversationShape {
+  exchanges?: Array<{
+    question?: string;
+    answer?: string;
+    pending?: boolean;
+    interrupted?: boolean;
+    failed?: boolean;
+    contextDiagnostic?: string;
+  }>;
+  responding?: boolean;
+  capturedProvenance?: string;
+}
+
+interface AskShape {
+  sessionId?: string;
+  revision?: number;
+  conversation?: ConversationShape;
+}
+
+function askShapeOf(result: { structuredContent?: unknown }): AskShape {
+  return (result.structuredContent ?? {}) as AskShape;
+}
+
+interface ReadingShape {
+  sessionId?: string;
+  revision?: number;
+  selectedTourId?: string | null;
+  selectedIndex?: number;
+  conversation?: ConversationShape;
+}
+
+function readingShapeOf(result: { structuredContent?: unknown }): ReadingShape {
+  return (result.structuredContent ?? {}) as ReadingShape;
+}
+
+/** One reading of a workspace: what a test opens, asks, navigates and closes. */
+interface McpReading {
+  root: string;
+  log: string;
+  manager: ReadingSessionManager;
+  conversation: McpAppConversation;
+  client: Client;
+  sessionId: string;
+  tourId: string;
+  /** Asks one explicit question about the selected Step, as the View's Ask action does. */
+  ask(question: string): Promise<{ result: Awaited<ReturnType<Client["callTool"]>>; shape: AskShape }>;
+  /** Fetches the current reading, as the View's own data fetch does. */
+  reading(): Promise<ReadingShape>;
+  /** Navigates to a Step, as the View's selectors do. */
+  selectStep(stepIndex: number): Promise<ReadingShape>;
+  /** Stops the answer in flight, as the View's Stop action does. */
+  stop(): Promise<AskShape>;
+  /** Closes the reading session, as the View's teardown does. */
+  close(): Promise<{ closed?: boolean }>;
+  cleanup(): Promise<void>;
+}
+
+/**
+ * A reading session on `root`, served by the fake ACP agent as this machine's
+ * one Agent Profile — the real reading-session manager, the real conversation
+ * composition, the real Agent Controller, and a real child process answering.
+ */
+async function reading(
+  options: {
+    behavior?: string;
+    root?: string;
+    manager?: ReadingSessionManager;
+    profile?: AgentProfile;
+  } = {}
+): Promise<McpReading> {
+  const root = options.root ?? fixture();
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-agent-"));
+  const log = path.join(agentHome, "agent.log");
+  const manager = options.manager ?? new ReadingSessionManager();
+  const conversation = createMcpAppConversation({
+    profiles: [options.profile ?? fakeProfile(log, options.behavior)]
+  });
+  const previousWorkspace = process.env.CODETOUR_WORKSPACE;
+  process.env.CODETOUR_WORKSPACE = root;
+  const server = createCodeTourAppServer({
+    loadReaderHtml: async () => "<!doctype html><title>CodeTour MCP App</title>",
+    readingSessions: manager,
+    conversation
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "mcp-app-conversation-test", version: "0.1.0" });
+  await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+
+  // The View's opening flow (#461 + #464): a user action opens the reader,
+  // whose minimal result carries only the opaque session identity.
+  const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+  assert.notEqual(opened.isError, true);
+  const sessionId = (opened.structuredContent as { sessionId?: string } | undefined)?.sessionId;
+  assert.ok(sessionId, "the minimal opening returned a session identity");
+  const initial = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+  assert.notEqual(initial.isError, true);
+  const tourId = readingShapeOf(initial).selectedTourId;
+  assert.ok(tourId, "the reading named its selected Tour");
+
+  const callAsk = async (question: string) => {
+    const result = await client.callTool({ name: "codetour_ask", arguments: { sessionId, question } });
+    return { result, shape: askShapeOf(result) };
+  };
+  return {
+    root,
+    log,
+    manager,
+    conversation,
+    client,
+    sessionId,
+    tourId,
+    ask: callAsk,
+    reading: async () => {
+      const result = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+      assert.notEqual(result.isError, true);
+      return readingShapeOf(result);
+    },
+    selectStep: async (stepIndex: number) => {
+      const result = await client.callTool({
+        name: "codetour_step",
+        arguments: { sessionId, tourId, stepIndex }
+      });
+      assert.notEqual(result.isError, true);
+      return readingShapeOf(result);
+    },
+    stop: async () => {
+      const result = await client.callTool({ name: "codetour_stop", arguments: { sessionId } });
+      assert.notEqual(result.isError, true);
+      return askShapeOf(result);
+    },
+    close: async () => {
+      const result = await client.callTool({ name: "codetour_close", arguments: { sessionId } });
+      assert.notEqual(result.isError, true);
+      return (result.structuredContent ?? {}) as { closed?: boolean };
+    },
+    cleanup: async () => {
+      await client.close().catch(() => {});
+      await conversation.dispose();
+      if (previousWorkspace === undefined) {
+        delete process.env.CODETOUR_WORKSPACE;
+      } else {
+        process.env.CODETOUR_WORKSPACE = previousWorkspace;
+      }
+      await waitUntil(
+        () => !launches(log).some(pid => processAlive(pid)),
+        "ending the reading left its agent process behind"
+      );
+      rmSync(root, { recursive: true, force: true });
+      rmSync(agentHome, { recursive: true, force: true });
+    }
+  };
+}
+
+test("the question tools are app-only and demand an explicit reading session (ticket #465)", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    const tools = (await session.client.listTools()).tools;
+    for (const name of ["codetour_ask", "codetour_stop", "codetour_close"]) {
+      const tool = tools.find(candidate => candidate.name === name);
+      assert.ok(tool, name + " is discovered");
+      // App-only like every reading tool (#461): the model neither sees nor
+      // calls the reader's conversation tools, under the #463 opt-in included.
+      const ui = uiMetaOf(tool);
+      assert.deepEqual(ui.visibility, ["app"], name + " stays app-only");
+      assert.equal(ui.resourceUri, "ui://codetour/reader");
+      assert.equal(ui.entrypoints, undefined, name + " declares no Entrypoint");
+    }
+
+    // Association is explicit (#464): no identity is never guessed.
+    const noIdentity = await session.client.callTool({ name: "codetour_ask", arguments: { question: "Why?" } });
+    assert.equal(noIdentity.isError, true, "a question without a session identity is refused");
+    assert.match(JSON.stringify(noIdentity), /explicit reading session/i);
+
+    const unknown = await session.client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: "file:///never-opened", question: "Why?" }
+    });
+    assert.equal(unknown.isError, true, "an identity the server does not hold is refused");
+
+    const stopNoIdentity = await session.client.callTool({ name: "codetour_stop", arguments: {} });
+    assert.equal(stopNoIdentity.isError, true);
+    const closeNoIdentity = await session.client.callTool({ name: "codetour_close", arguments: {} });
+    assert.equal(closeNoIdentity.isError, true);
+
+    // Nothing was asked: no probe, no agent process started by the refusals.
+    assert.deepEqual(recordsOf(session.log), [], "refused questions start no agent process");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("opening and navigation start no agent; the first question opens one technical session grounded in the Step Context with its Code Provenance", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    // Opening the reader started nothing that could answer.
+    assert.deepEqual(recordsOf(session.log), [], "opening the reader starts no probe and no agent process");
+
+    // Walking the Tour starts nothing either: navigation stays model-free.
+    await session.selectStep(1);
+    await session.selectStep(0);
+    assert.deepEqual(recordsOf(session.log), [], "changing the Step starts no probe and no agent process");
+
+    // The first question is what opens the reader's one technical session.
+    const { result, shape } = await session.ask("Why does it read line 70?");
+    assert.notEqual(result.isError, true);
+    assert.equal(shape.sessionId, session.sessionId);
+    const exchanges = shape.conversation?.exchanges ?? [];
+    assert.equal(exchanges.length, 1, "the question entered the Step's conversation");
+    assert.equal(exchanges[0].question, "Why does it read line 70?");
+    assert.equal(exchanges[0].answer, "Tour answer, part two.", "the agent's answer reaches the View");
+    assert.equal(exchanges[0].pending, false);
+    assert.equal(exchanges[0].interrupted, false);
+    assert.equal(exchanges[0].failed, false);
+    assert.equal(shape.conversation?.responding, false);
+
+    // Grounding: the message that opened the session carried the Step Context
+    // — the author's description, the file, the Context Window around the
+    // anchor, the Code Provenance — and the question last, as a distinct demand.
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 1, "one question, one prompt");
+    const first = prompts[0];
+    assert.ok(first[0].includes("Description: " + DESCRIPTION), `Expected the Step's description in:\n${first[0]}`);
+    assert.ok(first[0].includes("File: src/pipeline.ts"), `Expected the Step's file in:\n${first[0]}`);
+    assert.ok(first[0].includes("const value70 = 70;"), "the anchored line travels");
+    assert.ok(!first[0].includes("const value1 = 1;"), "a line beyond the Context Window does not travel");
+    assert.ok(first[0].includes("Code provenance:"), `Expected the Code Provenance in:\n${first[0]}`);
+    assert.equal(first[first.length - 1], "Why does it read line 70?", "the question comes last");
+    assert.ok(!first.join("\n").includes(session.root), "no absolute workspace path travels");
+
+    // Exactly one technical session was opened, on demand: the probe's own
+    // session, then the Step's conversation session, and no other.
+    assert.equal(sessionsOpened(session.log), 2, "the first question opens the Step's one session");
+    assert.equal(launches(session.log).length, 2, "one process for the probe, one for the conversation");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a follow-up question on the same Step sends only the question on the same technical session", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What opens this Step?");
+    const { shape } = await session.ask("And then?");
+
+    // Two questions, two prompts, one conversation: the ACP session opened on
+    // the Step's first question serves every later one (ADR 0042).
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2, "two questions reach the agent");
+    assert.deepEqual(prompts[1], ["And then?"], "a follow-up sends the question and nothing else");
+    const sessionIds = promptSessionIds(session.log);
+    assert.equal(sessionIds[0], sessionIds[1], "the same technical session answers both");
+    assert.equal(sessionsOpened(session.log), 2, "no new session was opened for the follow-up");
+
+    const exchanges = shape.conversation?.exchanges ?? [];
+    assert.equal(exchanges.length, 2, "both exchanges stay with the Step's conversation");
+    assert.equal(exchanges[1].answer, "Tour answer, part two.");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a change of Step releases the conversation the reader left; returning finds its exchanges and reinjects them once", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What is on the first Step?");
+    const firstStepAgent = launches(session.log)[1];
+    assert.ok(firstStepAgent !== undefined, "the Step's question started an agent");
+    assert.ok(processAlive(firstStepAgent), "the Step being read holds its agent");
+
+    // The reader moves on. The reading it lands on carries that Step's own
+    // conversation — empty, nobody asked there — and nothing of the Step left
+    // behind.
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+    assert.deepEqual(moved.conversation?.exchanges, [], "the new Step holds no exchanges yet");
+
+    // The Step left behind releases its agent at the change, not at the next
+    // question (ADR 0042).
+    await waitUntil(() => !processAlive(firstStepAgent), "the Step the reader left kept its agent process");
+
+    // The new Step is grounded in its own passage, with none of the previous
+    // Step's exchanges.
+    await session.ask("What is on the second Step?");
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2, "one question per Step, no replay of the first");
+    assert.ok(prompts[1][0].includes("Description: The other half."), `Expected the new Step's description in:\n${prompts[1][0]}`);
+    assert.ok(!prompts[1].join("\n").includes(DESCRIPTION), "the Step left behind never grounds the new question");
+    assert.equal(prompts[1].length, 2, "no history belongs to this Step yet");
+    assert.equal(prompts[1][1], "What is on the second Step?");
+    assert.equal(sessionsOpened(session.log), 3, "the new Step opened a conversation of its own");
+
+    // Returning to the visited Step: the reading carries its conversation, so
+    // the reader finds the exchanges after the detour.
+    const back = await session.selectStep(0);
+    assert.equal(back.selectedIndex, 0);
+    const found = back.conversation?.exchanges ?? [];
+    assert.equal(found.length, 1, "the return finds the Step's exchange");
+    assert.equal(found[0].question, "What is on the first Step?");
+    assert.equal(found[0].answer, "Tour answer, part two.");
+
+    // The next question on the return opens a fresh session whose first
+    // message carries the Step Context and the Step's completed exchanges,
+    // oldest first, exactly once (ADR 0042).
+    await session.ask("Back on the first Step?");
+    const all = promptBlocksOf(session.log);
+    assert.equal(all.length, 3);
+    const reopened = all[2];
+    assert.ok(reopened[0].includes("Description: " + DESCRIPTION), "the visited Step is grounded again");
+    assert.ok(
+      reopened.some(block => block.includes("Previous exchanges of this tour step conversation, oldest first:")),
+      `Expected the Step's own history in:\n${reopened.join("\n")}`
+    );
+    assert.ok(reopened.some(block => block.includes("Reader: What is on the first Step?")), "the earlier question travels back");
+    assert.ok(reopened.some(block => block.includes("Agent: Tour answer, part two.")), "with the answer it was given");
+    assert.ok(!reopened.join("\n").includes("What is on the second Step?"), "the other Step's exchanges never travel");
+    assert.equal(reopened[reopened.length - 1], "Back on the first Step?");
+    assert.equal(sessionsOpened(session.log), 4, "the return reopened a session for that Step");
+
+    // ...and the follow-up on the reopened session is a bare question again.
+    await session.ask("Once more?");
+    const final = promptBlocksOf(session.log);
+    assert.deepEqual(final[3], ["Once more?"]);
+    const sessionIds = promptSessionIds(session.log);
+    assert.equal(sessionIds[3], sessionIds[2], "the follow-up continues the reopened session");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a stop interrupts the answer in flight, releases its process, and the interrupted exchange never enters the history", { timeout: 60_000 }, async () => {
+  // An agent whose first answer streams one fragment and then stays in
+  // flight, so the stop is the only thing that can end it.
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const asking = session.ask("Is anyone there?");
+    await waitUntil(() => promptBlocksOf(session.log).length === 1, "the question never reached the agent");
+    await waitUntil(() => chunksOf(session.log).includes("Working"), "the fragment never streamed");
+    const askingAgent = launches(session.log)[1];
+    assert.ok(askingAgent !== undefined, "the question started an agent");
+
+    // The reader stops the answer through the app-only tool.
+    const stopped = await session.stop();
+    assert.equal(stopped.conversation?.responding, false);
+    const stoppedExchanges = stopped.conversation?.exchanges ?? [];
+    assert.equal(stoppedExchanges.length, 1);
+    assert.equal(stoppedExchanges[0].interrupted, true, "the stopped exchange is marked interrupted");
+
+    // The question in flight settles with the same interrupted state; its
+    // late completion is ignored.
+    const { shape } = await asking;
+    assert.equal(shape.conversation?.exchanges?.[0]?.interrupted, true);
+    await waitUntil(() => !processAlive(askingAgent), "the stopped answer kept its agent process");
+    assert.equal(promptBlocksOf(session.log).length, 1, "the stopped question was asked once");
+
+    // The next question opens a fresh session whose first message carries the
+    // Step Context and no history: the interrupted exchange is left out.
+    const { shape: next } = await session.ask("After the stop?");
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2);
+    assert.equal(sessionsOpened(session.log), 3, "a fresh session answers after the stop");
+    const after = prompts[1];
+    assert.ok(after[0].includes("Description: " + DESCRIPTION), "the Step is grounded again");
+    assert.equal(after.length, 2, "the interrupted exchange never enters the history");
+    assert.equal(after[1], "After the stop?");
+    assert.equal(next.conversation?.exchanges?.length, 2);
+    assert.equal(next.conversation?.exchanges?.[1]?.answer, "Tour answer, part two.");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a Step change during an answer ignores the late response and excludes the interrupted exchange", { timeout: 60_000 }, async () => {
+  const session = await reading({ behavior: "slow-once" });
+  try {
+    const before = await session.reading();
+    const asking = session.ask("Why does it read line 70?");
+    await waitUntil(() => chunksOf(session.log).includes("Working"), "the fragment never streamed");
+    const leftAgent = launches(session.log)[1];
+
+    // The reader moves on before the answer settles.
+    const moved = await session.selectStep(1);
+    assert.equal(moved.selectedIndex, 1);
+    assert.ok((moved.revision ?? 0) > (before.revision ?? 0), "the change bumped the selection revision");
+
+    // The late response carries the revision it was captured at — the View
+    // ignores it rather than painting it over the Step the reader moved to —
+    // and the exchange it left behind is marked interrupted.
+    const { shape } = await asking;
+    assert.equal(shape.revision, before.revision, "the late answer carries the revision it was captured at");
+    assert.notEqual(shape.revision, moved.revision);
+    assert.equal(shape.conversation?.exchanges?.[0]?.interrupted, true);
+    await waitUntil(() => !processAlive(leftAgent), "the Step left behind kept its agent process");
+
+    // The Step moved to holds nothing of the Step left behind.
+    assert.deepEqual(moved.conversation?.exchanges, []);
+
+    // Returning finds the interrupted exchange, excluded from what the next
+    // question replays.
+    const back = await session.selectStep(0);
+    const found = back.conversation?.exchanges ?? [];
+    assert.equal(found.length, 1);
+    assert.equal(found[0].interrupted, true);
+
+    const { shape: next } = await session.ask("Second question on the first Step?");
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2, "the interrupted question is never asked again");
+    const reopened = prompts[1];
+    assert.ok(reopened[0].includes("Description: " + DESCRIPTION), "the Step is grounded again");
+    assert.ok(!reopened.join("\n").includes("Previous exchanges"), "the interrupted exchange never enters the history");
+    assert.ok(!reopened.join("\n").includes("Why does it read line 70?"), "its question is not re-injected either");
+    assert.ok(!reopened.join("\n").includes("Working"), "its fragment is never replayed as an answer");
+    assert.equal(reopened[reopened.length - 1], "Second question on the first Step?");
+    assert.equal(next.conversation?.exchanges?.[1]?.answer, "Tour answer, part two.");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("an error releases the session, and the failed exchange never enters the history", { timeout: 60_000 }, async () => {
+  // An agent that loses its connection mid-prompt: the exchange lands as a
+  // failure and the next question relaunches a fresh agent.
+  const session = await reading({ behavior: "exit-mid-prompt-once" });
+  try {
+    const { shape: failed } = await session.ask("First question?");
+    const failedExchanges = failed.conversation?.exchanges ?? [];
+    assert.equal(failedExchanges.length, 1);
+    assert.equal(failedExchanges[0].failed, true, "the lost connection lands as a failed exchange");
+    assert.ok((failedExchanges[0].answer ?? "").length > 0, "the failure is reported, not silent");
+    assert.equal(failed.conversation?.responding, false);
+
+    // The error released the session and its process (ADR 0042).
+    await waitUntil(
+      () => !launches(session.log).some(pid => processAlive(pid)),
+      "the failed answer kept its agent process"
+    );
+
+    // The next question opens a fresh session; the failed exchange is
+    // excluded from the history its first message replays.
+    const { shape: next } = await session.ask("After the failure?");
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2);
+    const reopened = prompts[1];
+    assert.ok(reopened[0].includes("Description: " + DESCRIPTION), "the Step is grounded again");
+    assert.ok(!reopened.join("\n").includes("Previous exchanges"), "a failed exchange is never reinjected");
+    assert.ok(!reopened.join("\n").includes("First question?"), "the failed question is not re-injected either");
+    assert.equal(reopened[reopened.length - 1], "After the failure?");
+    assert.equal(next.conversation?.exchanges?.[1]?.failed, false);
+    assert.equal(next.conversation?.exchanges?.[1]?.answer, "Tour answer, part two.");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("closing the reader releases its agent process and its reading session", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("Still there?");
+    const agent = launches(session.log)[1];
+    assert.ok(agent !== undefined && processAlive(agent), "the agent answered, so its process runs");
+
+    // The View's teardown closes the reading session.
+    const closed = await session.close();
+    assert.equal(closed.closed, true);
+    await waitUntil(() => !processAlive(agent), "the reader's close released the agent process");
+    assert.equal(session.manager.current(session.sessionId), undefined, "the manager drops the session");
+
+    // The identity is no longer held: further calls are refused, and a second
+    // close is not an error (idempotent, like the ACP façade's session/close).
+    const refused = await session.client.callTool({
+      name: "codetour_reading",
+      arguments: { sessionId: session.sessionId }
+    });
+    assert.equal(refused.isError, true, "a closed identity is refused");
+    const again = await session.client.callTool({
+      name: "codetour_close",
+      arguments: { sessionId: session.sessionId }
+    });
+    assert.notEqual(again.isError, true);
+    assert.equal(((again.structuredContent ?? {}) as { closed?: boolean }).closed, false);
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("two workspaces with identical Tour ids keep their conversations apart", { timeout: 60_000 }, async () => {
+  // Two workspaces holding byte-identical Tour files, discovered under one
+  // shared Tour identity: the one risk a conversation key built from the Tour
+  // id alone would mix. Each workspace's source file differs, so the code a
+  // question is grounded in proves which workspace answered.
+  const rootA = fixture({ "architecture.tour": ARCHITECTURE }, SOURCE);
+  const rootB = fixture({ "architecture.tour": ARCHITECTURE }, SOURCE.replace(/value/g, "other"));
+  const previousWorkspace = process.env.CODETOUR_WORKSPACE;
+  // One manager whose discovery assigns the same Tour identity in both
+  // workspaces, and one composition whose agents journal inside the workspace
+  // they answer for.
+  const manager = new ReadingSessionManager({
+    discover: async workspaceRoot => {
+      const tours = await discoverWorkspaceTours(workspaceRoot);
+      return tours.map(tour => ({ ...tour, id: "file:///identical.tour" }));
+    }
+  });
+  const conversation = createMcpAppConversation({ profiles: [workspaceJournalProfile()] });
+  const server = createCodeTourAppServer({
+    loadReaderHtml: async () => "<!doctype html><title>CodeTour MCP App</title>",
+    readingSessions: manager,
+    conversation
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "mcp-app-conversation-test", version: "0.1.0" });
+  await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+  const logA = path.join(rootA, "agent.log");
+  const logB = path.join(rootB, "agent.log");
+  try {
+    // Two reading sessions, one per workspace, holding the same Tour id.
+    process.env.CODETOUR_WORKSPACE = rootA;
+    const openedA = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionA = (openedA.structuredContent as { sessionId?: string }).sessionId!;
+    const readingA = await client.callTool({ name: "codetour_reading", arguments: { sessionId: sessionA } });
+    process.env.CODETOUR_WORKSPACE = rootB;
+    const openedB = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionB = (openedB.structuredContent as { sessionId?: string }).sessionId!;
+    const readingB = await client.callTool({ name: "codetour_reading", arguments: { sessionId: sessionB } });
+    assert.notEqual(sessionA, sessionB);
+    assert.equal(readingShapeOf(readingA).selectedTourId, "file:///identical.tour");
+    assert.equal(readingShapeOf(readingB).selectedTourId, "file:///identical.tour", "both workspaces hold the same Tour identity");
+
+    // A question in each workspace, asked under that workspace's identity.
+    process.env.CODETOUR_WORKSPACE = rootA;
+    const askedA = await client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: sessionA, question: "Question in workspace A?" }
+    });
+    assert.notEqual(askedA.isError, true);
+    process.env.CODETOUR_WORKSPACE = rootB;
+    const askedB = await client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: sessionB, question: "Question in workspace B?" }
+    });
+    assert.notEqual(askedB.isError, true);
+
+    // Each agent was grounded in its own workspace's code, and neither
+    // journal holds the other workspace's question.
+    const promptsA = promptBlocksOf(logA);
+    const promptsB = promptBlocksOf(logB);
+    assert.equal(promptsA.length, 1, "workspace A's agent was asked once");
+    assert.equal(promptsB.length, 1, "workspace B's agent was asked once");
+    assert.ok(promptsA[0][0].includes("const value70 = 70;"), "A's question is grounded in A's code");
+    assert.ok(promptsB[0][0].includes("const other70 = 70;"), "B's question is grounded in B's code");
+    assert.ok(!promptsA.join("\n").includes("workspace B"), "the other workspace's question never travels");
+    assert.ok(!promptsB.join("\n").includes("workspace A"), "the other workspace's question never travels");
+    assert.ok(!promptsB.join("\n").includes("const value70 = 70;"), "A's code never grounds B's question");
+    // One technical session per reader, opened on demand: the probe's session
+    // and the Step's own, in each workspace.
+    assert.equal(sessionsOpened(logA), 2);
+    assert.equal(sessionsOpened(logB), 2);
+
+    // An identity held for one workspace is refused from the other, even with
+    // identical Tour files and Tour ids.
+    const foreign = await client.callTool({
+      name: "codetour_ask",
+      arguments: { sessionId: sessionA, question: "Crossing workspaces?" }
+    });
+    assert.equal(foreign.isError, true, "a session identity held for another workspace is refused");
+    assert.equal(promptBlocksOf(logA).length, 1, "the refused question reached no agent");
+    assert.equal(promptBlocksOf(logB).length, 1);
+  } finally {
+    await client.close().catch(() => {});
+    await conversation.dispose();
+    if (previousWorkspace === undefined) {
+      delete process.env.CODETOUR_WORKSPACE;
+    } else {
+      process.env.CODETOUR_WORKSPACE = previousWorkspace;
+    }
+    await waitUntil(
+      () => ![logA, logB].some(log => launches(log).some(pid => processAlive(pid))),
+      "ending the readings left an agent process behind"
+    );
+    rmSync(rootA, { recursive: true, force: true });
+    rmSync(rootB, { recursive: true, force: true });
+  }
+});

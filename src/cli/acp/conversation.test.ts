@@ -913,3 +913,38 @@ test("a change in one Host Session leaves the other Host Session's reading alone
     rmSync(agentHome, { recursive: true, force: true });
   }
 });
+
+test("closing the Host Session releases its conversation reader and agent process (ticket #465)", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What opens this Step?");
+    await session.host.waitForBlocks(2);
+    const agent = launches(session.log)[1];
+    assert.ok(agent !== undefined && processAlive(agent), "the question started an agent");
+
+    // The Host closes the session: the reading ends, and its reader — with
+    // the agent process it started — is released (ADR 0042, ticket #465).
+    await session.host.connection.agent.request(acp.methods.agent.session.close, {
+      sessionId: session.sessionId
+    });
+    await waitUntil(() => !processAlive(agent), "the closed Host Session kept its agent process");
+
+    // A new Host Session starts isolated: the closed session's exchanges
+    // never travel into its first question.
+    const fresh = await openSession(session.host, session.root);
+    await ask(session.host, fresh.sessionId, "A new session?");
+    await session.host.waitForBlocks(4);
+    assert.equal(session.host.blocks[3], "Tour answer, part two.", "the new session is answered");
+    const prompts = promptsOf(session.log);
+    assert.ok(
+      !prompts[prompts.length - 1].includes("Previous exchanges"),
+      "the closed session's exchanges never travel into a new one"
+    );
+    assert.ok(
+      !prompts[prompts.length - 1].includes("What opens this Step?"),
+      "the closed session's question is not re-injected either"
+    );
+  } finally {
+    await session.close();
+  }
+});

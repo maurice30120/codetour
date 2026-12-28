@@ -222,10 +222,12 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       const tools = (await client.listTools()).tools;
       // The reading-only exception of ADR 0038: the reader tools and no
       // generation tool is served. Ticket #461 added the View's own app-only
-      // data tool (codetour_reading) beside the opening and navigation tools.
+      // data tool (codetour_reading) beside the opening and navigation tools;
+      // ticket #465 added the app-only conversation tools (codetour_ask,
+      // codetour_stop, codetour_close).
       assert.deepEqual(
         tools.map(tool => tool.name).sort(),
-        ["codetour_reading", "codetour_step", "show_codetour"]
+        ["codetour_ask", "codetour_close", "codetour_reading", "codetour_step", "codetour_stop", "show_codetour"]
       );
       const opening = tools.find(tool => tool.name === "show_codetour");
       const selection = tools.find(tool => tool.name === "codetour_step");
@@ -239,6 +241,15 @@ test("codetour mcp-app serve --stdio answers the official MCP client from the sh
       assert.deepEqual(uiOf(selection)?.visibility, ["app"]);
       assert.deepEqual(uiOf(reading)?.visibility, ["app"]);
       assert.equal(uiOf(reading)?.entrypoints, undefined);
+      // Ticket #465: the conversation tools stay app-only with no Entrypoint,
+      // so the model neither sees nor calls them.
+      for (const name of ["codetour_ask", "codetour_stop", "codetour_close"]) {
+        const tool = tools.find(candidate => candidate.name === name);
+        assert.ok(tool, name + " ships in the bundle");
+        assert.deepEqual(uiOf(tool)?.visibility, ["app"], name + " stays app-only");
+        assert.equal(uiOf(tool)?.resourceUri, "ui://codetour/reader");
+        assert.equal(uiOf(tool)?.entrypoints, undefined, name + " declares no Entrypoint");
+      }
 
       // The single-file UI ships next to the bundle and is served as the resource.
       const resource = await client.readResource({ uri: "ui://codetour/reader" });

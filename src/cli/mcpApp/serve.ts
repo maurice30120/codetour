@@ -23,7 +23,8 @@ import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import * as cors from "cors";
-import { createCodeTourAppServer, type CodeTourAppServerOptions } from "./server";
+import { createCodeTourAppServer, defaultAppConversation, type CodeTourAppServerOptions } from "./server";
+import type { McpAppConversation } from "./conversation";
 
 /** The only interface the HTTP transport ever binds: IPv4 loopback. */
 export const MCP_APP_LOOPBACK_HOST = "127.0.0.1";
@@ -68,8 +69,11 @@ export function startMcpAppHttpServer(
 
 /** Serves the reader on the chosen transport until the Host lets go. */
 export async function runMcpAppServe(options: McpAppServeOptions): Promise<number> {
+  // The conversation composition is held above the per-request servers, like
+  // the reading-session authority (ticket #465).
+  const conversation: McpAppConversation = options.conversation ?? defaultAppConversation();
   if (options.transport === "stdio") {
-    const server = createCodeTourAppServer(options);
+    const server = createCodeTourAppServer({ ...options, conversation });
     // Fired when the Host closes its end of the pipe (stdin reaches EOF); the
     // transport closes itself and the server with it.
     const closed = new Promise<void>(resolve => {
@@ -77,14 +81,20 @@ export async function runMcpAppServe(options: McpAppServeOptions): Promise<numbe
     });
     await server.connect(new StdioServerTransport());
     await closed;
+    // The channel is closed, so no reader is left to answer: every agent the
+    // conversation started is released instead of outliving the reader.
+    await conversation.dispose();
     return 0;
   }
   const server = startMcpAppHttpServer({
     port: options.port ?? MCP_APP_DEFAULT_PORT,
-    loadReaderHtml: options.loadReaderHtml
+    loadReaderHtml: options.loadReaderHtml,
+    readingSessions: options.readingSessions,
+    conversation
   });
   // Serves until the process is stopped; a close arrives only from outside.
   await new Promise<void>(resolve => server.once("close", () => resolve()));
+  await conversation.dispose();
   return 0;
 }
 
