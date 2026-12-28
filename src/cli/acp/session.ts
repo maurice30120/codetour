@@ -6,21 +6,21 @@
  * never converses itself (ADR 0042). What it announces is exactly two
  * selectors — the workspace's Tours, and the current Tour's Steps labelled by
  * position and title — and nothing else: no agent, no model, no effort.
+ *
+ * What the session holds — the canonical Tour Workspace, the Tours, the
+ * selected Tour and Tour Step and the selection revision — is the shared
+ * reading-session manager's state (ticket #464): this module only shapes what
+ * the Host is offered, it keeps no selection of its own.
  */
 import type * as acp from "@agentclientprotocol/sdk";
-import type { CodeTour, CodeTourStep } from "../../store";
+import type { CodeTourStep } from "../../store";
+import type { ReadingSession } from "../readingSession";
 import { stepTitle } from "../displayedStep";
 
 /** The Tour selector. */
 export const TOUR_CONFIG_ID = "tour";
 /** The Step selector inside the selected Tour. */
 export const STEP_CONFIG_ID = "step";
-
-/** The Tour a session is reading, and the Step it is on. */
-export interface TourSelection {
-  tour: CodeTour;
-  stepIndex: number;
-}
 
 /**
  * What a return to a Step would find, as the panel states it before the reader
@@ -45,38 +45,6 @@ export interface StepVisit {
 /** The visit a Step nobody asked about yet has: the one a first block states. */
 export const FIRST_VISIT: StepVisit = { visited: false, completed: 0 };
 
-/** One Host Session: the workspace it opened, and the Tour it reads there. */
-export interface TourSession {
-  readonly id: acp.SessionId;
-  /** The workspace root: the Host's `cwd`, resolved through Git. */
-  readonly workspace: string;
-  /** Every Tour the workspace holds, as discovery lists them. */
-  readonly tours: CodeTour[];
-  selection: TourSelection | undefined;
-  /**
-   * The identity of the current selection, bumped by every change of Tour or
-   * Step. A prompt captures it when it starts: a result that settles after a
-   * bump belongs to a selection the reader has left, so the façade ignores it
-   * and the prompt answers `cancelled` (spec #446).
-   */
-  selectionVersion: number;
-}
-
-/** A session on `workspace`, open on the first Tour's first Step. */
-export function tourSession(
-  id: acp.SessionId,
-  workspace: string,
-  tours: CodeTour[]
-): TourSession {
-  return {
-    id,
-    workspace,
-    tours,
-    selection: tours.length > 0 ? { tour: tours[0], stepIndex: 0 } : undefined,
-    selectionVersion: 0
-  };
-}
-
 /** How the Host labels a Step: its position in the Tour, then its title. */
 export function stepLabel(step: CodeTourStep, index: number, count: number): string {
   return index + 1 + "/" + count + " — " + stepTitle(step, index);
@@ -91,7 +59,7 @@ export function stepLabel(step: CodeTourStep, index: number, count: number): str
  * a Host cannot honour; the session says where Tours live in a block instead.
  */
 export function sessionConfigOptions(
-  session: TourSession
+  session: ReadingSession
 ): acp.SessionConfigOption[] | undefined {
   const selection = session.selection;
   if (!selection) return undefined;

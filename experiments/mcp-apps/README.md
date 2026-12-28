@@ -17,6 +17,18 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   an opening; no ACP code path references this server or its tools.
 - One app-only, read-only tool: `codetour_step`, called directly by the View
   for previous/next and selectors without spending LLM tokens.
+- One shared reading-session authority (ticket #464, spec #457 decision 5):
+  `src/cli/readingSession.ts` holds the session, the canonical Tour Workspace
+  (ADR 0037), the Tour, the Tour Step and the selection revision — the same
+  manager the ACP façade reads, so a selection made through one interface is
+  the selection the other reads. Association is **explicit**: `show_codetour`
+  issues a `sessionId` the View presents on every `codetour_step` call and when
+  reopening; an identity the server does not hold is refused, and nothing is
+  inferred from the thread an Entrypoint opened in. Two concurrent views hold
+  two isolated sessions; a response that settled against an older revision
+  cannot overwrite the latest selection; reopening with the same identity
+  restores only a still-valid selection of that same session, and a new
+  opening without an identity starts isolated.
 - The actual CodeTour workspace discovery (`discoverWorkspaceTours`), titles
   (`stepTitle`) and shared description renderer are reused, **not copied**.
 - Step descriptions render as **rich Markdown** — headings, lists, links, code
@@ -94,6 +106,18 @@ rich Markdown and an embedded image rendered via the shared ADR 0007 pipeline;
 filtering of scripts, event-handler attributes and dangerous URIs; the served
 bundle's CSP (no external origin, per-read script nonce matching the inlined
 script tag); and an unavailable image leaving the text and navigation usable.
+Since ticket #464 the contract also pins the shared reading-session model:
+the `sessionId` and `revision` every reading carries, refusal of selections
+without an explicit session association (never inferred from the thread), two
+concurrent views keeping their selections apart, reopening without the
+identity starting a new isolated session, a disappeared target reusing no
+undue state on restore, and concurrent navigation keeping one consistent
+selection with monotonic revisions. `npm run test:session --prefix
+experiments/mcp-apps` composes the ACP façade and this server over **one**
+`ReadingSessionManager` in a single process and verifies from both wires —
+the in-memory ACP Host and the official MCP client — that a selection made
+through one interface is the selection the other reads, and that a session
+identity held for one Tour Workspace cannot be driven from another.
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
@@ -178,6 +202,48 @@ HTML/CSP. The contract suite was consolidated onto one shared fixture helper
 (9 tests: the 6 #460 tests plus #466's rich-Markdown, hostile-markup/CSP and
 unavailable-image tests, assertions unchanged) and typecheck, contract and
 clean-install suites were re-run green on the merged tree.
+
+## Ticket #464 verification record (2026-12-28, macOS arm64, Node 24.18.0 / npm 12.0.1)
+
+**Automated** — all through the real wires, no internal structures asserted:
+
+- `npm run typecheck --prefix experiments/mcp-apps` — clean (now also covers
+  `reading-session.test.ts`).
+- `npm run test:contract --prefix experiments/mcp-apps` — **15/15**: the 9
+  #460/#466 tests (updated to present the `sessionId` the opening issues) plus
+  6 new #464 tests: session identity + revision on every reading; refusal of
+  selections without an explicit association (missing identity, unknown
+  thread-flavoured identity, unknown identity on reopen — none mutates the
+  selection); two concurrent views isolated; reopening without the identity
+  starting a new isolated session; a disappeared Tour falling back without
+  reusing undue state; concurrent navigation keeping one consistent selection
+  with monotonic revisions.
+- `npm run test:session --prefix experiments/mcp-apps` — **2/2**: one
+  `ReadingSessionManager` shared in-process by the ACP façade and this server;
+  a selection driven on the ACP wire is read back through the official MCP
+  client (same `sessionId`, same revision, same canonical workspace) and back;
+  a session identity held for one Tour Workspace is refused from another, even
+  with identical Tour files.
+- `npm run test:clean-install --prefix experiments/mcp-apps` — **1/1**.
+- Root suites (`src/cli/readingSession.test.ts` 13/13, `src/cli/acp/` 57/57
+  including the 4 new façade-authority tests, full compiled suite 798 pass /
+  0 fail / 10 skipped) — the façade holds no selection state of its own
+  anymore; `TourSession.selectionVersion` is the manager's revision.
+
+**Red-first evidence**: the 6 new contract tests failed 6/6 against the
+pre-#464 server; the manager's `restore`/`associate` tests failed at compile
+time before those methods existed; the stale-overwrite test fails when the
+manager's per-session serialization is bypassed (verified by temporarily
+removing it: 12 pass / 1 fail, restored to 13/13).
+
+**Manual Host run — NOT RUN for #464.** The #460 basic-host run predates the
+explicit-session flow; re-verifying close/reopen restoration in a real Host
+(requires the Host to re-present the `sessionId`, since identity is never
+inferred from the thread) belongs to the #463/#470 host matrix. The protocol
+capability itself is verified above through the official client. No LLM call
+is possible in these flows by construction (read-only tools, no agent client
+imported) and the ACP walk test plugs a conversation double that fails on any
+question; no token measurement was taken (ticket #462).
 
 The actual test results (PASS/FAIL, versions, and traces) belong in #457.
 The automated suites exercise the **official MCP Client SDK** over loopback

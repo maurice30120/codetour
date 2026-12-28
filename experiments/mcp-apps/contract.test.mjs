@@ -174,13 +174,14 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
     const opened = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(opened.isError, true);
     const id = opened.structuredContent?.selectedTourId;
+    const sessionId = opened.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "empty.tour"));
     assert.equal(opened.structuredContent?.step, null);
     assert.equal(opened.structuredContent?.message, "This Tour has no steps.");
 
     // Direct selection of the empty Tour is safe too.
     const selected = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 0 }
     });
     assert.notEqual(selected.isError, true);
     assert.equal(selected.structuredContent?.selectedTourId, id);
@@ -203,7 +204,8 @@ test("selections outside the Tour Workspace are refused without arbitrary access
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
     const first = await client.callTool({ name: "show_codetour", arguments: {} });
     const id = first.structuredContent?.selectedTourId;
-    await client.callTool({ name: "codetour_step", arguments: { tourId: id, stepIndex: 1 } });
+    const sessionId = first.structuredContent?.sessionId;
+    await client.callTool({ name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 } });
 
     // Only Tour identifiers discovered in this workspace are accepted. A real
     // Tour from a different workspace is refused.
@@ -216,7 +218,7 @@ test("selections outside the Tour Workspace are refused without arbitrary access
         steps: [{ title: "Foreign step", description: "Not in this workspace", file: "src/x.ts", line: 1 }]
       }));
       const foreign = await client.callTool({
-        name: "codetour_step", arguments: { tourId: tourId(foreignRoot, "foreign.tour"), stepIndex: 0 }
+        name: "codetour_step", arguments: { sessionId, tourId: tourId(foreignRoot, "foreign.tour"), stepIndex: 0 }
       });
       assert.equal(foreign.isError, true);
     } finally {
@@ -235,7 +237,7 @@ test("selections outside the Tour Workspace are refused without arbitrary access
     ];
     for (const refusedId of refusedIds) {
       const refused = await client.callTool({
-        name: "codetour_step", arguments: { tourId: refusedId, stepIndex: 0 }
+        name: "codetour_step", arguments: { sessionId, tourId: refusedId, stepIndex: 0 }
       });
       assert.equal(refused.isError, true, "refused identifier: " + refusedId);
     }
@@ -243,14 +245,14 @@ test("selections outside the Tour Workspace are refused without arbitrary access
     // Invalid step identifiers on a real Tour are refused the same way.
     for (const stepIndex of [123, -1, 1.5]) {
       const refused = await client.callTool({
-        name: "codetour_step", arguments: { tourId: id, stepIndex }
+        name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex }
       });
       assert.equal(refused.isError, true, "refused step index: " + stepIndex);
     }
 
-    // No refusal mutated the reading selection: reopening still reads the
-    // last validly selected step.
-    const after = await client.callTool({ name: "show_codetour", arguments: {} });
+    // No refusal mutated the reading selection: reopening the same session
+    // still reads the last validly selected step.
+    const after = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
     assert.notEqual(after.isError, true);
     assert.equal(after.structuredContent?.selectedTourId, id);
     assert.equal(after.structuredContent?.selectedIndex, 1);
@@ -265,6 +267,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
     const first = await client.callTool({ name: "show_codetour", arguments: {} });
     assert.notEqual(first.isError, true);
     const id = first.structuredContent?.selectedTourId;
+    const sessionId = first.structuredContent?.sessionId;
     assert.equal(id, tourId(root, "sample.tour"));
     assert.equal(first.structuredContent?.selectedIndex, 0);
     assert.equal(first.structuredContent?.step?.title, "Beginning");
@@ -276,7 +279,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
 
     // Next: the view's Next button reads the step at selectedIndex + 1.
     const second = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1); // position "2 / 2"
@@ -287,7 +290,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
 
     // Previous: the view's Previous button reads the step at selectedIndex - 1.
     const previous = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 0 }
     });
     assert.notEqual(previous.isError, true);
     assert.equal(previous.structuredContent?.selectedIndex, 0);
@@ -295,26 +298,27 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
     assert.equal(previous.structuredContent?.step?.target, "src/first.ts");
 
     // Direct selection of the second step, then close and reopen the view:
-    // the reading selection is restored, not reset to the first step.
+    // presenting the same session identity restores the reading selection,
+    // not reset to the first step.
     const direct = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(direct.isError, true);
-    const reopened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const reopened = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
     assert.notEqual(reopened.isError, true);
     assert.equal(reopened.structuredContent?.selectedTourId, id);
     assert.equal(reopened.structuredContent?.selectedIndex, 1);
     assert.equal(reopened.structuredContent?.step?.title, "Next");
 
     const missing = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 123 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 123 }
     });
     assert.equal(missing.isError, true);
 
     // A refused step leaves the current selection intact (ticket #459): the
-    // next opening still reads the last validly selected step — no reset, no
-    // mutation by the failed call.
-    const afterMissing = await client.callTool({ name: "show_codetour", arguments: {} });
+    // next opening of the same session still reads the last validly selected
+    // step — no reset, no mutation by the failed call.
+    const afterMissing = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
     assert.notEqual(afterMissing.isError, true);
     assert.equal(afterMissing.structuredContent?.selectedTourId, id);
     assert.equal(afterMissing.structuredContent?.selectedIndex, 1);
@@ -465,17 +469,226 @@ test("an unavailable image leaves the text and navigation usable without a model
 
     // Navigation on the same reading still works, in both directions.
     const id = opened.structuredContent?.selectedTourId;
+    const sessionId = opened.structuredContent?.sessionId;
     const second = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 1 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
     });
     assert.notEqual(second.isError, true);
     assert.equal(second.structuredContent?.selectedIndex, 1);
     assert.equal(second.structuredContent?.step?.title, "Plain step");
     const back = await client.callTool({
-      name: "codetour_step", arguments: { tourId: id, stepIndex: 0 }
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 0 }
     });
     assert.notEqual(back.isError, true);
     assert.equal(back.structuredContent?.selectedIndex, 0);
     assert.match(back.structuredContent?.step?.descriptionHtml ?? "", /could not be loaded/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ticket #464 — the shared reading-session manager at the MCP seam.
+// ---------------------------------------------------------------------------
+
+/** A second Tour fixture, titled so discovery sorts it after "Protocol fixture". */
+const otherTour = {
+  title: "ZZZ Other fixture",
+  steps: [{ title: "Other step", description: "Other description", file: "src/other.ts", line: 3 }]
+};
+
+/** A three-step Tour for concurrency tests, where every select is a change. */
+const threeStepTour = {
+  title: "Protocol fixture",
+  steps: [
+    { title: "Beginning", description: "First description", file: "src/first.ts", line: 1 },
+    { title: "Middle", description: "Middle description", file: "src/middle.ts", line: 2 },
+    { title: "Next", description: "Second description", file: "src/second.ts", line: 3 }
+  ]
+};
+
+test("the reader issues an explicit session identity and a selection revision with every reading (ticket #464)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    const sessionId = opened.structuredContent?.sessionId;
+    assert.equal(typeof sessionId, "string", "the opening carries the reading-session identity");
+    assert.ok(sessionId.length > 0);
+    assert.equal(opened.structuredContent?.revision, 0, "a fresh selection is revision 0");
+    assert.equal(
+      opened.structuredContent?.workspace,
+      root,
+      "the reading names the canonical Tour Workspace (ADR 0037)"
+    );
+
+    // Navigation carries the same identity and bumps the revision.
+    const tourId = opened.structuredContent?.selectedTourId;
+    const stepped = await client.callTool({
+      name: "codetour_step", arguments: { sessionId, tourId, stepIndex: 1 }
+    });
+    assert.notEqual(stepped.isError, true);
+    assert.equal(stepped.structuredContent?.sessionId, sessionId);
+    assert.equal(stepped.structuredContent?.revision, 1, "an actual change of Step bumps the revision");
+    assert.equal(stepped.structuredContent?.selectedIndex, 1);
+
+    // Re-selecting the Step already selected bumps nothing (ADR 0049).
+    const same = await client.callTool({
+      name: "codetour_step", arguments: { sessionId, tourId, stepIndex: 1 }
+    });
+    assert.notEqual(same.isError, true);
+    assert.equal(same.structuredContent?.revision, 1);
+  });
+});
+
+test("a selection without an explicit session association is refused, never inferred (ticket #464)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    const tourId = opened.structuredContent?.selectedTourId;
+
+    // No session identity at all: with a reading session already open the
+    // association is ambiguous, so the server asks for it explicitly instead
+    // of guessing which reader this call belongs to.
+    const ambiguous = await client.callTool({
+      name: "codetour_step", arguments: { tourId, stepIndex: 1 }
+    });
+    assert.equal(ambiguous.isError, true);
+    assert.match(ambiguous.content?.[0]?.text ?? "", /session/i);
+
+    // A thread-flavoured identity the server never issued is refused too:
+    // identity is never deduced from the thread an Entrypoint opened in.
+    const unknown = await client.callTool({
+      name: "codetour_step", arguments: { sessionId: "thread-42", tourId, stepIndex: 1 }
+    });
+    assert.equal(unknown.isError, true);
+    assert.match(unknown.content?.[0]?.text ?? "", /session/i);
+
+    // Restoring with an identity the server never issued is refused as well.
+    const unknownOpen = await client.callTool({
+      name: "show_codetour", arguments: { sessionId: "thread-42" }
+    });
+    assert.equal(unknownOpen.isError, true);
+
+    // No refusal mutated the reading: the session still holds its selection.
+    const after = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.notEqual(after.isError, true);
+    assert.equal(after.structuredContent?.selectedIndex, 0);
+    assert.equal(after.structuredContent?.revision, 0);
+  });
+});
+
+test("two concurrent views on one workspace keep their selections apart (ticket #464)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour, "other.tour": otherTour }, async ({ client }) => {
+    const viewA = await client.callTool({ name: "show_codetour", arguments: {} });
+    const viewB = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionA = viewA.structuredContent?.sessionId;
+    const sessionB = viewB.structuredContent?.sessionId;
+    assert.notEqual(sessionA, sessionB, "each view opens its own reading session");
+
+    // View A walks to the second Step and to the other Tour.
+    const tourA = viewA.structuredContent?.selectedTourId;
+    await client.callTool({
+      name: "codetour_step", arguments: { sessionId: sessionA, tourId: tourA, stepIndex: 1 }
+    });
+
+    // View B still reads its own first Step, at its own revision.
+    const b = await client.callTool({ name: "show_codetour", arguments: { sessionId: sessionB } });
+    assert.notEqual(b.isError, true);
+    assert.equal(b.structuredContent?.selectedIndex, 0, "view B's selection is untouched");
+    assert.equal(b.structuredContent?.revision, 0);
+
+    // View A gets its own selection back when it presents its identity again.
+    const a = await client.callTool({ name: "show_codetour", arguments: { sessionId: sessionA } });
+    assert.equal(a.structuredContent?.selectedIndex, 1);
+    assert.equal(a.structuredContent?.revision, 1);
+  });
+});
+
+test("reopening without the session identity starts a new, isolated session (ticket #464)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    const tourId = opened.structuredContent?.selectedTourId;
+    await client.callTool({
+      name: "codetour_step", arguments: { sessionId, tourId, stepIndex: 1 }
+    });
+
+    // A new opening presents no identity: it is a new session and reuses no
+    // undue state, even though another session holds a non-default selection.
+    const fresh = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(fresh.isError, true);
+    assert.notEqual(fresh.structuredContent?.sessionId, sessionId);
+    assert.equal(fresh.structuredContent?.selectedIndex, 0, "a new session starts at the first Step");
+    assert.equal(fresh.structuredContent?.revision, 0);
+
+    // The original session still holds its own selection.
+    const restored = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.equal(restored.structuredContent?.selectedIndex, 1);
+    assert.equal(restored.structuredContent?.revision, 1);
+  });
+});
+
+test("a target that disappeared reuses no undue state on restore (ticket #464)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "a.tour": { title: "Alpha", steps: twoStepTour.steps }, "b.tour": otherTour }, async ({ client, root }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    // Discovery sorts by title: "Alpha" opens first.
+    assert.equal(opened.structuredContent?.selectedTourId, tourId(root, "a.tour"));
+    await client.callTool({
+      name: "codetour_step",
+      arguments: { sessionId, tourId: tourId(root, "a.tour"), stepIndex: 1 }
+    });
+    const before = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.equal(before.structuredContent?.selectedIndex, 1);
+
+    // The Tour the session was reading disappears from the workspace.
+    rmSync(path.join(root, ".tours", "a.tour"), { force: true });
+    const restored = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.notEqual(restored.isError, true);
+    assert.equal(
+      restored.structuredContent?.selectedTourId,
+      tourId(root, "b.tour"),
+      "reading falls back to a Tour that still exists"
+    );
+    assert.equal(restored.structuredContent?.selectedIndex, 0);
+    assert.ok(
+      restored.structuredContent?.revision > before.structuredContent?.revision,
+      "the fallback is a selection change, not a silent reuse of the disappeared target"
+    );
+    assert.equal(restored.structuredContent?.sessionId, sessionId, "the same session continues");
+
+    // When every Tour is gone, the session says so and selects nothing — it
+    // does not keep reading a Tour that no longer exists.
+    rmSync(path.join(root, ".tours", "b.tour"), { force: true });
+    const emptied = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.notEqual(emptied.isError, true);
+    assert.equal(emptied.structuredContent?.selectedTourId, null);
+    assert.equal(emptied.structuredContent?.step, null);
+    assert.equal(emptied.structuredContent?.message, "No Tours in this workspace.");
+  });
+});
+
+test("concurrent navigation keeps one consistent selection with monotonic revisions (ticket #464)", { timeout: 20000 }, async () => {
+  await withMcpAppServer({ "sample.tour": threeStepTour }, async ({ client, root }) => {
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    const tourId = opened.structuredContent?.selectedTourId;
+
+    // Two selections arrive back to back on one session. A stalled operation
+    // must not overwrite the newer selection with a stale result.
+    const [toMiddle, toNext] = await Promise.all([
+      client.callTool({ name: "codetour_step", arguments: { sessionId, tourId, stepIndex: 1 } }),
+      client.callTool({ name: "codetour_step", arguments: { sessionId, tourId, stepIndex: 2 } })
+    ]);
+    assert.notEqual(toMiddle.isError, true);
+    assert.notEqual(toNext.isError, true);
+    const revisions = [toMiddle.structuredContent?.revision, toNext.structuredContent?.revision].sort();
+    assert.deepEqual(revisions, [1, 2], "both changes applied, with monotonic revisions");
+
+    // The final state is exactly the latest revision's selection — never a
+    // torn mix of the two responses.
+    const latest = toMiddle.structuredContent?.revision === 2 ? toMiddle : toNext;
+    const final = await client.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.equal(final.structuredContent?.revision, 2);
+    assert.equal(final.structuredContent?.selectedIndex, latest.structuredContent?.selectedIndex);
+    assert.equal(final.structuredContent?.step?.title, latest.structuredContent?.step?.title);
   });
 });
