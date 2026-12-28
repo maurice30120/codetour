@@ -9,6 +9,7 @@ import { AgentSelection, type AgentProfile } from "../src/agentCatalogue";
 import { createFallbackStepChatResponder } from "../src/fallbackStepChatAgent";
 import {
   StepChatAgentUnavailableError,
+  StepChatAnswerIncompleteError,
   type StepChatRequest
 } from "../src/stepChatContract";
 
@@ -217,5 +218,64 @@ test("a conversation failure degrades only the faulty profile, without probing a
     await responder.dispose?.();
     selection.dispose();
     await agent.cleanup();
+  }
+});
+
+test("an in-band incomplete answer fails the question without degrading the profile or trying the next one", async () => {
+  // The agent answered — its turn ended without a complete answer (stop reason
+  // refusal, nothing streamed). That is not a profile availability failure:
+  // the profile is not degraded, no other agent is spliced into the question,
+  // and a later question retries the same ordered list (spec #457/#465).
+  const first = createWorkspace();
+  const second = createWorkspace();
+  const degraded: string[] = [];
+  const answered: string[] = [];
+  const responder = createFallbackStepChatResponder(
+    () => [
+      { name: "FakeA", entry: fakeAgentEntry(first, "in-band-silent-refusal") },
+      { name: "FakeB", entry: fakeAgentEntry(second) }
+    ],
+    {
+      onProfileFailed: name => degraded.push(name),
+      onAgentAnswered: name => answered.push(name)
+    }
+  );
+  try {
+    await assert.rejects(
+      Promise.resolve(responder.answer(question(first.workspace, "Première question"))),
+      (error: unknown) => {
+        assert.ok(
+          error instanceof StepChatAnswerIncompleteError,
+          `expected StepChatAnswerIncompleteError, got ${String(error)}`
+        );
+        assert.equal(error.stopReason, "refusal");
+        return true;
+      }
+    );
+    assert.deepEqual(degraded, [], "an in-band incomplete answer degrades no profile");
+    assert.deepEqual(answered, [], "no profile is recorded as having answered");
+    assert.deepEqual(
+      readLog(second.logPath),
+      [],
+      "the next profile is never tried for the question"
+    );
+
+    // Nothing answered, so nothing is sticky: the next question retries the
+    // same ordered list, and the next profile is still never spliced in.
+    await assert.rejects(
+      Promise.resolve(responder.answer(question(first.workspace, "Deuxième question"))),
+      StepChatAnswerIncompleteError
+    );
+    assert.deepEqual(degraded, []);
+    assert.deepEqual(answered, []);
+    assert.deepEqual(
+      readLog(second.logPath),
+      [],
+      "the next profile is still never tried"
+    );
+  } finally {
+    await responder.dispose?.();
+    await first.cleanup();
+    await second.cleanup();
   }
 });
