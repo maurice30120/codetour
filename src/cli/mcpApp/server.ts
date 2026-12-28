@@ -14,7 +14,11 @@
  * capability over the workspace's Tours is exposed here. The one writing
  * surface is the reader's own review comments (ticket #469), retained by the
  * Core under the workspace's Git directory — never in the Tours — and sent to
- * an agent only on the reader's explicit action.
+ * an agent only on the reader's explicit action. ADR 0056 adds one bounded
+ * explicit action: when trusted Host configuration declares an Editor Adapter,
+ * `codetour_open` opens the current validated target or diff side through that
+ * adapter, inside the canonical Tour Workspace and without a shell. It starts
+ * no agent and sends no prompt; without a declaration the tool is absent.
  *
  * The reading selection is not held here either: the shared reading-session
  * manager (src/cli/readingSession.ts, ticket #464) is the authority for the
@@ -48,6 +52,7 @@ import type { FrozenTourRefs } from "../../core/codeProvenance";
 import type { CodeTour, CodeTourStep } from "../../store";
 import { createMcpAppConversation, type McpAppConversation } from "./conversation";
 import { createMcpAppReviewComments, type McpAppReviewComments } from "./reviewComments";
+import { declaredEditorAdapter, openWithEditorAdapter } from "./editorAdapter";
 
 // Replaced by the CLI bundle with the package version (webpack.config.js); a
 // compiled test, the experiment or another embedder runs without it.
@@ -286,7 +291,11 @@ async function readStep(workspace: string, tour: CodeTour, step: CodeTourStep, i
  * the reader has asked anything there — so a return to a visited Step finds
  * its exchanges — and starts nothing when it has not.
  */
-async function renderReading(session: ReadingSession, conversation: McpAppConversation) {
+async function renderReading(
+  session: ReadingSession,
+  conversation: McpAppConversation,
+  editorOpen = false
+) {
   const selected = session.selection;
   const step = selected?.tour.steps[selected.stepIndex];
   const stepConversation = selected ? conversation.view(session) : undefined;
@@ -301,6 +310,7 @@ async function renderReading(session: ReadingSession, conversation: McpAppConver
     })),
     selectedTourId: selected?.tour.id ?? null,
     selectedIndex: selected?.stepIndex ?? 0,
+    ...(editorOpen ? { editorOpen: true } : {}),
     step: step && selected ? await readStep(session.workspace, selected.tour, step, selected.stepIndex) : null,
     ...(stepConversation ? { conversation: stepConversation } : {}),
     message: selected ? "This Tour has no steps." : "No Tours in this workspace."
@@ -322,6 +332,7 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   const sessions = options.readingSessions ?? readingSessions;
   const conversation = options.conversation ?? stepConversations;
   const review = options.reviewComments ?? defaultReviewFor(conversation);
+  const editorAdapter = declaredEditorAdapter();
   const server = new McpServer({ name: "codetour", version: cliVersion() });
 
   // Ticket #463, spec #457 decision 4: experimental, DEFAULT-OFF fallback for
@@ -403,7 +414,7 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     // selection another adapter moved releases the Step left behind, and a
     // reader that never asked anything starts nothing.
     conversation.select(session);
-    return answer(await renderReading(session, conversation));
+    return answer(await renderReading(session, conversation, editorAdapter !== undefined));
   });
 
   registerAppTool(server, "codetour_step", {
@@ -432,8 +443,57 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     // (ADR 0042). A reader that never asked anything starts nothing —
     // navigation stays model-free (ticket #465).
     conversation.select(session);
-    return answer(await renderReading(session, conversation));
+    return answer(await renderReading(session, conversation, editorAdapter !== undefined));
   });
+
+  // A declared per-surface Editor Adapter adds the one common opening port.
+  // The View names only the reading and target kind; paths, commands and
+  // arguments are derived or held here, never accepted from the model or UI.
+  if (editorAdapter) {
+    registerAppTool(server, "codetour_open", {
+      title: "Open the current CodeTour target in the declared editor",
+      description: "Open a validated target of the current reading through the Host-declared editor adapter.",
+      inputSchema: z.object({
+        sessionId: z.string(),
+        revision: z.number().int().nonnegative(),
+        target: z.enum(["target", "base", "arrival"])
+      }).strict(),
+      _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
+    }, async ({ sessionId, revision, target }) => {
+      const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+      if (session.revision !== revision) {
+        throw new Error("The reading moved before the editor request; fetch the current reading and try again.");
+      }
+      conversation.select(session);
+      const selected = session.selection;
+      const step = selected?.tour.steps[selected.stepIndex];
+      if (!selected || !step) {
+        throw new Error("This reading session has no Tour Step selected to open.");
+      }
+      const refs = refsFor(session.workspace, selected.tour);
+      let url: string | undefined;
+      let line: number | undefined;
+      if (target === "target") {
+        const context = resolveReadonlyStepContext(session.workspace, selected.tour, step, refs);
+        url = targetUrlFor(session.workspace, step, context);
+        line = context.anchorLine ?? step.line;
+        if (!url) {
+          throw new Error("The current Tour Step has no existing file target inside the canonical Tour Workspace.");
+        }
+      } else {
+        const diffLink = stepDiffLinkData(session.workspace, selected.tour, selected.stepIndex, refs);
+        if (diffLink.kind !== "ready") {
+          throw new Error("The current Tour Step has no validated diff side to open.");
+        }
+        url = target === "base" ? diffLink.baseUrl : diffLink.arrivalUrl;
+      }
+      await openWithEditorAdapter(editorAdapter, session.workspace, url, line);
+      return {
+        content: [{ type: "text" as const, text: "The declared editor CLI accepted the target." }],
+        structuredContent: { sessionId: session.id, revision: session.revision, target, opened: true }
+      };
+    });
+  }
 
   // The reader's explicit question about the Step it is reading (ticket #465,
   // spec #457 decision 6). App-only like every reading tool: the model neither

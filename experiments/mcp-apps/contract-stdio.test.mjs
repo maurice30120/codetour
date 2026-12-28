@@ -10,12 +10,13 @@
  * Seams (spec #457 testing decision 1, ticket #463): tool discovery and
  * metadata, resource read, navigation on a real two-step Tour, restoration on
  * reopen, refusal without selection mutation, and the experimental
- * default-off model-opening fallback (spec #457 decision 4).
+ * default-off model-opening fallback (spec #457 decision 4), and the declared
+ * per-surface editor adapter with a real fake CLI process (ADR 0056).
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -275,4 +276,46 @@ test("the experimental opt-in exposes only show_codetour to the model on stdio (
     assert.equal(next.structuredContent?.selectedIndex, 1);
     assert.equal(next.structuredContent?.step?.title, "Next");
   }, { CODETOUR_EXPERIMENTAL_MODEL_OPENING: "1" });
+});
+
+test("stdio opens the current target through the declared VS Code CLI adapter", { timeout: 60000 }, async () => {
+  const adapter = JSON.stringify({
+    type: "vscode-cli",
+    command: process.execPath,
+    args: ["fake-editor.cjs", "--goto"]
+  });
+  await withMcpAppServerStdio({ "sample.tour": twoStepTour }, async ({ client, root }) => {
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "first.ts"), "export const first = 1;\n");
+    writeFileSync(path.join(root, "src", "second.ts"), "export const second = 2;\n");
+    writeFileSync(path.join(root, "fake-editor.cjs"),
+      "const fs = require('node:fs');\n" +
+      "const path = require('node:path');\n" +
+      "fs.writeFileSync(path.join(process.cwd(), 'editor.json'), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));\n"
+    );
+
+    const tools = (await client.listTools()).tools;
+    const open = tools.find(tool => tool.name === "codetour_open");
+    assert.deepEqual(open?._meta?.ui?.visibility, ["app"]);
+    assert.equal(open?._meta?.ui?.entrypoints, undefined);
+    const reading = await openAndRead(client);
+    assert.equal(reading.structuredContent?.editorOpen, true);
+    assert.equal(JSON.stringify(reading).includes(process.execPath), false, "the trusted command stays server-side");
+    const sessionId = reading.structuredContent?.sessionId;
+    const result = await client.callTool({
+      name: "codetour_open",
+      arguments: {
+        sessionId,
+        revision: reading.structuredContent?.revision,
+        target: "target"
+      }
+    });
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    const invocation = JSON.parse(readFileSync(path.join(root, "editor.json"), "utf8"));
+    assert.deepEqual(invocation.argv, [
+      "--goto",
+      `${realpathSync(path.join(root, "src", "first.ts"))}:1`
+    ]);
+    assert.equal(invocation.cwd, root);
+  }, { CODETOUR_EDITOR_ADAPTER: adapter });
 });

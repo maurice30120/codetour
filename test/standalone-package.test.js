@@ -334,6 +334,65 @@ test("packaged codetour serves the MCP App reader to the official MCP client", {
   }
 });
 
+test("packaged codetour opens a validated target through the declared editor adapter", { timeout: 60000 }, async () => {
+  const { Client } = require("@modelcontextprotocol/client");
+  const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
+  const repo = mcpFixtureRepo("mcp editor adapter repo");
+  const canonicalRoot = fs.realpathSync.native(repo);
+  const log = path.join(repo, "editor.json");
+  const fakeCli = path.join(repo, "fake editor.cjs");
+  fs.writeFileSync(fakeCli,
+    "const fs = require('node:fs');\n" +
+    `fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));\n`
+  );
+  const runtime = path.join(shared.artifact, process.platform === "win32" ? "node.exe" : "node");
+  const adapter = JSON.stringify({
+    type: "vscode-cli",
+    command: runtime,
+    args: [fakeCli, "--goto"]
+  });
+  const launch = packagedStdioLaunch(["mcp-app", "serve", "--stdio"]);
+  const transport = new StdioClientTransport({
+    command: launch.command,
+    args: launch.args,
+    env: cleanEnv({ CODETOUR_WORKSPACE: repo, CODETOUR_EDITOR_ADAPTER: adapter }),
+    stderr: "pipe",
+    cwd: repo,
+  });
+  const client = new Client({ name: "standalone-editor-adapter-test", version: "0.1.0" });
+  let diagnostics = "";
+  transport.stderr?.setEncoding("utf8");
+  transport.stderr?.on("data", chunk => { diagnostics += chunk; });
+  try {
+    await client.connect(transport);
+    const open = (await client.listTools()).tools.find(tool => tool.name === "codetour_open");
+    assert.deepEqual(open?._meta?.ui?.visibility, ["app"]);
+    assert.equal(open?._meta?.ui?.entrypoints, undefined);
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.equal(reading.structuredContent?.editorOpen, true);
+    const result = await client.callTool({
+      name: "codetour_open",
+      arguments: {
+        sessionId,
+        revision: reading.structuredContent?.revision,
+        target: "target"
+      }
+    });
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    const invocation = JSON.parse(fs.readFileSync(log, "utf8"));
+    assert.deepEqual(invocation.argv, [
+      "--goto",
+      `${fs.realpathSync.native(path.join(repo, "src", "first.ts"))}:1`
+    ]);
+    assert.equal(invocation.cwd, canonicalRoot);
+    assert.equal(diagnostics, "");
+  } finally {
+    await client.close().catch(() => {});
+  }
+});
+
 test("packaged codetour acp serve initializes an ACP session", { timeout: 60000 }, async () => {
   // Ticket #471: from the installed archive, the ACP agent a Host launches
   // answers the initialize handshake and opens a session on the workspace.

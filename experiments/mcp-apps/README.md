@@ -117,8 +117,9 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   the Code Provenance, the shared Step Context code preview or complete diff,
   and the Step Diff Link all come from the production seams
   (`resolveReadonlyStepContext`, `describeDisplayedStep`, `stepDiffLinkData`,
-  `hostFileUrl`), not from a parallel reader. Opening a target goes through the
-  Host's link adapter when the Host offers one, and states the limit otherwise.
+  `hostFileUrl`), not from a parallel reader. Opening a target uses the declared
+  per-surface Editor Adapter when one exists (ADR 0056), and otherwise preserves
+  the Host's link adapter and states the limit.
 - Tool data reaches the UI through `structuredContent` on the app-only data
   tools (`codetour_reading`, `codetour_step`), each with a short
   fallback `content` message for clients that do not support MCP Apps. The
@@ -144,7 +145,7 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
 ## Shipped entry and this harness (ticket #471)
 
 The server and the UI sources are **production code** in `src/cli/mcpApp/`
-(`server.ts`, `serve.ts`, `ui.ts`, `diagramView.ts`, `mcp-app.html`): the
+(`server.ts`, `serve.ts`, `ui.ts`, `editorAdapter.ts`, `openTarget.ts`, `diagramView.ts`, `mcp-app.html`): the
 standalone CLI archive
 ships them behind `codetour mcp-app serve` (`--stdio` or loopback-only
 `--http`), with the single-file UI as `dist/mcp-app.html` next to the CLI
@@ -192,15 +193,21 @@ when the reading first touched the Tour.
 The UI renders the provenance, note, code and Step Diff Link sections as text
 (`textContent`, never interpolated HTML — the code is untrusted too); the
 description renders as the sanitized HTML of the shared ADR 0007 pipeline
-(ticket #466). Opening a target or a diff side calls the Host's `ui/open-link` adapter
-(`app.openLink`) only when the Host advertised the `openLinks` capability;
-when it did not, or refuses, the UI states the limit and shows the URL. Whether
-a real Host opens `file://` URLs this way is a **manual host measurement**, not
-an automated one — see the honest status below.
+(ticket #466). Without an Editor Adapter, opening a target or diff side keeps
+the Host's `ui/open-link` adapter (`app.openLink`) when the Host advertised the
+`openLinks` capability; when it did not, or refuses, the UI states the limit and
+shows the URL.
 
 Every reading above runs with **no LLM call**: `codetour_step` is app-only
 (`_meta.ui.visibility: ["app"]`) and read-only, and the contract suite drives
 the whole flow with the official MCP client and no model.
+
+## Editor opening (ADR 0056)
+
+- A VS Code surface declares `CODETOUR_EDITOR_ADAPTER` in trusted Host configuration: a `vscode-cli` command and args ending in `--goto`. `codetour host setup vscode` displays and writes that declaration (`code` by default; `CODETOUR_VSCODE_CLI` selects Insiders or an absolute path). See [VSCODE.md](VSCODE.md) for the exact JSON and the conflict behavior of older entries.
+- The reading advertises only `editorOpen: true`. Target, arrival and base buttons call the app-only `codetour_open` port with `sessionId`, `revision` and target kind — never a path, URL, command or argument list. The server derives the current validated target from the shared reading, refuses stale revisions, confines native-real paths inside the canonical Tour Workspace and spawns with `shell: false`. Diff sides use line 1; an external linked-worktree Git directory is refused.
+- Without a declaration the tool is absent and `ui/open-link` is unchanged. Supported http(s) links always keep `ui/open-link`. Opening starts no agent and sends no prompt; a CLI exit 0 means only that the CLI accepted the request.
+- Regression evidence covers the real compiled View buttons with a fake Host App, the official-client server seam with a real fake CLI process, refusal of symlink escapes and command/shell/path injection, spawned stdio, and the packaged archive. **The new click in a real VS Code Copilot session remains a manual gate**, performed by the parent; no real Host or setting was driven for this change.
 
 ## Portable Host contract
 
@@ -208,7 +215,7 @@ the whole flow with the official MCP client and no model.
 - Host capabilities may differ: this is **identical UI code**, not a promise of identical permissions, docking or editor navigation.
 - The historical CodeTour Web reader and standalone HTML export have been deleted in this branch. Browser UI is hosted by a standard MCP Apps Host only; no Web-only CodeTour view remains.
 - The generic Web Host may require its own MCP client and authenticated transport. This does not justify a custom CodeTour renderer.
-- Agent conversations, editor navigation and diff opening remain separate backend/Host ports.
+- Agent conversations remain a separate backend port. Editor opening uses one common app-only port with explicitly declared per-surface adapters; Host link opening remains the port for undeclared surfaces and http(s).
 
 ## Browser via the official generic MCP Apps Host
 
@@ -325,9 +332,11 @@ Expected manual checks:
    commits and its Step Diff Link (file, both commits, created/deleted side
    named), unchanged by local uncommitted edits; an inaccessible commit shows
    the unavailable sentence and no link.
-8. « Open in editor » and the diff-side buttons either open the Host file URL
-   through the Host's link adapter, or state the limit and show the URL —
-   record which Hosts advertise `openLinks` and how they handle `file://`.
+8. With an Editor Adapter, « Open in editor » and the diff-side buttons call
+   only `codetour_open`; record the real receiving window and visible position.
+   Without one, they keep the Host file URL through `ui/open-link` or state the
+   limit and show the URL. Record which Hosts advertise `openLinks` and how they
+   handle `file://`; supported http(s) links always remain external.
 
 ## Ticket #460 verification record (2026-12-28, macOS 26.6.2 arm64)
 

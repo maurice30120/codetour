@@ -477,8 +477,11 @@ app-only `show_codetour` opening tool (global and thread Entrypoints, with an
 explicit default-off model-opening opt-in; its result is a minimal
 acknowledgement that carries no reading data, ticket #461), the app-only
 `codetour_reading` tool the View uses to fetch the current reading itself, and
-the app-only `codetour_step` selection tool — no generation tool, no write
-capability. The reading surface
+the app-only `codetour_step` selection tool — no generation tool and no Tour
+write capability. A trusted Host declaration (ADR 0056) additionally exposes
+the app-only `codetour_open` action for the current validated target and diff
+sides; without one, that tool is absent and `ui/open-link` is unchanged, as it
+is for supported http(s) links even with an adapter. The reading surface
 covers Tour and Step selection, rich sanitized Markdown descriptions with
 images and Mermaid diagrams, and the shared Step Context code windows, diffs
 and Code Provenance. The workspace is the Git worktree of
@@ -509,6 +512,13 @@ Today the supported proposals are the VS Code MCP Apps reader (workspace-root
 `.mcp.json`, `mcpServers.codetourApp` launching `codetour mcp-app serve
 --stdio` for the current Git worktree) and the Zed ACP agent (user
 `settings.json`, `agent_servers.CodeTour` launching `codetour acp serve`).
+The VS Code proposal also displays the trusted `CODETOUR_EDITOR_ADAPTER`
+declaration (`vscode-cli`, `code`, `["--goto"]` by default). Run
+`CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode` — or set that
+variable to an absolute CLI path — to record Insiders explicitly. Older entries
+without the declaration are conflicts and remain untouched; Zed is unchanged.
+See [VS Code setup](experiments/mcp-apps/VSCODE.md) for the exact JSON and the
+workspace-confinement and no-shell rules.
 Capabilities a Host does not have are reported and never written (VS Code has
 no documented external-ACP surface; Zed MCP Apps is still under evaluation),
 and a key that already holds a different entry is reported as a conflict and
@@ -546,11 +556,12 @@ and `test:contract` (official MCP client: tool discovery, resource read,
 real Tour Step selection, and refused invalid or out-of-workspace selections
 leaving the current selection intact).
 
-The MCP Apps reader is experimental. It currently provides Tour and Step
-selectors, previous/next navigation, and the step description as source text.
-Full Markdown/Mermaid rendering, code/diff navigation, and Step conversations
-have not yet been validated in the new UI; those features are not promised
-by this initial migration. Terminal playback and the VS Code extension remain
-separate non-browser integrations. The automated contract suites run in CI on
-all three desktop operating systems; no manual basic-host, VS Code or Zed host
-run has been performed yet — see issue #457 for that evidence when it lands.
+The MCP Apps reader is experimental. Automated contracts cover Tour and Step
+selection, sanitized Markdown/Mermaid, shared code and diff reading, explicit
+conversations and review comments, and declared editor opening with fake CLIs.
+Terminal playback and the VS Code extension remain separate non-browser
+integrations. Real-Host painting and editor GUI behavior are distinct manual
+gates: see `experiments/mcp-apps/README.md` for the basic-host evidence and
+`experiments/mcp-apps/VSCODE.md` for the current VS Code status. The parent's
+real VS Code click-through remains open; this change did not drive a real Host
+or modify real settings. Zed remains governed by ticket #473's NO-GO record.

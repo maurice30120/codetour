@@ -10,6 +10,57 @@ statement, and never lets one impersonate another:
   inspection of the installed build).
 - **Not run / unverified**: no evidence either way. N/A is not a pass.
 
+## Current editor-opening status (ADR 0056 follow-up)
+
+This section records the editor-adapter follow-up; the ticket #463 sections below remain historical evidence, not a claim that the new click was run in a real Host.
+
+- **Confirmed Host mismatch:** VS Code Insiders 1.152.0 rejects `ui/open-link` for every non-http(s) scheme, including the existing `file://…#L…` Target URL. Changing the fragment or using a private `vscode:` URI does not pass that gate.
+- **Confirmed CLI route:** direct `code-insiders --goto /Users/dhuyet/Documents/POC/CodeTOUR+Economiser/spec-457-notes/vscode-fixture/src/second.ts:2` exited 0 and opened `second.ts` with the cursor at **Ln 2, Col 1** (evidence: `spec-457-notes/revision/vscode-goto-probe.png`).
+- **Implemented and automatically tested:** a declared per-surface Editor Adapter now opens the current validated target and both diff sides through an app-only server action. The real View buttons, official-client server seam, spawned stdio transport and packaged archive are tested with fake CLIs; no test launches the user's editor.
+- **Still a manual gate:** clicking the new buttons in a real VS Code Copilot session, confirming the receiving window and visible cursor/diff, and checking a supported https link in the external browser. A CLI exit 0 alone is not represented as that GUI evidence.
+
+### Declare the VS Code adapter explicitly
+
+Add one string-valued environment entry to the existing `mcpServers.codetourApp` registration (ADR 0056). Use the absolute CLI path for the actual VS Code variant:
+
+```json
+{
+  "mcpServers": {
+    "codetourApp": {
+      "type": "stdio",
+      "command": "/ABSOLUTE/PATH/TO/node",
+      "args": ["/ABSOLUTE/PATH/TO/dist/cli.js", "mcp-app", "serve", "--stdio"],
+      "env": {
+        "CODETOUR_WORKSPACE": "/ABSOLUTE/PATH/TO/GIT-WORKTREE",
+        "CODETOUR_EDITOR_ADAPTER": "{\"type\":\"vscode-cli\",\"command\":\"/ABSOLUTE/PATH/TO/code-insiders\",\"args\":[\"--goto\"]}"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+For Stable, name `code` instead of `code-insiders`. The automated proposal writes the same declaration with `code` by default; select Insiders at setup time without probing or changing the Host separately:
+
+```bash
+CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode
+# or: CODETOUR_VSCODE_CLI=/absolute/path/to/code-insiders codetour host setup vscode
+```
+
+The proposal displays the exact JSON before approval. An older entry without the declaration is a **conflict** and is preserved, not silently migrated or removed; add the displayed environment entry manually or create a fresh registration after reviewing the conflict.
+
+### The common opening port
+
+With a valid declaration, the reading carries `editorOpen: true` and the server exposes `codetour_open` with `visibility: ["app"]` and no Entrypoint. The View sends only:
+
+```json
+{ "sessionId": "…", "revision": 7, "target": "target" }
+```
+
+`target` is `target`, `base` or `arrival`. The server restores that session, refuses a stale revision, and derives the path from the current shared Tour Anchor or Step Diff Link decision. It does not accept a path, URL, command, argument list or `shell` from the model or View. The configured command and args never appear in the reading. The adapter resolves lexical and native-real paths, requires an existing file inside the canonical Tour Workspace, and spawns with `shell: false`; the validated `path:line` follows the configured args ending in `--goto`. Diff sides use line 1 because their links display no line position. A snapshot under a linked worktree's external Git directory is outside that workspace and is refused.
+
+Without a declaration, `codetour_open` is absent and the View keeps `ui/open-link` with its copyable limit. Supported http(s) links always keep `ui/open-link`, even with an adapter. Malformed declarations and unknown adapter types fail closed. Opening starts no agent and sends no prompt; navigation remains model-free.
+
 ## Host environment on this machine (verified, read-only inspection)
 
 - **VS Code Insiders 1.152.0-insider**, commit
@@ -72,7 +123,7 @@ Grepping the installed, minified build artifacts on 2026-12-28:
 | Restoration (close/reopen) | **verified** (#460) | **unverified** | automated stdio contract only; live not run |
 | Inline / panel display | inline **verified** (#460) | **unverified** | docs: inline only, panel **absent per docs**; live not run |
 | Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract only; live not run |
-| Editor navigation | #468 added target/diff opening via the Host `ui/open-link` adapter; basic-host behavior not re-measured | **unverified** | **unverified** (whether VS Code opens `file://` URLs from the adapter is a manual measurement — not run) |
+| Editor navigation | #468 Host link preserved; ADR 0056 adapter covered by automated fake-CLI contracts; basic-host not re-measured | **unverified** | direct `code-insiders --goto` **verified**; new button click in Copilot **not run** |
 
 ## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
 
@@ -283,8 +334,10 @@ Expected evidence:
 - A file Step shows its target with the Tour Anchor line, the Code Provenance
   and the code preview; a Changes Tour diff Step shows the complete diff and
   its Step Diff Link with both snapshot sides (ticket #468).
-- « Open in editor » / diff-side buttons either open the file through the
-  Host's link adapter or state the limit — record which behavior VS Code shows.
+- With a declaration, « Open in editor » / diff-side buttons call only the
+  app-only `codetour_open` action; record the real receiving window and visible
+  cursor/diff. Without one they keep the Host link adapter or state the limit.
+  A supported https link still opens externally, not in the editor.
 - No dependence on VS Code UI APIs in `ui.ts` or `server.ts`.
 
 ## Single UI, including browser Hosts
@@ -304,16 +357,18 @@ tools, **not** identical Host-provided capabilities.
   URIs (ADR 0045 rasterized mode — the bundle has no Mermaid runtime of its
   own), with zoom, pan and reset controls in the bundle (ticket #467); an
   invalid fence shows the shared compact warning without blocking reading.
-- This spike does **not** control the editor directly: opening a target or a
-  diff side goes through the Host's `ui/open-link` adapter when the Host
-  advertises it, and the UI states the limit otherwise (ticket #468). Whether
-  VS Code opens `file://` URLs from that adapter is a manual measurement.
+- Editor opening requires an explicit trusted declaration (ADR 0056). Without
+  it, the Host's `ui/open-link` adapter and its limit are unchanged. Automated
+  fake-CLI tests prove argv, confinement and app-only routing, but the new
+  button's real-Host GUI behavior remains a manual measurement, not a pass.
 - The CodeTour extension and Zed ACP port remain unchanged.
 - `readOnlyHint` is an annotation, not a bypass of approval.
 
 ## Next gate
 
-A live VS Code Insiders + Copilot session (and a Stable install) performed by a
-human with a signed-in Copilot, recording PASS/FAIL, exact versions, stdio
-logs, screenshots and the no-model-call counter for step navigation in issue
-#457. Then Zed (#473).
+The parent performs the final real-Host verification: a live VS Code Insiders
++ Copilot session (and a Stable install when available) with the explicit CLI
+declaration, recording PASS/FAIL, exact versions, the receiving window, visible
+Ln/Col or diff sides, stdio logs, screenshots and the no-model-call counter for
+navigation and opening in issue #457. This implementation did not drive the real
+Host or change real settings. Zed remains governed by #473's NO-GO record.
