@@ -3,6 +3,7 @@
  * All workspace discovery and step descriptions come from the production code.
  */
 import fs from "node:fs/promises";
+import { statSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -10,9 +11,19 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@model
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { discoverWorkspaceTours, repositoryRoot } from "../../src/cli/workspaceTours";
-import { stepTitle } from "../../src/cli/displayedStep";
+import { describeDisplayedStep, stepTitle } from "../../src/cli/displayedStep";
 import { renderStepDescriptionMarkdown } from "../../src/cli/stepDescription";
+import {
+  freezeReadonlyTourRefs,
+  resolveReadonlyStepContext,
+  stepCodeProvenance,
+  type ReadonlyStepContext
+} from "../../src/cli/stepContext";
+import { stepDiffLinkData } from "../../src/cli/stepDiffLink";
+import { hostFileUrl } from "../../src/cli/hostFileUrl";
 import { renderMarkdownToHtml } from "../../src/player/markdown";
+import type { FrozenTourRefs } from "../../src/core/codeProvenance";
+import type { CodeTour, CodeTourStep } from "../../src/store";
 
 const RESOURCE_URI = "ui://codetour/reader";
 const HTML_FILE = fileURLToPath(new URL("./dist/mcp-app.html", import.meta.url));
@@ -39,6 +50,135 @@ interface ReadingSelection {
  * an invalid step leaves the selection intact (ticket #459).
  */
 const readingSelections = new Map<string, ReadingSelection>();
+
+/**
+ * The refs a Tour's code is read at, frozen once per workspace and Tour — the
+ * same rule the ACP façade applies (ADR 0043): a branch or tag resolves to the
+ * commit it pointed at when the reading first touched the Tour, so a later
+ * move of the branch never substitutes another version of the code.
+ */
+const frozenRefs = new Map<string, FrozenTourRefs>();
+
+function refsFor(workspace: string, tour: CodeTour): FrozenTourRefs {
+  const key = JSON.stringify([workspace, tour.id]);
+  const existing = frozenRefs.get(key);
+  if (existing) return existing;
+  const refs = freezeReadonlyTourRefs(workspace, tour);
+  frozenRefs.set(key, refs);
+  return refs;
+}
+
+/**
+ * The code section of a Step reading, decided by the one shared resolution
+ * every reader uses (ADR 0043): the numbered preview around the Tour Anchor,
+ * the complete unified diff of a comparison, or the diagnostic of a target
+ * that cannot be shown — never a substituted version, never a truncation. A
+ * Step that displays no code section (no target, a directory, a VS Code-only
+ * action) contributes none; its note travels beside the target instead.
+ */
+function codeSection(context: ReadonlyStepContext) {
+  if (context.kind !== "code" && context.kind !== "diff" && context.kind !== "unavailable") {
+    return {};
+  }
+  return {
+    code: {
+      kind: context.kind,
+      ...(context.label ? { label: context.label } : {}),
+      ...(context.text !== undefined ? { text: context.text } : {}),
+      // The anchor diagnostic of a readable target travels as the Step's note
+      // (describeDisplayedStep decides that once for every surface); only an
+      // unavailable target carries its reason here.
+      ...(context.kind === "unavailable" && context.diagnostic
+        ? { diagnostic: context.diagnostic }
+        : {}),
+      ...(context.anchorLine !== undefined ? { anchorLine: context.anchorLine } : {}),
+      ...(context.comparison ? { comparison: context.comparison } : {})
+    }
+  };
+}
+
+/**
+ * The Host file URL of a Step's file target, its anchor line travelling as
+ * the `#L<line>` fragment the Host's file handler parses — the target the
+ * host adapter can open (ticket #468). Absent for a target that is not an
+ * existing file inside the workspace: a non-file URI, a directory, a view, a
+ * missing file or a path escaping the workspace is a limit the UI states,
+ * never a substituted target (ADR 0043). The URL names the workspace file,
+ * as the follow location of ADR 0050 does; the Code Provenance beside it
+ * states which version this reader displays.
+ */
+function targetUrlFor(
+  workspace: string,
+  step: CodeTourStep,
+  context: ReadonlyStepContext
+): string | undefined {
+  let absolute: string | undefined;
+  if (step.file) {
+    absolute = path.resolve(workspace, step.file);
+  } else if (step.uri) {
+    try {
+      const uri = new URL(step.uri);
+      if (uri.protocol === "file:") absolute = fileURLToPath(uri);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!absolute) return undefined;
+  const relative = path.relative(workspace, absolute);
+  if (!relative || relative === ".." ||
+      relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+    return undefined;
+  }
+  try {
+    if (!statSync(absolute).isFile()) return undefined;
+  } catch {
+    return undefined;
+  }
+  const line = context.anchorLine ?? step.line;
+  return hostFileUrl(absolute) + (line ? "#L" + line : "");
+}
+
+/**
+ * One Step as this reading surface displays it: the target, title and note
+ * spelled by the shared display decision, the code the shared Step Context
+ * resolution settled on, and the Code Provenance of the displayed version.
+ * The description is always rendered, whatever the code resolution found.
+ */
+async function readStep(workspace: string, tour: CodeTour, step: CodeTourStep, index: number) {
+  const refs = refsFor(workspace, tour);
+  const context = resolveReadonlyStepContext(workspace, tour, step, refs);
+  const described = describeDisplayedStep(step, index, context);
+  // The Step Diff Link facts of a Step that declares a comparison, from the
+  // one decision the ACP block renders too (ADR 0048); a Step that compares
+  // nothing contributes no section.
+  const diffLink = stepDiffLinkData(workspace, tour, index, refs);
+  const targetUrl = targetUrlFor(workspace, step, context);
+  // One shared pipeline (ADR 0007): the prepared Markdown of
+  // renderStepDescriptionMarkdown, converted to sanitized HTML by the same
+  // renderMarkdownToHtml every extension-owned HTML surface uses (ticket
+  // #466). The bundle never instantiates its own Markdown engine or
+  // sanitizer; the sanitized HTML travels beside the prepared Markdown,
+  // which stays the text fallback.
+  // Diagrams use the renderer's default rasterized mode (ADR 0045, amended
+  // for this surface by ticket #467): the single-file bundle has no Mermaid
+  // runtime of its own and its CSP forbids fetching one, so — like the web
+  // reader and the static export — it receives the author's fence drawn by
+  // the shared renderer as a sanitized SVG data URI. Zoom, pan and reset are
+  // client-side presentation over that image, not a second rendering engine.
+  const description = await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "rasterized" });
+  return {
+    title: described.title,
+    target: described.target,
+    line: context.anchorLine ?? step.line ?? null,
+    description,
+    descriptionHtml: renderMarkdownToHtml(description),
+    provenance: stepCodeProvenance(workspace, tour, refs, context),
+    ...(described.note ? { note: described.note } : {}),
+    ...codeSection(context),
+    ...(diffLink.kind === "none" ? {} : { diffLink }),
+    ...(targetUrl ? { targetUrl } : {})
+  };
+}
 
 function stepIndexValid(tour: { steps: unknown[] }, index: number): boolean {
   return tour.steps.length === 0
@@ -83,20 +223,6 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
     readingSelections.set(workspace, { tourId: selected.id, stepIndex: index });
   }
   const step = selected?.steps[index];
-  // One shared pipeline (ADR 0007): the prepared Markdown of
-  // renderStepDescriptionMarkdown, converted to sanitized HTML by the same
-  // renderMarkdownToHtml every extension-owned HTML surface uses. The bundle
-  // never instantiates its own Markdown engine or sanitizer; the sanitized
-  // HTML travels beside the prepared Markdown, which stays the text fallback.
-  // Diagrams use the renderer's default rasterized mode (ADR 0045, amended
-  // for this surface by ticket #467): the single-file bundle has no Mermaid
-  // runtime of its own and its CSP forbids fetching one, so — like the web
-  // reader and the static export — it receives the author's fence drawn by
-  // the shared renderer as a sanitized SVG data URI. Zoom, pan and reset are
-  // client-side presentation over that image, not a second rendering engine.
-  const description = step
-    ? await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "rasterized" })
-    : null;
   return {
     tours: tours.map(tour => ({
       id: tour.id,
@@ -105,13 +231,7 @@ async function currentReading(tourId?: string, requestedIndex = 0) {
     })),
     selectedTourId: selected?.id ?? null,
     selectedIndex: index,
-    step: step && description !== null ? {
-      title: stepTitle(step, index),
-      target: step.file || step.uri || step.directory || step.view || "",
-      line: step.line ?? null,
-      description,
-      descriptionHtml: renderMarkdownToHtml(description)
-    } : null,
+    step: step && selected ? await readStep(workspace, selected, step, index) : null,
     message: selected ? "This Tour has no steps." : "No Tours in this workspace."
   };
 }

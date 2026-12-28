@@ -74,6 +74,11 @@ Expected evidence:
 - One real Tour is displayed in a sandboxed UI with at least two Steps.
 - Previous/Next and Tour/Step selection invoke only `codetour_step`, not a model.
 - Empty and stale selections are reported cleanly.
+- A file Step shows its target with the Tour Anchor line, the Code Provenance
+  and the code preview; a Changes Tour diff Step shows the complete diff and
+  its Step Diff Link with both snapshot sides (ticket #468).
+- « Open in editor » / diff-side buttons either open the file through the
+  Host's link adapter or state the limit — record which behavior VS Code shows.
 - No dependence on VS Code UI APIs in `ui.ts` or `server.ts`.
 
 ## Single UI, including browser Hosts
@@ -91,7 +96,10 @@ The old browser reader and its static HTML export are removed in this branch. No
   URIs (ADR 0045 rasterized mode — the bundle has no Mermaid runtime of its
   own), with zoom, pan and reset controls in the bundle (ticket #467); an
   invalid fence shows the shared compact warning without blocking reading.
-- This spike does **not** control the editor or implement navigation to the line.
+- This spike does **not** control the editor directly: opening a target or a
+  diff side goes through the Host's `ui/open-link` adapter when the Host
+  advertises it, and the UI states the limit otherwise (ticket #468). Whether
+  VS Code opens `file://` URLs from that adapter is a manual measurement.
 - The CodeTour extension and Zed ACP port remain unchanged.
 - The harness can apply permissions and tool filters; `readOnlyHint` is
   an annotation, not a bypass of approval.

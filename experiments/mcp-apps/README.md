@@ -36,8 +36,14 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   re-rendered client-side). An invalid fence shows the shared compact warning
   inline without blocking the description or navigation, and a hostile fence
   is neutralized by the renderer's strict mode plus `sanitizeSvg` beneath the
-  bundle CSP. CodeTour Step conversations, code navigation and the Step Diff
-  Link are intentionally *not* implemented yet.
+  bundle CSP. CodeTour Step conversations are intentionally *not* implemented
+  in this wiring experiment.
+- Code reading **is** implemented (ticket #468): the target, the Tour Anchor,
+  the Code Provenance, the shared Step Context code preview or complete diff,
+  and the Step Diff Link all come from the production seams
+  (`resolveReadonlyStepContext`, `describeDisplayedStep`, `stepDiffLinkData`,
+  `hostFileUrl`), not from a parallel reader. Opening a target goes through the
+  Host's link adapter when the Host offers one, and states the limit otherwise.
 - Tool data is projected into the UI through `structuredContent`, with a short
   fallback `content` message for clients that do not support MCP Apps. The step
   carries both the prepared Markdown (`description`, the text fallback) and the
@@ -49,6 +55,53 @@ or claim Zed supports MCP Apps. No GPUI widget is introduced.
   the server — no `script-src 'unsafe-inline'`, so inline event-handler
   attributes stay blocked by the policy itself, beneath the shared sanitizer
   (ticket #466).
+
+## Reading code and diffs (ticket #468)
+
+`codetour_step` projects each selected Step with the facts every reader shares:
+
+- `step.target` / `step.line`: the cible and the Tour Anchor, spelled by
+  `describeDisplayedStep` with the anchor line the shared resolution settled
+  on (a clamped anchor shows the line actually used).
+- `step.provenance`: the Code Provenance of the displayed version — current
+  code, local changes, snapshot, comparison, embedded content or unavailable.
+- `step.note`: the anchor diagnostic of a readable target, or the note of an
+  action only VS Code can run. The description is always rendered with it.
+- `step.code`: the shared Step Context resolution — `kind` `code` (the numbered
+  preview around the Tour Anchor), `diff` (the complete unified diff of the
+  comparison) or `unavailable` (the diagnostic; no text, never a substituted
+  version). Invalid anchors and unavailable code keep the description visible.
+- `step.diffLink`: the Step Diff Link facts of a Step that declares a
+  comparison, from `stepDiffLinkData` — the same decision the ACP block renders
+  (ADR 0048): the label naming the file and both commits, the Host file URLs of
+  the two materialised snapshot sides, which side a creation or deletion leaves
+  empty, and the native-diff command. Both sides are the persisted commits'
+  bytes (ADR 0018), materialised under the workspace's Git directory; local
+  worktree modifications never leak into the reading, and an inaccessible
+  commit is reported as unavailable, never substituted (ADR 0043).
+- `step.targetUrl`: the Host file URL of an existing workspace file target,
+  its anchor line travelling as the `#L<line>` fragment. Absent for a missing
+  file, a non-file URI, a directory or a view — the UI states that limit
+  instead of naming a substituted target. The URL names the workspace file (as
+  the ADR 0050 follow location does); the provenance beside it states which
+  version this reader displays.
+
+The Tour's refs are frozen once per workspace and Tour, as the ACP façade
+freezes them (ADR 0043): a branch or tag resolves to the commit it pointed at
+when the reading first touched the Tour.
+
+The UI renders the provenance, note, code and Step Diff Link sections as text
+(`textContent`, never interpolated HTML — the code is untrusted too); the
+description renders as the sanitized HTML of the shared ADR 0007 pipeline
+(ticket #466). Opening a target or a diff side calls the Host's `ui/open-link` adapter
+(`app.openLink`) only when the Host advertised the `openLinks` capability;
+when it did not, or refuses, the UI states the limit and shows the URL. Whether
+a real Host opens `file://` URLs this way is a **manual host measurement**, not
+an automated one — see the honest status below.
+
+Every reading above runs with **no LLM call**: `codetour_step` is app-only
+(`_meta.ui.visibility: ["app"]`) and read-only, and the contract suite drives
+the whole flow with the official MCP client and no model.
 
 ## Portable Host contract
 
@@ -110,6 +163,13 @@ the description or navigation; and a hostile Mermaid fence (script injection
 in labels, `javascript:`/external click callbacks) rendered as sanitized SVG
 with no executable markup and no external reference. `npm run test:ui` runs
 the unit tests of the diagram view-state module (zoom/pan/reset transitions).
+Since ticket #468 it also verifies the code reading contract: target, Tour
+Anchor and Code Provenance on a file Step, invalid-anchor and unavailable-code
+cases keeping the description visible, Changes Tour diffs (modified, created,
+deleted, renamed) and their Step Diff Links read from the persisted snapshots
+despite local worktree modifications, an inaccessible commit reported without
+substitution, and the Host file URL of an openable target with the limit
+stated for the others.
 
 The test server listens on **127.0.0.1:3001/mcp**. The official basic-host example currently uses Bun to start its development server. Install Bun for that external Host if needed; CodeTour itself continues using Node/npm.
 
@@ -138,6 +198,17 @@ Expected manual checks:
 4. Empty workspace, zero-step Tour, rapid step changes and stale selections
    report safe UI states or explicit errors.
 5. The same View loads in a second MCP Apps-compliant host unchanged.
+6. A file Step shows its target with the Tour Anchor line, the Code Provenance
+   label and the numbered code preview; a Step whose anchor is past the end of
+   the file shows the clamping diagnostic with the description still visible;
+   a missing or binary target shows its diagnostic instead of code.
+7. A Changes Tour diff Step shows the complete unified diff of the persisted
+   commits and its Step Diff Link (file, both commits, created/deleted side
+   named), unchanged by local uncommitted edits; an inaccessible commit shows
+   the unavailable sentence and no link.
+8. « Open in editor » and the diff-side buttons either open the Host file URL
+   through the Host's link adapter, or state the limit and show the URL —
+   record which Hosts advertise `openLinks` and how they handle `file://`.
 
 ## Ticket #460 verification record (2026-12-28, macOS 26.6.2 arm64)
 
