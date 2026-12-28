@@ -841,3 +841,34 @@ View's review painting is verified through the server seam and the bundle
 content assertions only. Linux/Windows were not run locally. The annotation
 input attaches to the resolved Tour Anchor line (a reader-named line travels
 through the tool schema, not through a line picker in the View).
+
+### Merger integration verification (final code tree `519cbf3`)
+
+Merge `667fc29` integrated `f1447e0` into `f83d6e0` with `--no-ff` and no
+conflicts. Follow-up `519cbf3` fixed the merger-review edge cases: semantically
+malformed stores and drive-relative targets are refused; an explicit analysis
+reads one retention snapshot oldest-first and refuses file/comparison drift;
+broken Git metadata no longer silently moves retention to the fallback; and a
+View list refresh preserves the reader's unchecked comments. The new regressions
+were red before those fixes and green afterwards (Core + wire **17/17**, UI
+**7/7**).
+
+Final checks on that code tree, with Node 24.18.0 / npm 12.0.1:
+
+- Root build and test typecheck passed. Full compiled suite: **884 tests, 874
+  pass, 0 fail, 10 pre-existing skips**. Root scripts: **124/124**. Package
+  suites: workspace-identity **2/2**, description-renderer **87/87**,
+  tour-generation **82/82**, agent-management **101/101**. Focused host, ACP/MCP
+  isolation, session, shipped-stdio, conversation and real-agent review suites:
+  **105/105**.
+- Standalone archive: **12/12**. `check:fast`: **20/20**.
+- Experiment typecheck passed; UI **7/7**; HTTP + stdio contract **33/33**,
+  including the spawned-server real-Agent-Controller/fake-ACP #469 E2E; session
+  **2/2**; clean-install **1/1**. Catalogue, opt-in and sentinel assertions
+  explicitly include all three review tools as app-only.
+
+No real Host run, push, GitHub mutation or real host-settings change was
+performed. Live VS Code Stable/Insiders + Copilot and other real-Host painting
+remain manual gates; Linux/Windows were not run locally. The pre-existing VSIX
+nested-`node_modules` file-budget item and terminalComposition flake watch item
+remain final-review items.
