@@ -1,15 +1,18 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
   CODETOUR_GRAPHICAL_MCP_SERVER_NAME,
   type AgentProfile
 } from "codetour-agent-management";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createAcpStepConversation, type AcpStepConversation } from "./conversation";
-import { connect, workspace, type Host } from "../../test/acpHost";
+import { createCodeTourAppServer } from "../mcpApp/server";
+import { ReadingSessionManager } from "../readingSession";
+import { connect, openSession, workspace, type Host } from "../../test/acpHost";
 import { recordsOf } from "../../test/fakeAgentJournal";
 
 /**
@@ -17,6 +20,11 @@ import { recordsOf } from "../../test/fakeAgentJournal";
  * CodeTour reader server is excluded from the MCP server configurations
  * relayed to answering ACP agents, every other server is preserved, and
  * reading navigation sends nothing to any model.
+ *
+ * Ticket #462 (spec #457 testing decision 2) composes the same seam with the
+ * reader's own wire: navigation driven through the app-only MCP App tools
+ * (#460/#461) over the one shared reading-session manager (#464), then the
+ * next explicit question, observed through the same existing trace.
  *
  * The client is the repository's own ACP client connected in memory to the
  * façade; the answering agent is the repository's fake ACP agent as a real
@@ -50,6 +58,20 @@ const SENTINEL_TOUR_TITLE = "SENTINEL_TOUR_TITLE_7f3a9b";
 const SENTINEL_STEP_TITLE = "SENTINEL_STEP_TITLE_2c4d6e";
 const SENTINEL_DESCRIPTION = "SENTINEL_DESCRIPTION_8a1b3c";
 const SENTINEL_OTHER_STEP = "SENTINEL_OTHER_STEP_5e7f9a";
+const SENTINEL_OTHER_DESCRIPTION = "SENTINEL_OTHER_DESCRIPTION_4d2e8f";
+
+/**
+ * The Tour the #462 trace navigates: the same sentinels as the #461 fixture,
+ * with the second Step's description planted too, so its absence from the
+ * next question's trace is asserted, not assumed.
+ */
+const NAVIGATION_TOUR = {
+  title: SENTINEL_TOUR_TITLE,
+  steps: [
+    { title: SENTINEL_STEP_TITLE, description: SENTINEL_DESCRIPTION, file: "src/a.ts", line: 1 },
+    { title: SENTINEL_OTHER_STEP, description: SENTINEL_OTHER_DESCRIPTION, file: "src/a.ts", line: 2 }
+  ]
+};
 
 const SENTINEL_TOUR = {
   title: SENTINEL_TOUR_TITLE,
@@ -218,5 +240,129 @@ test("reading navigation launches no agent and sends no prompt: no model call an
     assert.doesNotMatch(promptText, new RegExp(SENTINEL_TOUR_TITLE));
   } finally {
     await close();
+  }
+});
+
+/** The reading fields this trace reads from a tool result's structuredContent. */
+interface ReadingContent {
+  selectedTourId?: string | null;
+}
+
+function contentOf(result: { structuredContent?: unknown }): ReadingContent {
+  return (result.structuredContent ?? {}) as ReadingContent;
+}
+
+test("navigation through the reader's app-only tools connects no model, and the next explicit question carries no automatically attached navigation data (ticket #462)", { timeout: 30_000 }, async () => {
+  // Ticket #462, on the reading path of #460/#461 driven on its own wire: the
+  // official MCP client calls the production MCP App server, which shares the
+  // ONE reading-session manager the ACP façade serves (#464). The trace is
+  // the fake ACP agent's existing journal — no instrumentation is added, and
+  // what is asserted is what reached the agent on the wire.
+  const root = workspace({ "sentinel.tour": NAVIGATION_TOUR });
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "a.ts"), "const alpha = 1;\nconst beta = 2;\n");
+  const agentHome = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-navigation-"));
+  const log = path.join(agentHome, "agent.log");
+  const readingSessions = new ReadingSessionManager();
+  const conversation = createAcpStepConversation({ profiles: [fakeProfile(log)] });
+  const host = connect({ conversation, readingSessions });
+  // The production MCP App server over the same manager. The UI bundle itself
+  // is out of this seam — its content is the contract suite's — so the loader
+  // is a stub; the workspace the server resolves is the Host Session's own.
+  const previousWorkspace = process.env.CODETOUR_WORKSPACE;
+  process.env.CODETOUR_WORKSPACE = root;
+  const server = createCodeTourAppServer({
+    readingSessions,
+    loadReaderHtml: async () => "<!doctype html><title>CodeTour</title>"
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const mcp = new Client({ name: "navigation-trace-test", version: "0.1.0" });
+  await Promise.all([mcp.connect(clientTransport), server.connect(serverTransport)]);
+  try {
+    const session = await openSession(host, root);
+    const sessionId = session.sessionId;
+
+    // Open a real Tour through the reader's own opening control, change Step
+    // and return — every move through the app-only tools, presenting the one
+    // session identity (#464). No model is connected anywhere in this flow.
+    const opened = await mcp.callTool({ name: "show_codetour", arguments: { sessionId } });
+    assert.notEqual(opened.isError, true);
+    assert.doesNotMatch(
+      JSON.stringify(opened),
+      /SENTINEL_/,
+      "the opening result carries no reading data a Host could re-inject"
+    );
+    const reading = await mcp.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.notEqual(reading.isError, true);
+    assert.match(
+      JSON.stringify(reading),
+      new RegExp(SENTINEL_DESCRIPTION),
+      "the view's own fetch carries the live sentinels"
+    );
+    const tourId = contentOf(reading).selectedTourId;
+    assert.ok(tourId, "the reading names the selected Tour");
+    const stepped = await mcp.callTool({
+      name: "codetour_step",
+      arguments: { sessionId, tourId, stepIndex: 1 }
+    });
+    assert.notEqual(stepped.isError, true);
+    assert.match(
+      JSON.stringify(stepped),
+      new RegExp(SENTINEL_OTHER_STEP),
+      "the step change really moved the reading"
+    );
+    const returned = await mcp.callTool({
+      name: "codetour_step",
+      arguments: { sessionId, tourId, stepIndex: 0 }
+    });
+    assert.notEqual(returned.isError, true);
+    assert.match(
+      JSON.stringify(returned),
+      new RegExp(SENTINEL_DESCRIPTION),
+      "the return really came back to the first Step"
+    );
+
+    // The existing trace, before any question: nothing reached any agent. No
+    // process launched, no session opened, no prompt sent, no context pushed.
+    assert.deepEqual(
+      recordsOf(log),
+      [],
+      "opening, stepping and returning connected no model and sent nothing"
+    );
+
+    // The next explicit question — the one action that connects a model.
+    const answered = await ask(host, sessionId, "Explain this step.");
+    assert.equal(answered.stopReason, "end_turn");
+    const prompts = recordsOf(log).filter(record => record.method === "session/prompt");
+    assert.equal(prompts.length, 1, "exactly one prompt reached the agent");
+    const promptText = JSON.stringify(prompts[0].params);
+    // The explicit question itself travelled…
+    assert.match(promptText, /Explain this step\./);
+    // …with the designed Step Context of the Step the reader returned to
+    // (ADR 0042/0043) — proof the trace is live, not vacuous…
+    assert.match(promptText, new RegExp(SENTINEL_DESCRIPTION));
+    // …and no navigation data attached automatically: not the Step visited
+    // and left behind…
+    assert.doesNotMatch(promptText, new RegExp(SENTINEL_OTHER_STEP));
+    assert.doesNotMatch(promptText, new RegExp(SENTINEL_OTHER_DESCRIPTION));
+    // …not the Tour catalogue…
+    assert.doesNotMatch(promptText, new RegExp(SENTINEL_TOUR_TITLE));
+    // …and no reading-tool result a Host could re-inject into the next
+    // message, structuredContent included (spec #457 decision 3).
+    assert.doesNotMatch(
+      promptText,
+      /selectedTourId|selectedIndex|descriptionHtml|targetUrl|"tours"|"revision"/,
+      "no reading or navigation fields travelled with the question"
+    );
+  } finally {
+    await mcp.close().catch(() => {});
+    await conversation.dispose();
+    if (previousWorkspace === undefined) {
+      delete process.env.CODETOUR_WORKSPACE;
+    } else {
+      process.env.CODETOUR_WORKSPACE = previousWorkspace;
+    }
+    rmSync(root, { recursive: true, force: true });
+    rmSync(agentHome, { recursive: true, force: true });
   }
 });

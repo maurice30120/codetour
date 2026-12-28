@@ -554,7 +554,99 @@ Stable/Insiders session has been performed** (ticket #463 record above; a
 human run with signed-in Copilot remains the next gate) and **no Zed run** has
 been performed (ticket #473). The basic-host browser check was also
 **re-verified for ticket #461** (minimal opening result, View self-fetch,
-empty model-facing tool list — see the #461 record above).
+empty model-facing tool list — see the #461 record above) and **re-verified
+for ticket #462** against the reconciled explicit-session contract, this time
+on the shipped CLI bundle (see the #462 record below).
+
+## Ticket #462 verification record (2026-12-28, macOS arm64, Node 24.18.0 / npm 12.0.1)
+
+Revised scope (per `spec-457-notes/revision/issue-462.md`): reuse the #460/#461
+reading paths and controls; open a real Tour, change Step and return with no
+model connected; with the existing traces, verify the next explicit question
+carries no automatically attached navigation data; record the observation
+limits without adding instrumentation. No benchmark, token table, telemetry or
+json-render generation.
+
+**Automated** — baseline first, then one missing observable coverage added:
+
+- Baseline on the untouched tree: experiment `test:contract` **31/31**
+  (HTTP + stdio), `test:session` **2/2**, `test:ui` **5/5**; root compiled
+  isolation/session/serve paths (`mcpIsolation`, `acp/readingSession`,
+  `readingSession`, `mcpApp/serve`) **26/26**; `tsc -p tsconfig.test.json`
+  clean.
+- Added exactly one test, in `src/cli/acp/mcpIsolation.test.ts` (the existing
+  ACP-façade isolation seam): the official MCP client drives the production
+  MCP App server over the **one shared reading-session manager** the ACP
+  façade serves (#464) — `show_codetour` → `codetour_reading` →
+  `codetour_step` to step 2 → `codetour_step` back to step 1 — then the next
+  explicit question goes through the ACP façade, and the **existing** fake ACP
+  agent journal is the trace. It asserts: the opening result carries no
+  sentinel data; the view's fetches do (live, not vacuous); the journal is
+  **empty** after open/step/return (no process, no session, no prompt — no
+  model connected); and the one prompt the explicit question produces carries
+  the question plus the designed Step Context of the step returned to
+  (ADR 0042/0043) and **no** navigation data — not the step visited and left,
+  not the Tour catalogue, no reading-tool fields (`selectedTourId`,
+  `selectedIndex`, `descriptionHtml`, `targetUrl`, `"tours"`, `"revision"`).
+- TDD record (honest): characterization — the test passed on first run (3/3)
+  because #461/#464 built the behavior red-first; non-vacuousness was proven
+  by a mutation check — temporarily attaching `JSON.stringify(session.selection)`
+  to the question text in the façade's prompt handler made both this test and
+  the #461 navigation test **fail** (1 pass / 2 fail); reverted → **3/3**
+  green. No production code was changed by this ticket.
+- After the change: full root compiled suite **851 tests, 841 pass, 0 fail,
+  10 skipped** (pre-existing terminal-conditional skips); experiment
+  `test:contract` **31/31**, `test:session` **2/2**, `test:ui` **5/5** re-run
+  green; experiment typecheck clean. Integration tip `52c391e` merged —
+  already up to date (it is the branch base).
+
+**Manual Host run — VERIFIED** with the unmodified upstream `basic-host`
+(`@modelcontextprotocol/ext-apps-basic-host` **2.2.0**, ext-apps repo commit
+`28501ce`, the #460 clone at `/tmp/ext-apps-host` reused as-is — no reinstall,
+no modification; npm bun package **1.3.10** with its postinstall fix already
+applied, host :8080 / sandbox :8081), driven in Chromium via the connected
+Playwright MCP browser tool. The server this time was the **shipped CLI
+bundle** — `node dist/cli.js mcp-app serve --http --port 3001` (Node 24.18.0,
+`CODETOUR_WORKSPACE` = the #460 two-step fixture) — not the tsx experiment
+harness:
+
+- Host log: connected via Streamable HTTP; `Server tools: [show_codetour,
+  codetour_reading, codetour_step]`; `Server resources: [ui://codetour/reader]`.
+  The model-facing **Tool list stayed empty** throughout — all reader tools
+  are app-only.
+- Clicking the global Entrypoint called `show_codetour` with `{}`; the Host
+  pushed the **minimal** result to the app (Tool Result panel **260 chars**:
+  "CodeTour reader opened. The reading data…" plus `structuredContent`
+  carrying only the opaque `sessionId`).
+- The View rendered the full reading anyway — proving the reconciled
+  self-fetch through app-only `codetour_reading({sessionId})` works in a real
+  Host: Tour "Demo Tour", Step "First function", position **1 / 2**, target
+  `src/first.ts:1`, provenance "Current code", rich sanitized description,
+  code section with numbered lines.
+- **Next** rendered **2 / 2** "Second function" (`src/second.ts:1`);
+  **Previous** returned to **1 / 2** "First function" — open, change Step and
+  return with no model connected (the Host contains none).
+- Close (×) sent the teardown notification; reopening via the thread
+  Entrypoint called `show_codetour` with `{}` again and started a **new,
+  isolated session at 1 / 2** — the deliberate #464 behavior (reopening
+  without the session identity starts fresh). #460's older close/reopen
+  restore observation predates #464/#461 and is superseded by this record.
+- Only console error: benign `favicon.ico` 404.
+
+**Observation limits (honest — N/A is not a pass)**: the basic-host contains
+no model and no chat surface, so "no LLM call" there means no model exists in
+the Host, not a metered zero, and **the next explicit question is not
+observable in this Host** — that criterion is verified at the existing trace
+seam (the fake ACP agent journal) by the automated test above, which proves
+what the *agent* received on the wire, not what a final model sees. No
+real-LLM observation was performed: live VS Code Stable/Insiders + Copilot
+remains unverified (ticket #463), and no token measurement was made (out of
+the revised scope). App-initiated `callServerTool` calls are not separately
+logged by the Host frontend; the self-fetch is proven by the rendered data
+despite the minimal opening result. The Playwright tool auto-writes snapshot
+artifacts into the main checkout's pre-existing git-ignored `.playwright-mcp/`
+directory; the main checkout's git state was not touched. macOS only; no
+Linux/Windows local run. No instrumentation was added anywhere.
 
 ## Next gate: Zed
 
