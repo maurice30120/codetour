@@ -78,9 +78,11 @@ The old browser reader and its static HTML export are removed in this branch. No
 
 - MCP Apps in VS Code are supported **inline**, not a permanent CodeTour dock.
 - Descriptions render as rich Markdown (headings, lists, links, code blocks,
-  images) through the shared ADR 0007 pipeline, sanitized server-side; Mermaid
-  fences still reach the bundle as the author's source (ticket #467 owns
-  diagram drawing).
+  images) through the shared ADR 0007 pipeline, sanitized server-side. Mermaid
+  fences are drawn by the shared description renderer as sanitized SVG data
+  URIs (ADR 0045 rasterized mode — the bundle has no Mermaid runtime of its
+  own), with zoom, pan and reset controls in the bundle (ticket #467); an
+  invalid fence shows the shared compact warning without blocking reading.
 - This spike does **not** control the editor or implement navigation to the line.
 - The CodeTour extension and Zed ACP port remain unchanged.
 - The harness can apply permissions and tool filters; `readOnlyHint` is

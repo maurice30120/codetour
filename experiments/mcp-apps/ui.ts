@@ -1,4 +1,5 @@
 import { App } from "@modelcontextprotocol/ext-apps";
+import { enhanceDiagrams } from "./diagramView";
 
 type StepLabel = { index: number; title: string };
 type TourLabel = { id: string; title: string; steps: StepLabel[] };
@@ -65,6 +66,10 @@ function render(value: Reading) {
   } else {
     description.textContent = value.step?.description ?? "";
   }
+  // Ticket #467: drawn Mermaid diagrams (sanitized SVG data URIs from the
+  // shared renderer) gain zoom, pan and reset controls. A no-op when the
+  // description carries no diagram.
+  enhanceDiagrams(description);
   error.textContent = "";
 }
 
