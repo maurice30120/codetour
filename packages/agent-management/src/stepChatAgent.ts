@@ -8,6 +8,7 @@ import type { AcpModelSelector, AcpModelValue } from "./acpModelOptions";
 import { messageOf } from "./messageOf";
 import {
   StepChatAgentUnavailableError,
+  StepChatAnswerIncompleteError,
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
   type StepChatContext,
@@ -290,6 +291,28 @@ export function createAcpStepChatResponder(
             );
           }
           throw error;
+        }
+        // The ACP stop reason classifies the turn (spec #457, ticket #465
+        // AC3): only `end_turn` produced a complete answer. Anything else —
+        // `refusal`, `max_tokens`, `max_turn_requests`, `cancelled` — left
+        // the answer incomplete, so it throws and the conversation engine's
+        // existing error path settles the exchange failed, releases the
+        // session and its child process, and keeps the exchange out of the
+        // history a later session replays. A `max_tokens` answer is
+        // truncated, therefore incomplete by construction: #465 excludes
+        // incomplete exchanges, so it settles failed like a refusal, with
+        // its partial text kept visible. The classification reads the stop
+        // reason only — never the streamed text — and the diagnostic travels
+        // in the error message, never hidden. A reader's own stop already
+        // marked the exchange interrupted above this layer, so a `cancelled`
+        // turn thrown here arrives as a late completion and is ignored,
+        // never painted as an answer.
+        if (outcome.stopReason !== "end_turn") {
+          throw new StepChatAnswerIncompleteError(
+            outcome.stopReason,
+            `The agent ended its answer without completing it (stop reason: ${outcome.stopReason}).` +
+              (outcome.message.length > 0 ? ` Last output: ${outcome.message}` : "")
+          );
         }
         return outcome.message;
       })();
