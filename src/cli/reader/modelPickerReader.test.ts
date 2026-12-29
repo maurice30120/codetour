@@ -64,6 +64,8 @@ class ScriptedModelResponder implements ConversationResponder {
   modelConfirmation: Promise<void> | undefined;
   /** A transport failure the test can return from the confirmation request. */
   modelFailure: Error | undefined;
+  /** A probe whose announced models can be published before its promise settles. */
+  settle: (() => Promise<void>) | undefined;
   /** The confirmed model each prompt actually observed, in order. */
   readonly promptedModels: string[] = [];
 
@@ -141,6 +143,41 @@ test("the reader opens the model picker on `m` with the models the agent announc
   assert.equal(picker.notice, undefined);
   assert.equal(picker.hint, " enter choose · esc cancel");
   await reader.close();
+});
+
+test("the picker uses the confirmed model when a probe publishes values before settling", async () => {
+  const responder = new ScriptedModelResponder();
+  const announced = responder.selector!;
+  responder.selector = undefined;
+  responder.agent = { agent: "Copilot", effective: false };
+  let release!: () => void;
+  const settling = new Promise<void>(resolve => { release = resolve; });
+  responder.settle = () => {
+    // The catalogue records the probe's configOptions before its caller's
+    // awaited probeUnverified() continuation runs. Publish that same state
+    // while holding the continuation back deterministically.
+    responder.selector = announced;
+    return settling;
+  };
+  const reader = harness(responder);
+  await reader.open();
+  try {
+    reader.pressKey({ key: "m" });
+    assert.deepEqual(
+      reader.getState().picker?.items.map(item => item.label),
+      ["Fast", "Balanced", "Smart"]
+    );
+    // Smart is the confirmed row, so one row up is Balanced. This key sequence
+    // must not depend on whether the probe's promise continuation has run.
+    reader.pressKey({ key: "ArrowUp" });
+    reader.pressKey({ key: "Enter" });
+    release();
+    await flushed();
+    assert.deepEqual(responder.requested, ["balanced"]);
+  } finally {
+    release();
+    await reader.close();
+  }
 });
 
 test("choosing a model applies it to the session and displays the confirmed Effective Model", async () => {
