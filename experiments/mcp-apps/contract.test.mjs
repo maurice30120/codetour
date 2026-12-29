@@ -37,7 +37,12 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Git in a fixture workspace (ticket #468 fixtures commit real snapshots). */
 function git(root, ...args) {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  // Fixture commits must work without the developer's global Git identity.
+  return execFileSync("git", [
+    "-c", "user.name=CodeTour tests",
+    "-c", "user.email=codetour-tests@example.invalid",
+    ...args
+  ], { cwd: root, encoding: "utf8" }).trim();
 }
 
 // A real 1x1 PNG, written into the fixture workspace like a Tour author's image

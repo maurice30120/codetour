@@ -103,7 +103,12 @@ async function waitUntil(condition: () => boolean, what: string): Promise<void> 
 
 /** One git command in a fixture workspace, as the #468 contract fixtures run them. */
 function git(root: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  // Fixture commits must work without the developer's global Git identity.
+  return execFileSync("git", [
+    "-c", "user.name=CodeTour tests",
+    "-c", "user.email=codetour-tests@example.invalid",
+    ...args
+  ], { cwd: root, encoding: "utf8" }).trim();
 }
 
 /**
