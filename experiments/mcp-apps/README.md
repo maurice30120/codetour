@@ -1189,3 +1189,63 @@ record does not claim a real-host restoration pass. Real VS Code Stable and
 Insiders/Copilot runs, live recursive-discovery behavior, Linux/Windows local
 runs and cross-platform CI remain separate gates. No push, PR, tracker mutation
 or real host-settings change was performed for this record.
+
+## Final-review correction record (F — automated, 2026-12-29)
+
+**Scope and base.** Code fix commit `391887c1716b578a870ef5794c7bc9aa8e6d52cb`
+was based on integration `204a604b0a85025fe1347852a0ae3514d4f61331`. The explicit
+merge of the current integration tip reported **Already up to date**. **F** below
+is automated JSDOM/official-client/real-server/fake-agent or scripted-terminal
+evidence only. No real VS Code, Copilot, Zed, or other real Host was driven for
+this record, and the earlier P evidence was not rerun.
+
+| Finding | Red evidence before the fix | Green evidence after the fix |
+|---|---|---|
+| Stale `codetour_open` skipped the selection boundary | The real server/fake-agent repro observed no `conversation.select` call and `oldAgentAlive=true`; the stale request was refused only after the old Step had been left bound. | Restore → `conversation.select` → `assertDisplayedRevision` → side effect is now shared by the affected handlers. The old PID exits, the editor journal stays absent, and the next real prompt contains B's description and anchored code. |
+| Later none-to-first selection reused revision 0 | After an initially empty revision-0 open, adding a Tour and restoring returned `restoredRevision=0`; the stale editor request succeeded with `editorLaunched=true`. | The later transition returns revision 1 and the stale request is refused without an editor launch. Initial open and a fresh session remain revision 0, with new-session isolation preserved. |
+| Review-target comparison was dropped by the View | The diff comment painted `src/a.ts:14` instead of `src/old-a.ts → src/a.ts:14 (Comparison aaaaaaa → bbbbbbb)`. | UI and agent demand use `src/core/reviewTarget.ts`. Code, no-file, diff, line-range and path-variant tests pass. Both UI Vite builds alias only the exact package import to the existing pure `comparisonIdentity.ts`; there is no second canonicalization owner. Root/experiment bundles contain no Node builtin markers, and an emitted-JavaScript runtime proof returned the expected comparison. |
+| ADR index and numbering notes were stale | The documentation assertion found the old 0052→0054 instruction, no occupied 0054–0056 statement, and no superseded/historical marker on 0044. | The assertion passes. The index and related notes record 0054–0056 as occupied with no pending renumbering; ADR 0044 is marked superseded/historical and its file still exists. No ADR was deleted or renumbered. |
+| PATH privacy needed an explicit accepted judgement | The display captured at the approval question contained no warning. | The ready VS Code proposal now warns before approval that machine-specific PATH/workspace data must not be committed and must stay local. Refusal writes nothing, and the separate regression proves the setup-shell PATH is still recorded. **CONSERVER + AVERTIR:** the approval-gated flow remains; it was not removed. |
+
+The repeated restore/select preambles were consolidated only where they enforce
+this correctness boundary. The other Standards smells have explicit fix or
+accept/defer rationales; no broad conversation, host-configuration, wire-type,
+or cache refactor was undertaken. The low-severity long-running loopback HTTP
+map-lifetime limit remains documented above because no safe eviction/disposal
+policy exists yet.
+
+### Final post-merge automated evidence (Node 24.18.0 / npm 12.0.1)
+
+- Original code repros rerun on the final tree: **10/10 pass** across stale-open
+  process/boundary cleanup, later none-to-first revision refusal, compiled-View
+  target spelling, shared formatter path semantics, agent-demand spelling, PATH
+  warning, and PATH retention. The ADR documentation assertion also passes.
+- Expanded focused run before the no-op merge: **157/157 pass, 0 fail**, with
+  `git diff --check` clean. This covered server/conversation/review/editor/UI,
+  host setup, both reading-session adapters, and diff/provenance/review Core.
+- Root `npm test` rerun after the merge: **exit 0**, including a fresh dist
+  build and test typecheck. Compiled suite **926 tests / 916 pass / 0 fail / 10
+  pre-existing skips**; workspace-identity **2/2**, description-renderer
+  **87/87**, tour-generation **82/82**, agent-management **110/110**, root
+  scripts **124/124**.
+- Experiment suites rerun after the merge: contract **34/34**, session **2/2**,
+  UI **7/7**, clean-install **1/1**. Experiment typecheck is clean.
+- `npm run check:fast` **20/20** and `npm run test:standalone` **13/13**, both
+  rerun after the merge. `dist/cli.js`, `dist/extension-node.js`, and
+  `dist/mcp-app.html` were rebuilt.
+
+### Real-host gates that remain open
+
+These automated results are **not real-host verification**. Still open: a
+separate VS Code Stable pass (not installed/not separately executed by user
+decision); new-fix painting and process observation in real Insiders/Copilot;
+live same-identity restoration when a Host actually re-presents `sessionId`;
+live agent picker/selection and old-process release; failed/incomplete answer
+visibility; diff-side and HTTPS opening; explicit question/return/conversation
+restoration; review creation/analysis; close/reopen/interruption/late responses;
+two-workspace isolation; live image/Mermaid/diff painting; GUI-launched PATH
+agent discovery; and real Copilot recursive launch-flag/marker inheritance.
+Linux/Windows local runs and cross-platform CI also remain separate gates. The
+basic-host Entrypoint reopen still starts a new isolated session because that
+Host does not replay the opaque identity; no same-identity real-host restoration
+is claimed here.
