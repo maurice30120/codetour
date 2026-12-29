@@ -7,26 +7,34 @@ the npm test and packaging scripts.
 
 The Test workflow runs for pull requests and for pushes to the default branch.
 Linux and Windows run the compiled, renderer, script, package and standalone
-suites as a matrix. The macOS suites share one job and run sequentially on
-`macos-15-intel`: the hosted arm64 macOS pool (`macos-latest`) often exceeds
-GitHub's 15-minute acquisition limit, which cancelled the job, while the Intel
-image runs the same Darwin code paths. These builds verify the VSIX but do not
-retain it as an Actions artifact.
+suites as a matrix. In the Test workflow, all Darwin suites and all MCP Apps
+macOS suites share the single `test-macos` job on `macos-15-intel` and run
+sequentially there. This reduces runner-acquisition contention after repeated
+cancellations: hosted runs 52501430934 and 52506588622 each cancelled both
+`macos-15-intel` jobs after 15 minutes with zero steps, and five of six macOS
+acquisitions cancelled across three runs. This change does not claim or
+guarantee that a hosted macOS runner will be available. The Intel image runs
+the same Darwin code paths. These builds verify the VSIX but do not retain it
+as an Actions artifact.
 
-The compiled test job also runs the agent-management package tests on each OS.
+The compiled suites also run the agent-management package tests on each OS.
 
 The `mcp-apps` job validates the experimental MCP Apps reader
 (`experiments/mcp-apps/`, a development harness around the production server
-in `src/cli/mcpApp/` since ticket #471) on Linux, Windows and macOS
-(`macos-15-intel`, same runner-acquisition constraint as above). After the root
-and description-renderer installs it runs two suites: `test:clean-install`
-deletes every build artifact and proves the experiment's `npm run build`
-recompiles the transitive workspace packages (`codetour-description-renderer`,
-`codetour-agent-management`) before the server boots, and `test:contract`
-drives the server with the official MCP v2 client over loopback HTTP (tool
-discovery, resource read, Tour Step navigation, refused selections leaving the
-current selection intact). These protocol suites do not substitute for the
-manual upstream basic-host and VS Code host checks recorded in issue #457.
+in `src/cli/mcpApp/` since ticket #471) on Linux and Windows. On macOS, the
+same two suites run in `test-macos` after every existing root Darwin suite;
+the experiment dependencies are installed there with
+`npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund`.
+For both paths, `test:clean-install` deletes build artifacts and proves the
+experiment's `npm run build` recompiles the transitive workspace packages
+(`codetour-description-renderer`, `codetour-agent-management`) before the
+server boots, and `test:contract` drives the server with the official MCP v2
+client over loopback HTTP (tool discovery, resource read, Tour Step navigation,
+refused selections leaving the current selection intact). On macOS the
+clean-install suite is deliberately after the root packaging and standalone
+suites because it deletes artifacts; the contract suite follows it. These
+protocol suites do not substitute for the manual upstream basic-host and VS
+Code host checks recorded in issue #457.
 
 Since ticket #471 the root build also produces the single-file MCP App UI
 (`npm run build:mcp-app-ui` → `dist/mcp-app.html`), and the standalone suite
