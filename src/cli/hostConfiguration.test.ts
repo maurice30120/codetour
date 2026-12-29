@@ -3,6 +3,7 @@ import * as assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "os";
 import * as path from "path";
 import { Readable, Writable } from "node:stream";
@@ -677,7 +678,7 @@ test("the written MCP registration launches from the host configuration", { time
       }
     });
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -840,7 +841,7 @@ test("the written Zed ACP registration launches from the host configuration", { 
       }
     }));
   } finally {
-    rmSync(workspace, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

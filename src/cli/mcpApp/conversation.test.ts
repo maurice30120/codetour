@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -363,8 +364,8 @@ async function reading(
         () => !journals.some(journal => launches(journal).some(pid => processAlive(pid))),
         "ending the reading left its agent process behind"
       );
-      rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
-      rmSync(agentHome, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 }
@@ -1089,8 +1090,8 @@ test("two workspaces with identical Tour ids keep their conversations apart", { 
       () => ![logA, logB].some(log => launches(log).some(pid => processAlive(pid))),
       "ending the readings left an agent process behind"
     );
-    rmSync(rootA, { recursive: true, force: true });
-    rmSync(rootB, { recursive: true, force: true });
+    await rm(rootA, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(rootB, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -1165,7 +1166,7 @@ test("the agent picker is app-only, demands an explicit reading session, and ope
     assert.equal(shape.agents?.unavailable, false);
   } finally {
     await session.cleanup();
-    rmSync(journals, { recursive: true, force: true });
+    await rm(journals, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -1268,7 +1269,7 @@ test("choosing another agent releases the old process, and the next question ope
     assert.equal(sessionIdsB[0], sessionIdsB[1], "the same technical session answers both");
   } finally {
     await session.cleanup();
-    rmSync(journals, { recursive: true, force: true });
+    await rm(journals, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

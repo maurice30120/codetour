@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentProfile } from "codetour-agent-management";
@@ -202,8 +203,8 @@ async function reading(options: {
         () => !launches(log).some(pid => processAlive(pid)),
         "ending the reading left its agent process behind"
       );
-      rmSync(root, { recursive: true, force: true });
-      rmSync(agentHome, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 }
@@ -250,8 +251,8 @@ test("a question is grounded in the Step the reader is on, and its answer reache
     host.connection.close();
     await conversation.dispose();
     await waitUntil(() => !launches(log).some(pid => processAlive(pid)), "ending the reading left its agent process behind");
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -569,8 +570,8 @@ test("two Host Sessions on one workspace keep their exchanges to themselves", { 
       () => !launches(log).some(pid => processAlive(pid)),
       "ending the reading left an agent process behind"
     );
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -909,8 +910,8 @@ test("a change in one Host Session leaves the other Host Session's reading alone
       () => !launches(log).some(pid => processAlive(pid)),
       "ending the reading left an agent process behind"
     );
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

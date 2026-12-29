@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
@@ -56,13 +57,47 @@ function fakeAgentProfile(
   };
 }
 
-function createWorkspace(): { workspace: string; cleanup: () => void } {
+function createWorkspace(): { workspace: string; cleanup: () => Promise<void> } {
   const workspace = mkdtempSync(path.join(tmpdir(), "codetour-probe-"));
   return {
     workspace,
-    cleanup: () => rmSync(workspace, { recursive: true, force: true })
+    cleanup: async () => {
+      await rm(workspace, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100
+      });
+    }
   };
 }
+
+test("workspace cleanup propagates persistent removal failures", async () => {
+  const { workspace, cleanup } = createWorkspace();
+  const fsPromises = require("node:fs/promises") as {
+    rm: typeof import("node:fs/promises").rm;
+  };
+  const originalRm = fsPromises.rm;
+  const failure = Object.assign(new Error("persistent EPERM"), { code: "EPERM" });
+  let observed: { path: string; options: unknown } | undefined;
+  try {
+    fsPromises.rm = async (target, options) => {
+      observed = { path: target.toString(), options };
+      throw failure;
+    };
+    await assert.rejects(async () => cleanup(), error => error === failure);
+    assert.equal(observed?.path, workspace);
+    assert.deepEqual(observed?.options, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100
+    });
+  } finally {
+    fsPromises.rm = originalRm;
+    await originalRm(workspace, { recursive: true, force: true });
+  }
+});
 
 test("an agent that answers the handshake is available with its configuration options", async () => {
   const { workspace, cleanup } = createWorkspace();
@@ -82,7 +117,7 @@ test("an agent that answers the handshake is available with its configuration op
     // that may never ask anything.
     assert.equal(isRunning(records[0].pid!), false);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -109,7 +144,7 @@ test("an absent executable is not installed and is never started", async () => {
     );
     assert.deepEqual(outcome.availability, { state: "not-installed" });
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -131,7 +166,7 @@ test("an ACP authentication error code is read as authentication required", asyn
       { id: "copilot-login", name: "Copilot login", description: null }
     ]);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -185,7 +220,7 @@ test("the probe announces the terminal authentication capability and keeps the m
       }
     ]);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -212,7 +247,7 @@ test("a terminal authentication method is offered only to a client that announce
       await agent.dispose().catch(() => undefined);
     }
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -240,7 +275,7 @@ test("the agent-handled authenticate method connects the agent, and the next pro
       false
     );
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -255,7 +290,7 @@ test("an agent that only says authentication in words is a connection error", as
     // The message text of a foreign error code is never interpreted.
     assert.equal(outcome.availability.state, "connection-error");
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -273,7 +308,7 @@ test("an agent that exceeds the probe deadline is a connection error, not a verd
       reason: "The agent did not answer the probe within 150 ms."
     });
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -286,6 +321,6 @@ test("a profile with no launcher on this platform reports a connection error", a
     );
     assert.equal(outcome.availability.state, "connection-error");
   } finally {
-    cleanup();
+    await cleanup();
   }
 });

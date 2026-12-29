@@ -2,6 +2,7 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { rm } = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -130,8 +131,10 @@ before(() => {
   };
 });
 
-after(() => {
-  if (shared) fs.rmSync(shared.tmp, { recursive: true, force: true });
+after(async () => {
+  if (shared) {
+    await rm(shared.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
 test("packaged CLI reads a Tour without a globally available Node executable", () => {

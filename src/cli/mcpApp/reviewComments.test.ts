@@ -2,6 +2,7 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -326,8 +327,8 @@ async function reading(
         () => !launches(log).some(pid => processAlive(pid)),
         "ending the reading left its agent process behind"
       );
-      rmSync(root, { recursive: true, force: true });
-      rmSync(agentHome, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 }
@@ -711,8 +712,8 @@ test("two workspaces with identical Tour ids keep their review comments apart", 
     } else {
       process.env.CODETOUR_WORKSPACE = previousWorkspace;
     }
-    rmSync(rootA, { recursive: true, force: true });
-    rmSync(rootB, { recursive: true, force: true });
+    await rm(rootA, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(rootB, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
