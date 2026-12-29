@@ -14,6 +14,15 @@ import { viteSingleFile } from "vite-plugin-singlefile";
  */
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
+  resolve: {
+    alias: [{
+      // The package index also exports Node agent/process modules. The View
+      // needs only comparison identity, so use its existing pure source module
+      // directly: one owner for path semantics, no server stack in the bundle.
+      find: /^codetour-agent-management$/,
+      replacement: fileURLToPath(new URL("../../../packages/agent-management/src/comparisonIdentity.ts", import.meta.url))
+    }]
+  },
   plugins: [viteSingleFile()],
   build: {
     // dist/ also holds the webpack bundles: never empty it.

@@ -262,6 +262,33 @@ test("the VS Code registration records the setup shell's PATH for agent discover
   }
 });
 
+test("the VS Code display warns before approval that its machine-specific entry must not be committed", async () => {
+  const workspace = fixtureWorkspace("codetour-host-path-warning-");
+  const setupPath = ["/usr/bin", "/bin", "/fixture/agent-bin"].join(path.delimiter);
+  try {
+    await withCliEntry(() => withPath(setupPath, async () => {
+      const terminal = session("n");
+      let displayAtApproval = "";
+      terminal.ask = async (prompt: string) => {
+        terminal.asked.push(prompt);
+        displayAtApproval = terminal.printed.join("\n");
+        return "n";
+      };
+      const report = await runHostSetup("vscode", terminal, workspace);
+      assert.equal(report.refused, true);
+      assert.equal(terminal.asked.length, 1);
+      assert.match(displayAtApproval, /WARNING/);
+      assert.match(displayAtApproval, /machine-specific PATH/);
+      assert.match(displayAtApproval, /workspace data/);
+      assert.match(displayAtApproval, /must not be committed/);
+      assert.match(displayAtApproval, /\.mcp\.json/);
+      assert.equal(existsSync(path.join(workspace, ".mcp.json")), false, "a refusal still writes nothing");
+    }));
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("an approval adds only the managed entry to an existing configuration", async () => {
   const workspace = fixtureWorkspace("codetour-host-existing-");
   const file = path.join(workspace, ".mcp.json");

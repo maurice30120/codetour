@@ -931,12 +931,14 @@ Agent Controller with the deterministic fake ACP agent, the compiled suites).
 detailed below). **P** = cumulative project evidence from the parent's real
 VS Code Insiders + Copilot Chat session on this same bundle through merge
 `5ed664c` — **not re-run by this ticket** and cited here so the matrix
-reflects the project's total evidence, not only this ticket's. **—** = not
-run by anyone.
+reflects the project's total evidence, not only this ticket's. **F** = automated
+final-review regression evidence on `fix/457-final-review` (2026-12-29), kept
+separate from this ticket's original A run and never represented as a real-host
+pass. **—** = not run by anyone.
 
 ### Parity matrix (ticket #470 AC1)
 
-| Capability — expected behavior of the removed reader | basic-host (Streamable HTTP) | VS Code Stable (stdio) | VS Code Insiders (stdio) |
+| Capability / contract — removed-reader parity and final-review regressions | basic-host (Streamable HTTP) | VS Code Stable (stdio) | VS Code Insiders (stdio) |
 |---|---|---|---|
 | **Navigation** — Previous/Next/direct selection, position N/M, Tour and Step switch, model-free | **A+M** — contract navigation test; live: Next 1/4→2/4, Previous, Tour switch, selectors, position updates; no agent journal until the first question | **—** not separately executed this pass (user decision, stated inline below: real Insiders stands in for the Stable target; no distinct Stable pass claimed) | **A+P** — stdio contract navigation test (this ticket); live inline Next/Previous worked in the real Copilot view (parent, **P**) |
 | **Restoration** — close/reopen restores the still-valid selection of the same session; an opening without identity starts isolated (#464) | **A+M** — contract: reopen with the session identity restores the selection, a refused step leaves it intact; live: close sent the teardown and released both agent processes; thread-Entrypoint reopen called `show_codetour` with `{}` and started a **new isolated session** (basic-host does not replay the opaque sessionId — host limit, #464 design, not a regression) | **—** (same decision as above) | **A** — stdio contract restores the selection on reopen (this ticket); live close/reopen in Copilot remains open (**P** gap) |
@@ -948,6 +950,8 @@ run by anyone.
 | **Editor opening** — open the target or diff side through the declared per-surface adapter when available, else state the limit (ADR 0056) | **A** — contract: Host file URL with the limit stated for non-openable targets; adapter path pinned by the automated fake-CLI contracts; live click not exercised (**M** gap) | **—** | **A+P** — stdio adapter contract (this ticket); real-host verified by the parent (**P**): `code-insiders --goto …/src/second.ts:2` exited 0 showing Ln 2 Col 1, and the user confirmed Next → Open in editor through merge `5ed664c` with the declared adapter |
 | **Conversations** — first message carries the Step Context (description, code/diff, provenance, completed history) with the question last; follow-ups send only the question; return finds the Step's exchanges; stop/error/late responses excluded; one technical session per reader; two workspaces isolated | **A+M** — wire tests (real Agent Controller + fake ACP agent) and the spawned-server E2E; live: question and answer painted; the journal shows the Step Context **identical to the displayed version** (same provenance, same code window) then the question last, `mcpServers: []` (the reader server is not relayed), the later analysis demand alone on the same session, and both agent processes released on close | **—** | **A+P** — the same wire suites run against the production server, transport-independent (this ticket); the real inline render showed the Conversation section with Ask/Stop painted (parent, **P**); a live Copilot question, return and conversation restoration remain open (**P** gap) |
 | **Review** — comments retained per workspace and Step across reopen; reading/writing starts no agent; only the explicit analysis sends the selected comments with the Step Context; failed/interrupted analyses preserve them | **A+M** — Core retention tests, wire tests and the spawned-server E2E; live: annotate started no agent (journal unchanged), the comment listed with its target `src/first.ts:1`, the analysis painted in the Step's conversation with a demand-only prompt, and the comment still listed in a **new** session after close (retention survives; the new session's conversation is correctly empty) | **—** | **A+P** — the same suites (this ticket); the real inline render showed the Review section with Annotate/Analyze selected painted (parent, **P**); live comment creation and explicit analysis in Copilot remain open (**P** gap) |
+| **Selection and stale-action correctness (F)** — a later none-to-first selection bumps revision; a stale editor refusal releases the old Step and launches nothing; code/diff review targets keep their comparison | **F** — real manager/server/fake-agent regressions: empty revision 0 becomes revision 1 on later Tour restore; stale request refused; old PID exits, no editor journal appears, and the next real prompt binds B | **—** | **F** — the same transport-independent production suites pass; live Host refusal painting and process observation remain open |
+| **Host-registration PATH privacy (F)** — setup-shell PATH stays approval-gated; the machine-specific PATH/workspace entry must not be committed | **F** — scripted terminal captures the warning before approval; refusal writes nothing; the separate PATH-recording test passes | **—** not separately executed | **F** — the same setup automation passes; no real Host settings were written and GUI-launched PATH discovery remains open |
 
 **Opening-mode caveat for the VS Code columns.** Entrypoints are absent from
 the installed Insiders build, so the parent's live Insiders session opened
@@ -1068,17 +1072,15 @@ Claude Code not-installed.
   comment creation and explicit analysis; close/reopen, interruption and late
   responses; session and two-workspace isolation; live painting of images,
   Mermaid and diffs in Copilot.
-- **Tracked separately, live gates not claimed complete here**: the trusted
-  agent-catalogue PATH recording fix (a GUI-launched Host spawns the server
-  with the minimal launchd PATH on which no agent CLI lives, so every profile
-  would report not-installed) **merged into the integration branch at
-  `4c5aa89`, after this ticket's base `5ed664c`** — the registration now
-  records the approving shell's PATH (see [VSCODE.md](VSCODE.md)); its live
-  gate in a GUI-launched host remains open and is not claimed here. The
-  recursive Copilot-side `.mcp.json` discovery (observed once spawning a
-  child `codetourApp` outside the ACP relay guard) remains on a separate
-  active branch and must be fixed or explicitly documented before isolation
-  is called complete.
+- **PATH and recursive-discovery live gates remain open.** The registration
+  retains the approving shell's PATH as an explicit accepted POC judgement;
+  the ready setup display now warns before approval that its machine-specific
+  PATH/workspace entry must not be committed (see [VSCODE.md](VSCODE.md)).
+  This is not a removed data flow, and GUI-launched PATH discovery is not
+  claimed live-verified. Recursive-discovery defenses (the Copilot launch flag
+  and agent-child marker/server refusal) are integrated and automatically
+  tested, but real Copilot-side flag honoring and marker inheritance remain
+  manual gates; isolation is not called live-complete.
 - **basic-host limits observed live (M)**: the host does not replay the opaque
   sessionId in the Entrypoint tool input, so an Entrypoint reopen starts a new
   isolated session (same-identity restoration is pinned at the protocol seam,
@@ -1087,6 +1089,12 @@ Claude Code not-installed.
   isolation, the agent picker and Open-in-editor clicks were not exercised
   live by this ticket (pinned at the wire seam, **A**).
 - **Linux/Windows**: not run locally (CI matrix).
+- **Long-running loopback HTTP resource limit (low):** Reading Session,
+  frozen-ref and conversation-reader maps have no automatic eviction and can
+  grow until explicit close/dispose. No arbitrary TTL/LRU was added because
+  same-identity restoration and asynchronous ACP process disposal need an
+  explicit idle/eviction policy; this is a documented lifetime limit, not a
+  claim of bounded memory.
 - **Verification-environment hazard (not a product regression)**: a fresh
   `npm install` inside `packages/agent-management` (which has no lockfile)
   pulls `@agentclientprotocol/sdk@1.9.0` while the root lockfile pins `1.8.0`;

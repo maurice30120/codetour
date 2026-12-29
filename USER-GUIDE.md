@@ -516,7 +516,14 @@ The VS Code proposal also displays the trusted `CODETOUR_EDITOR_ADAPTER`
 declaration (`vscode-cli`, `code`, `["--goto"]` by default) and records the
 approving shell's `PATH` in the entry's `env`, so the reader's agent picker
 discovers and spawns the installed agent CLIs even when VS Code was launched
-from the Dock or Spotlight with the minimal GUI PATH. Run
+from the Dock or Spotlight with the minimal GUI PATH.
+
+**Privacy warning — do not commit the generated entry.** Its `env` contains
+machine-specific `PATH` and absolute workspace data, so the workspace
+`.mcp.json` entry **must not be committed to source control**; keep it local to
+this machine. `host setup` displays this warning before asking for approval.
+Retaining the approval-gated setup-shell PATH is an explicit accepted POC
+judgement, not a removed data flow. Run
 `CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode` — or set that
 variable to an absolute CLI path — to record Insiders explicitly. Older entries
 without the declaration are conflicts and remain untouched; Zed is unchanged.

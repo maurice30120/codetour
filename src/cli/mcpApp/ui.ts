@@ -1,5 +1,6 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { enhanceDiagrams } from "./diagramView";
+import { spellReviewTarget } from "../../core/reviewTarget";
 import {
   hostCanOpenLinks,
   limitText,
@@ -69,6 +70,12 @@ type ReviewComment = {
     file?: string;
     line?: number;
     endLine?: number;
+    comparison?: {
+      baseFile: string;
+      baseRef: string;
+      file: string;
+      ref: string;
+    };
   };
 };
 /** One Agent Profile as the picker's tool result carries it (spec #457 follow-up). */
@@ -693,16 +700,6 @@ async function chooseAgent() {
   }
 }
 
-/** The target of a review comment, spelled as the reading displays it. */
-function spellReviewTarget(comment: ReviewComment): string {
-  let spelled = comment.target.file ?? "this step";
-  if (comment.target.line !== undefined) {
-    spelled += ":" + comment.target.line;
-    if (comment.target.endLine !== undefined) spelled += "-" + comment.target.endLine;
-  }
-  return spelled;
-}
-
 /**
  * Paints the displayed Step's review comments (ticket #469). Bodies render as
  * text, never interpolated HTML. New comments start checked; refreshing the
@@ -726,7 +723,7 @@ function renderReview(comments: ReviewComment[], hasStep: boolean) {
     body.textContent = comment.body;
     const target = document.createElement("span");
     target.className = "review-target";
-    target.textContent = spellReviewTarget(comment);
+    target.textContent = spellReviewTarget(comment.target);
     row.append(checkbox, body, target);
     return row;
   }));

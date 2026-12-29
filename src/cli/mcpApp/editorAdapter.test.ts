@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { workspace } from "../../test/acpHost";
+import { ReadingSessionManager } from "../readingSession";
 import { createCodeTourAppServer } from "./server";
 
 /**
@@ -52,7 +53,8 @@ interface ServerContext {
 async function withServer(
   root: string,
   adapter: unknown,
-  run: (context: ServerContext) => Promise<void>
+  run: (context: ServerContext) => Promise<void>,
+  readingSessions?: ReadingSessionManager
 ): Promise<void> {
   const previousWorkspace = process.env.CODETOUR_WORKSPACE;
   const previousAdapter = process.env.CODETOUR_EDITOR_ADAPTER;
@@ -60,7 +62,8 @@ async function withServer(
   if (adapter === undefined) delete process.env.CODETOUR_EDITOR_ADAPTER;
   else process.env.CODETOUR_EDITOR_ADAPTER = typeof adapter === "string" ? adapter : JSON.stringify(adapter);
   const server = createCodeTourAppServer({
-    loadReaderHtml: async () => "<!doctype html><title>CodeTour MCP App</title>"
+    loadReaderHtml: async () => "<!doctype html><title>CodeTour MCP App</title>",
+    ...(readingSessions ? { readingSessions } : {})
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "editor-adapter-test", version: "0.1.0" });
@@ -374,6 +377,89 @@ test("a stale reading revision cannot open the newly selected Step", async () =>
       assert.match(JSON.stringify(result), /reading moved/);
       assert.equal(existsSync(log), false, "the stale click launched no editor");
     });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a later first Tour cannot reuse the empty session's revision for a stale response", async () => {
+  const root = workspace({});
+  const manager = new ReadingSessionManager();
+  const log = path.join(root, "editor.jsonl");
+  const fakeCli = path.join(root, "fake-editor.cjs");
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(path.join(root, "src", "first.ts"), "const first = 1;\nconst second = 2;\n");
+  writeFileSync(path.join(root, "src", "second.ts"), "const first = 1;\nconst second = 2;\n");
+  writeFileSync(fakeCli,
+    "const fs = require('node:fs');\n" +
+    `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv) + '\\n');\n`
+  );
+  try {
+    await withServer(root, {
+      type: "vscode-cli",
+      command: process.execPath,
+      args: [fakeCli, "--goto"]
+    }, async ({ client }) => {
+      const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+      const sessionId = (opened.structuredContent as { sessionId?: string } | undefined)?.sessionId;
+      assert.ok(sessionId);
+      const emptyResult = await client.callTool({
+        name: "codetour_reading",
+        arguments: { sessionId }
+      });
+      const empty = emptyResult.structuredContent as {
+        sessionId: string;
+        revision: number;
+        selectedTourId: string | null;
+        step: unknown;
+      };
+      assert.equal(empty.revision, 0, "the initial empty opening keeps revision zero");
+      assert.equal(empty.selectedTourId, null);
+      assert.equal(empty.step, null);
+
+      // Tours appear after the empty reading was displayed. Restoring the same
+      // identity must make none -> first Tour/Step a new selection revision.
+      writeFileSync(path.join(root, ".tours", "fixture.tour"), JSON.stringify(TOUR));
+      const restoredResult = await client.callTool({
+        name: "codetour_reading",
+        arguments: { sessionId }
+      });
+      const restored = restoredResult.structuredContent as ReadingShape;
+      assert.ok(restored.selectedTourId, "the restore discovers the new first Tour");
+
+      // This is the old revision-0 response arriving after the restore. On the
+      // defective manager it is indistinguishable from the new reading and
+      // actually launches the editor on the newly appeared Step.
+      const stale = await client.callTool({
+        name: "codetour_open",
+        arguments: { sessionId, revision: empty.revision, target: "target" }
+      });
+      assert.equal(
+        stale.isError,
+        true,
+        `stale equal-revision response was accepted; restoredRevision=${restored.revision}; editorLaunched=${existsSync(log)}; result=${JSON.stringify(stale)}`
+      );
+      assert.equal(existsSync(log), false, "the stale response launched no editor");
+      assert.equal(
+        restored.revision,
+        empty.revision + 1,
+        "the later none-to-first transition bumps the revision so stale guards can distinguish it"
+      );
+
+      // A separate opening still starts at the initial revision zero and does
+      // not inherit the restored session's selection or revision.
+      const freshOpened = await client.callTool({ name: "show_codetour", arguments: {} });
+      const freshId = (freshOpened.structuredContent as { sessionId?: string } | undefined)?.sessionId;
+      assert.ok(freshId);
+      assert.notEqual(freshId, sessionId);
+      const freshResult = await client.callTool({
+        name: "codetour_reading",
+        arguments: { sessionId: freshId }
+      });
+      const fresh = freshResult.structuredContent as ReadingShape;
+      assert.equal(fresh.revision, 0, "a new session keeps the initial-open revision baseline");
+      assert.equal(fresh.selectedTourId, restored.selectedTourId, "the new session starts on the first Tour");
+    }, manager);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -356,6 +356,20 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
   // fallback does NOT validate model-free opening.
   const modelOpening = process.env.CODETOUR_EXPERIMENTAL_MODEL_OPENING === "1";
 
+  /**
+   * Restore an explicit reading identity and observe its selection boundary
+   * before any revision guard or side effect. Keeping this order in one helper
+   * prevents a stale refusal from skipping release of the Step left behind.
+   */
+  const restoreAndSelectSession = async (sessionId: string | undefined): Promise<ReadingSession> => {
+    if (sessionId === undefined) {
+      throw new Error(EXPLICIT_SESSION_REQUIRED);
+    }
+    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
+    conversation.select(session);
+    return session;
+  };
+
   registerAppTool(server, "show_codetour", {
     title: "Show CodeTour",
     description: "Open the guided CodeTour reader for this workspace.",
@@ -413,17 +427,10 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     annotations: { readOnlyHint: true },
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId }) => {
-    if (sessionId === undefined) {
-      // With reading sessions open the association is ambiguous: the server
-      // asks for it explicitly rather than guessing which reader this call
-      // belongs to (ticket #464).
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Bind the engine to the Step the reading displays (ticket #465): a
     // selection another adapter moved releases the Step left behind, and a
     // reader that never asked anything starts nothing.
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     return answer(await renderReading(session, conversation, editorAdapter !== undefined));
   });
 
@@ -470,11 +477,10 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
       }).strict(),
       _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
     }, async ({ sessionId, revision, target }) => {
-      const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
-      if (session.revision !== revision) {
-        throw new Error("The reading moved before the editor request; fetch the current reading and try again.");
-      }
-      conversation.select(session);
+      // The shared restore/select boundary precedes this guard, exactly as it
+      // does for Ask/Stop/Review, so a stale refusal releases the old Step.
+      const session = await restoreAndSelectSession(sessionId);
+      assertDisplayedRevision(session, revision);
       const selected = session.selection;
       const step = selected?.tour.steps[selected.stepIndex];
       if (!selected || !step) {
@@ -522,15 +528,11 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId, revision, question }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Observe a selection applied through another adapter before validating or
     // asking. In particular, losing every Tour releases the old Step even when
     // this question is refused because no Step remains selected. The boundary
     // cleanup also precedes a stale-revision refusal.
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     assertDisplayedRevision(session, revision);
     const selection = session.selection;
     if (!selection || !selection.tour.steps[selection.stepIndex]) {
@@ -565,15 +567,11 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId, revision }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Restore can apply a selection another adapter made through the shared
     // manager. Observe that boundary before stopping the newly selected Step,
     // so the Step left behind cannot keep its technical session alive. A stop
     // captured on an older display is then refused before it can stop B.
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     assertDisplayedRevision(session, revision);
     const view = conversation.stop(session);
     return {
@@ -600,20 +598,16 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     inputSchema: z.object({ sessionId: z.string().optional() }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Observe a selection applied through another adapter before releasing the
     // reader. No reader exists yet: this starts no probe, agent or process.
-    conversation.select(session);
-    await conversation.close(sessionId);
+    const session = await restoreAndSelectSession(sessionId);
+    await conversation.close(session.id);
     return {
       content: [{
         type: "text" as const,
         text: "CodeTour view conversation agents were released. The reading session and its selection were retained."
       }],
-      structuredContent: { sessionId, released: true }
+      structuredContent: { sessionId: session.id, released: true }
     };
   });
 
@@ -658,13 +652,9 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     inputSchema: z.object({ sessionId: z.string().optional(), name: z.string().optional() }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId, name }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Observe a selection applied through another adapter before acting, like
     // every app-only tool.
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     const choice = await conversation.agent(session, name);
     const state = choice.state;
     // The text fallback says exactly what happened: a refused choice is never
@@ -713,13 +703,9 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     annotations: { readOnlyHint: true },
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
     // Observe a selection applied through another adapter before listing, so
     // the Step left behind cannot keep its technical session alive.
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     const comments = review.list(session);
     return {
       content: [{
@@ -746,11 +732,7 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId, revision, body, line, endLine }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     assertDisplayedRevision(session, revision);
     // The comment attaches to the target the reading displays — the Step's
     // file, the reader's line or the resolved Tour Anchor line, and the
@@ -778,11 +760,7 @@ export function createCodeTourAppServer(options: CodeTourAppServerOptions) {
     }),
     _meta: { ui: { resourceUri: READER_RESOURCE_URI, visibility: ["app"] } }
   }, async ({ sessionId, revision, commentIds, question }) => {
-    if (sessionId === undefined) {
-      throw new Error(EXPLICIT_SESSION_REQUIRED);
-    }
-    const session = await sessions.restore({ workspace: workspaceRoot(), sessionId });
-    conversation.select(session);
+    const session = await restoreAndSelectSession(sessionId);
     assertDisplayedRevision(session, revision);
     // The displayed revision this analysis was captured at travels back with
     // the result, as it does for a question (ADR 0049).
