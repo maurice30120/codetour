@@ -134,6 +134,8 @@ class TerminalReader implements TourReader {
    * the reader asked for it or the agent reported its own change (ADR 0036).
    */
   private modelWarning: { message: string; confirmed: string | undefined } | undefined;
+  /** The latest model request; a question waits for its confirmation. */
+  private modelSelection: Promise<void> | undefined;
 
   private layout: TerminalLayout;
   private terminalRows: number;
@@ -425,7 +427,15 @@ class TerminalReader implements TourReader {
     if (this.finished) return;
     const text = question.trim();
     if (!text) return;
-    await this.conversation.ask(this.current, text);
+    const step = this.current;
+    if (this.modelSelection) {
+      await this.modelSelection;
+      // Confirmation yields to navigation: a question for a Step that is no
+      // longer current and displayed is stale, never a prompt for the old Step.
+      if (this.finished || this.current !== step || this.displayedStep !== step) return;
+    }
+    if (this.finished) return;
+    await this.conversation.ask(step, text);
     // The store reports every streaming update through its own callback;
     // the settled exchange (completed, failed or interrupted) is painted
     // here, exactly as the pre-#104 reader's settle path did.
@@ -874,7 +884,7 @@ class TerminalReader implements TourReader {
     if (!this.conversation.canSelectModel) return;
     this.modelWarning = undefined;
     this.notify();
-    void Promise.resolve(this.conversation.selectModel(value.value)).then(
+    this.modelSelection = Promise.resolve(this.conversation.selectModel(value.value)).then(
       () => {
         const confirmed = this.conversation.announcedModel;
         if (confirmed && confirmed.value !== value.value) {

@@ -47,9 +47,49 @@ async function unusedPort() {
   return port;
 }
 
-async function connectEventually(url, logs) {
+const listeningPattern = /CodeTour MCP Apps listening at (http:\/\/127\.0\.0\.1:\d+\/mcp)/;
+
+/** Wait for the server's own bind callback, not a fixed boot-time guess. */
+async function waitForListening(child, logs) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stderr.off("data", onData);
+      child.off("exit", onExit);
+      callback(value);
+    };
+    const onData = () => {
+      const match = logs().match(listeningPattern);
+      if (match) finish(resolve, match[1]);
+    };
+    const onExit = (code, signal) => finish(reject, new Error(
+      `MCP HTTP server exited before ready (${code ?? signal})\n${logs()}`
+    ));
+    const timer = setTimeout(() => finish(reject, new Error(
+      `MCP HTTP server did not report listening within 60000ms\n${logs()}`
+    )), 60_000);
+    child.stderr.on("data", onData);
+    child.once("exit", onExit);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onExit(child.exitCode, child.signalCode);
+    } else {
+      onData();
+    }
+  });
+}
+
+/** After the bind is announced, allow only a small handshake retry budget. */
+async function connectEventually(url, logs, child) {
   let latest;
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        `MCP HTTP server exited before ready (${child.exitCode ?? child.signalCode})\n${logs()}`
+      );
+    }
     const client = new Client({ name: "CodeTour clean-install smoke", version: "0.1.0" });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(url)));
@@ -60,7 +100,9 @@ async function connectEventually(url, logs) {
       await sleep(100);
     }
   }
-  throw new Error("Cannot connect MCP HTTP server: " + String(latest) + "\n" + logs());
+  throw new Error(
+    "Cannot connect MCP HTTP server: " + String(latest?.cause ?? latest) + "\n" + logs()
+  );
 }
 
 test("clean install: the build compiles transitive workspace packages before the server starts",
@@ -87,6 +129,7 @@ test("clean install: the build compiles transitive workspace packages before the
     // The server boots from those artifacts alone and answers the official client.
     const port = await unusedPort();
     let child;
+    let closed;
     let client;
     let stderr = "";
     try {
@@ -95,9 +138,11 @@ test("clean install: the build compiles transitive workspace packages before the
         env: { ...process.env, PORT: String(port), CODETOUR_WORKSPACE: repoRoot },
         stdio: ["ignore", "ignore", "pipe"]
       });
+      closed = new Promise(resolve => child.once("close", resolve));
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", chunk => { stderr += chunk; });
-      client = await connectEventually("http://127.0.0.1:" + port + "/mcp", () => stderr);
+      const url = await waitForListening(child, () => stderr);
+      client = await connectEventually(url, () => stderr, child);
 
       const tools = (await client.listTools()).tools;
       assert.deepEqual(
@@ -117,6 +162,9 @@ test("clean install: the build compiles transitive workspace packages before the
       assert.match(resource.contents[0]?.text ?? "", /CodeTour MCP App/);
     } finally {
       await client?.close().catch(() => {});
-      child?.kill();
+      if (child) {
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await closed;
+      }
     }
   });

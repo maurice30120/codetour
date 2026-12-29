@@ -146,8 +146,42 @@ test("the terminal and VS Code pick the same Agent Profile from one catalogue", 
     assert.equal(promptCount(vibeLog), 2, "one question per reading surface");
   } finally {
     await reader.close();
-    closeStepChatAgents();
+    await closeStepChatAgents();
     setStepChatAgentController(undefined);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  }
+});
+
+test("closing the panel returns the disposal a caller must await", async () => {
+  let finishDispose: () => void = () => {};
+  const disposal = new Promise<void>(resolve => { finishDispose = resolve; });
+  let disposeCalls = 0;
+  const fake = {
+    openSession: () => ({}),
+    onStateChanged: () => () => {},
+    open: async () => {},
+    dispose: () => {
+      disposeCalls++;
+      return disposal;
+    }
+  };
+  setStepChatResponder(undefined);
+  setStepChatAgentController(() => fake);
+  openStepChatAgents("/fixture");
+  try {
+    const closing = closeStepChatAgents();
+    assert.ok(closing instanceof Promise, "the caller receives the controller's disposal promise");
+    assert.equal(disposeCalls, 1);
+    let resumed = false;
+    const observed = closing.then(() => { resumed = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(resumed, false, "the caller cannot resume while disposal is pending");
+    finishDispose();
+    await observed;
+    assert.equal(resumed, true);
+  } finally {
+    finishDispose();
+    await closeStepChatAgents();
+    setStepChatAgentController(undefined);
   }
 });
