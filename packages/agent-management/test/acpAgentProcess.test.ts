@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import * as assert from "node:assert";
-import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as childProcess from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough } from "node:stream";
 import {
   ACP_AGENT_CHILD_ENV,
   spawnAcpAgent,
@@ -50,6 +53,45 @@ function readEnv(outPath: string): SeenEnv {
   return JSON.parse(readFileSync(outPath, "utf8")) as SeenEnv;
 }
 
+/** A child whose process and stdio lifetimes the test controls explicitly. */
+class FakeChildProcess extends EventEmitter {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = null;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  killed = false;
+  readonly killCalls: Array<NodeJS.Signals | number> = [];
+  private exitEmitted = false;
+  private closeEmitted = false;
+
+  kill(signal: NodeJS.Signals | number = "SIGTERM"): boolean {
+    this.killCalls.push(signal);
+    this.killed = true;
+    return true;
+  }
+
+  emitExit(code: number): void {
+    if (this.exitEmitted) return;
+    this.exitEmitted = true;
+    this.exitCode = code;
+    this.emit("exit", code);
+  }
+
+  emitClose(code: number): void {
+    if (this.closeEmitted) return;
+    this.closeEmitted = true;
+    this.stdin.end();
+    this.stdout.end();
+    this.emit("close", code);
+  }
+
+  destroyStreams(): void {
+    this.stdin.destroy();
+    this.stdout.destroy();
+  }
+}
+
 test("every ACP agent CodeTour launches carries the child marker", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-agent-child-"));
   try {
@@ -75,6 +117,82 @@ test("every ACP agent CodeTour launches carries the child marker", async () => {
   }
 });
 
+test("dispose waits for stdio close and shares an in-flight disposal", async t => {
+  const child = new FakeChildProcess();
+  const spawnModule = childProcess as unknown as Record<string, unknown>;
+  const originalSpawn = childProcess.spawn;
+  const spawnCalls: unknown[][] = [];
+  t.after(() => {
+    spawnModule.spawn = originalSpawn;
+  });
+
+  let agent: ReturnType<typeof spawnAcpAgent> | undefined;
+  let first: Promise<void> | undefined;
+  let second: Promise<void> | undefined;
+  let firstSettled = false;
+  let secondSettled = false;
+  let sharedDisposal: boolean | undefined;
+  let afterExit: { first: boolean; second: boolean } | undefined;
+  let afterClose: { first: boolean; second: boolean } | undefined;
+  try {
+    spawnModule.spawn = (...args: unknown[]) => {
+      spawnCalls.push(args);
+      return child as unknown as ChildProcess;
+    };
+    agent = spawnAcpAgent({ command: "fake-acp-agent", cwd: "/fake-workspace" });
+    const firstDisposal = agent.dispose();
+    const secondDisposal = agent.dispose();
+    sharedDisposal = firstDisposal === secondDisposal;
+    first = firstDisposal.then(() => { firstSettled = true; });
+    second = secondDisposal.then(() => { secondSettled = true; });
+    // Cleanup below observes and rethrows any rejection.
+    void first.catch(() => undefined);
+    void second.catch(() => undefined);
+
+    // kill() records the signal but does not emit exit: this test owns both
+    // lifetime events and their ordering.
+    child.emitExit(0);
+    assert.equal(await agent.exited, 0);
+    // Drain promise reactions without a clock delay. The fixed disposal remains
+    // pending on close; the original boolean-guard disposal has settled by now.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    afterExit = { first: firstSettled, second: secondSettled };
+
+    child.emitClose(0);
+    await Promise.all([first, second]);
+    afterClose = { first: firstSettled, second: secondSettled };
+  } finally {
+    // Restore before any await so no failure can leak the mock into another test.
+    spawnModule.spawn = originalSpawn;
+    child.emitExit(0);
+    child.emitClose(0);
+    const settled = await Promise.allSettled(
+      [first, second, agent?.dispose()].filter(
+        (promise): promise is Promise<void> => promise !== undefined
+      )
+    );
+    child.destroyStreams();
+    for (const result of settled) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+
+  assert.equal(spawnCalls.length, 1, "the product used the controlled child");
+  assert.deepEqual(child.killCalls, ["SIGTERM"], "kill is controlled and called once");
+  assert.deepEqual(
+    afterExit,
+    { first: false, second: false },
+    "both callers must remain pending after exit and before close"
+  );
+  assert.deepEqual(
+    afterClose,
+    { first: true, second: true },
+    "both callers must settle after close"
+  );
+  assert.equal(sharedDisposal, true, "concurrent callers share one disposal promise");
+  assert.strictEqual(spawnModule.spawn, originalSpawn, "the spawn mock is restored");
+});
+
 test("a host-style spawn from the same process carries no marker", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "codetour-host-spawn-"));
   try {
@@ -87,10 +205,11 @@ test("a host-style spawn from the same process carries no marker", async () => {
 
     // A direct spawn — how a Host launches the reader server, with no
     // CodeTour seam in between — inherits no marker, because the seam never
-    // writes the marker back into the parent environment.
+    // writes the marker back into the parent environment. This real spawn also
+    // proves the preceding fake-spawn test restored the module.
     const hostOut = path.join(dir, "host.json");
     const entry = envProbeEntry(hostOut);
-    const host = spawn(process.execPath, entry.args ?? [], {
+    const host = childProcess.spawn(process.execPath, entry.args ?? [], {
       cwd: entry.cwd,
       env: process.env,
       stdio: ["ignore", "ignore", "inherit"]
@@ -101,119 +220,4 @@ test("a host-style spawn from the same process carries no marker", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("dispose waits for stdio close and shares an in-flight disposal", {
-  timeout: 20_000
-}, async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-close-"));
-  const releasePath = path.join(dir, "release");
-  const holderScript = `
-    const fs = require("fs");
-    const path = require("path");
-    const release = process.argv[1];
-    const name = path.basename(release);
-    let watcher;
-    const exitIfReleased = () => {
-      if (!fs.existsSync(release)) return;
-      watcher.close();
-      process.exit(0);
-    };
-    watcher = fs.watch(path.dirname(release), (event, filename) => {
-      if (filename && filename.toString() !== name) return;
-      exitIfReleased();
-    });
-    watcher.on("error", error => { throw error; });
-    exitIfReleased();
-    // Failure backstop only: readiness and release are event-driven, not sleeps.
-    setTimeout(() => process.exit(0), 10_000).unref();
-    process.stdout.write(JSON.stringify({ type: "holder-ready" }) + "\\n");
-  `;
-  const directScript = `
-    const { spawn } = require("child_process");
-    const holder = spawn(process.execPath,
-      ["-e", ${JSON.stringify(holderScript)}, process.argv[1]],
-      { cwd: process.cwd(), stdio: ["ignore", "inherit", "inherit"] }
-    );
-    holder.once("error", error => { throw error; });
-    holder.once("spawn", () => process.exit(0));
-  `;
-  const agent = spawnAcpAgent({
-    command: process.execPath,
-    args: ["-e", directScript, releasePath],
-    cwd: dir
-  });
-
-  let resolveReady: () => void = () => {};
-  let rejectReady: (error: unknown) => void = () => {};
-  const ready = new Promise<void>((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
-  });
-  let readyReceived = false;
-  const reader = agent.stream.readable.getReader();
-  const closed = (async () => {
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) {
-          if (!readyReceived) {
-            rejectReady(new Error("stdio closed before the descendant was ready"));
-          }
-          return;
-        }
-        if (!readyReceived &&
-            (value as { type?: string } | null | undefined)?.type === "holder-ready") {
-          readyReceived = true;
-          resolveReady();
-        }
-      }
-    } catch (error) {
-      if (!readyReceived) rejectReady(error);
-      throw error;
-    } finally {
-      reader.releaseLock();
-    }
-  })();
-  // Observe rejections until cleanup awaits them below; none is swallowed there.
-  void ready.catch(() => undefined);
-  void closed.catch(() => undefined);
-
-  let first: Promise<void> | undefined;
-  let second: Promise<void> | undefined;
-  let disposedBeforeRelease: { first: boolean; second: boolean } | undefined;
-  try {
-    assert.equal(await agent.exited, 0, "the direct child exited");
-    // This message can only arrive after the descendant installed its watcher
-    // and wrote to the inherited stdout. It replaces PID/liveness guesses.
-    await ready;
-
-    let firstDisposed = false;
-    let secondDisposed = false;
-    first = agent.dispose().then(() => { firstDisposed = true; });
-    second = agent.dispose().then(() => { secondDisposed = true; });
-    void first.catch(() => undefined);
-    void second.catch(() => undefined);
-    // One event-loop turn lets an already-settled disposal report itself.
-    await new Promise<void>(resolve => setImmediate(resolve));
-    disposedBeforeRelease = { first: firstDisposed, second: secondDisposed };
-  } finally {
-    writeFileSync(releasePath, "release");
-    // EOF independently proves that every inherited stdout writer closed,
-    // including when an original product bug let the dispose callers finish early.
-    const settled = await Promise.allSettled(
-      [closed, ready, first, second, agent.dispose()].filter(
-        (promise): promise is Promise<void> => promise !== undefined
-      )
-    );
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    for (const result of settled) {
-      if (result.status === "rejected") throw result.reason;
-    }
-  }
-  assert.deepEqual(
-    disposedBeforeRelease,
-    { first: false, second: false },
-    "both callers must wait for stdio close, not only the direct child's exit"
-  );
 });
