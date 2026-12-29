@@ -175,7 +175,7 @@ The reading-dependent line under a Step Block's heading: `First visit.` when no 
 _Avoid_: active block, restored thread, replayed answer
 
 **Step Diff Link**:
-The markdown link that opens a Tour Step's block and names the file it comments with the Tour's base and arrival commits; its two sides are those commits' snapshots, materialised under the workspace's own Git directory in a mirror of the relative path — every opening compares the bytes on disk to the commit's and restores them if they changed, the read-only permission being an extra protection rather than a claim that a buffer cannot be modified — and a click opens the arrival side through the agent panel's `file://` URL because the panel rejects the OS-level `zed://file` shape and no click can launch a native diff (ADR 0048).
+The markdown link under a Tour Step's numbered title and visit line, identifying the available snapshot of the Tour's declared comparison through a Host `file://` URL. Its two sides live under the workspace's own Git directory; each opening compares their bytes to the declared commits and restores modified snapshots. Read-only permissions are an extra protection. The local `/diff` command opens the native comparison; a click opens the arrival side, or the starting version for a deletion, subject to the Host's link handling (ADR 0048, ADR 0058).
 _Avoid_: PR link, diff button, GitHub link, compare link
 
 **Host file URL**:

@@ -137,6 +137,24 @@ test("a selection made through the ACP façade is the selection the MCP view rea
     const otherView = await viewReading(mcp, other.sessionId);
     assert.equal(otherView.selectedIndex, 0, "a new session starts isolated");
     assert.equal(otherView.revision, 0);
+
+    // Zed's local commands must use the same authority as selector changes.
+    await host.connection.agent.request(acp.methods.agent.session.prompt, {
+      sessionId: session.sessionId,
+      prompt: [{ type: "text", text: "/next" }]
+    });
+    const afterNext = await viewReading(mcp, session.sessionId);
+    assert.equal(afterNext.selectedIndex, 1);
+    assert.equal(afterNext.revision, 3);
+    await host.connection.agent.request(acp.methods.agent.session.prompt, {
+      sessionId: session.sessionId,
+      prompt: [{ type: "text", text: "/prev" }]
+    });
+    const afterPrev = await viewReading(mcp, session.sessionId);
+    assert.equal(afterPrev.selectedIndex, 0);
+    assert.equal(afterPrev.revision, 4);
+    assert.equal((await viewReading(mcp, other.sessionId)).revision, 0,
+      "local commands leave the other reader isolated");
   } finally {
     await mcp.close().catch(() => {});
     if (previousWorkspace === undefined) {

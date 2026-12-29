@@ -1,13 +1,13 @@
 /**
- * The Step Diff Link: the line that opens with a Step Block and says what the
- * Tour compares for the file it comments (spec #428, ticket #433).
+ * The comparison section a Step Block carries under its numbered title for the
+ * change the Step comments (spec #428, ticket #433; reordered by spec #439,
+ * ticket #443 — ADR 0058).
  *
  * The two sides are snapshots of the Tour's own base and arrival commits,
  * materialised under the workspace's Git directory, so a modified worktree
- * cannot change what the reader is shown (ADR 0018, ADR 0043). The link names
- * the file and both commits before anything else, because that is the identity
- * of the comparison — not a state of the checkout — and it addresses the
- * arrival side, which is the version the Step comments.
+ * cannot change what the reader is shown (ADR 0018, ADR 0043). The section
+ * names the file and its known line, then the two commits, because that is the
+ * identity of the comparison — not a state of the checkout.
  *
  * What a click can do on Zed 1.33.0 is measured, not assumed: the agent panel's
  * file handler accepts `file://` URLs and `#L…` position fragments, and rejects
@@ -30,6 +30,7 @@ import type { ComparisonIdentity } from "codetour-agent-management";
 import type { FrozenTourRefs } from "../core/codeProvenance";
 import { comparisonUnavailable } from "../core/stepContextDiff";
 import type { CodeTour } from "../store";
+import { stepTarget } from "./displayedStep";
 import { freezeReadonlyTourRefs, resolveStepComparison } from "./stepContext";
 import { relativeTourPath } from "./openInVscode";
 import { hostFileUrl } from "./hostFileUrl";
@@ -38,22 +39,14 @@ import { materialiseStepDiff } from "./stepDiffSnapshots";
 /** The name the spec gives the entry, used verbatim in the block. */
 export const STEP_DIFF_LINK = "Step Diff Link";
 
-/** The command that performs what a click cannot: the reader's own native diff. */
+/** Standalone command retained in structured data; ACP presents /diff. */
 export const OPEN_STEP_DIFF_FLAG = "--internal-open-step-diff";
 
-/**
- * Whether the Tour file lies inside the workspace, which is the only case where
- * the command can name it: a Tour file outside the workspace has no
- * workspace-relative spelling, and `relativeTourPath` degrades to its bare file
- * name — a name that resolves against whatever directory the reader's shell is
- * in, where a same-named Tour at the root would be opened in its place.
- */
 function tourFileInsideWorkspace(tourId: string, workspace: string): boolean {
   let tourFile: string;
   try {
     tourFile = fileURLToPath(tourId);
   } catch {
-    // Not a file URI: the id is already the relative contract the Tour carries.
     return true;
   }
   const relative = path.relative(workspace, tourFile);
@@ -61,12 +54,49 @@ function tourFileInsideWorkspace(tourId: string, workspace: string): boolean {
     !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
 }
 
+/** The action that opens the native diff, spelled as the reader types it. */
+export const NATIVE_DIFF_ACTION = "Native diff — /diff";
+
 /**
- * The structured facts of a Step's Diff Link: the comparison the Step
- * declares, the label that names it, the Host file URLs of the two
- * materialised sides, which side a commit lacks, and the one command that
- * opens the native diff — or the sentence that says why no link can be
- * offered, and nothing at all for a Step that comments no change.
+ * The absence a materialised comparison names, when one side's commit does not
+ * hold the file: a creation or a deletion, confirmed by Git — never a failed
+ * read represented as either (ADR 0018).
+ */
+export function comparisonAbsence(baseAbsent: boolean, arrivalAbsent: boolean): string {
+  return baseAbsent
+    ? " — created in the arrival commit"
+    : arrivalAbsent ? " — absent from the arrival commit" : "";
+}
+
+/**
+ * The comparison line under a Step's heading: the file with its line when the
+ * Step declares one, then the base and arrival commits the Tour compares, then
+ * the absence when one side is missing.
+ */
+export function comparisonLine(
+  comparison: ComparisonIdentity,
+  line: number | undefined,
+  baseAbsent: boolean,
+  arrivalAbsent: boolean
+): string {
+  return (
+    stepTarget(comparison.file, line) +
+    " — base `" + comparison.baseRef.slice(0, 7) + "` → arrival `" +
+    comparison.ref.slice(0, 7) + "`" + comparisonAbsence(baseAbsent, arrivalAbsent)
+  );
+}
+
+/**
+ * The link's label: the available version the click opens, or — for a deletion,
+ * where the arrival commit holds no side — the starting version, identified
+ * rather than silently opened (spec #439).
+ */
+function linkLabel(arrivalAbsent: boolean): string {
+  return STEP_DIFF_LINK + (arrivalAbsent ? " — starting version" : " — available version");
+}
+
+/**
+ * The structured comparison facts shared by the ACP and MCP App readers.
  *
  * This is the one decision every reading surface renders from: the ACP block's
  * Markdown section ({@link stepDiffLinkSection}) and the MCP App reader
@@ -206,4 +236,20 @@ export async function stepDiffLinkSection(
   if (data.kind === "none") return "";
   if (data.kind === "unavailable") return data.label;
   return ["[" + data.label + "](" + data.targetUrl + ")", data.command].join("\n");
+}
+
+/** Title-first ACP comparison section over the same facts the MCP App reads. */
+export async function stepComparisonSection(
+  workspace: string,
+  tour: CodeTour,
+  stepIndex: number
+): Promise<string> {
+  const data = stepDiffLinkData(workspace, tour, stepIndex);
+  if (data.kind === "none") return "";
+  if (data.kind === "unavailable") return data.label;
+  return [
+    comparisonLine(data.comparison, tour.steps[stepIndex].line, data.baseAbsent, data.arrivalAbsent),
+    "[" + linkLabel(data.arrivalAbsent) + "](" + data.targetUrl + ")",
+    NATIVE_DIFF_ACTION
+  ].join("\n");
 }

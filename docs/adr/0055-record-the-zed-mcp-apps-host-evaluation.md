@@ -2,7 +2,7 @@
 
 Status: accepted (spec #457, ticket #473) · Records a verified-absent host capability, not a new build
 
-**Numbering note.** This record takes 0055 on `integration/457-mcp-apps-acp`; **0054–0056 are now occupied** by this branch's records. The earlier cross-branch reservation is historical only, and **no pending renumbering of this record is instructed**. At any future merge into `integration/428-poc-zed`, resolve competing numbers explicitly in one `docs(adr)` commit with every docs, src and test reference update; neither side may silently keep a duplicate number, and this note does not schedule changes to the records already listed.
+**Numbering note.** This record remains 0055 on the combined POC. The incoming Zed folding and native-diff records are 0057/0058, preserving every existing 0052–0056 record and the retirement of 0051. No cross-branch renumbering action remains pending.
 
 **The verdict is NO-GO, motivated, and does not block the migration.** Ticket #473 (P2) asks whether the same MCP App bundle (`ui://codetour/reader`, ext-apps 2.2.0) can be hosted in Zed — natively over MCP direct, over external ACP, on an upstream branch, or through a minimal generic bridge — and requires a motivated NO-GO when a bridge would demand deep or specific changes. The evaluation ran on 2026-12-28 against the installed **Zed 1.33.0** (which is also the latest stable, released 2026-12-16) and upstream zed-industries/zed `main`. Full evidence, exact commands and limits: `experiments/mcp-apps/ZED.md`.
 

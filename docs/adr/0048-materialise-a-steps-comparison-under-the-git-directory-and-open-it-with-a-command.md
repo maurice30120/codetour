@@ -1,6 +1,6 @@
 # Materialise a Step's comparison under the workspace's Git directory, and open it with the one launch a reader can reach
 
-Status: accepted (spec #428) · Amended by: spec #446, ticket #450 (the bytes of the declared commits are guaranteed by compare-and-restore at every opening; the read-only permission is an extra protection, not a claim that a buffer cannot be modified) · Amended by: spec #446, ticket #452 (the absolute-path paragraph is aligned with ADR 0047's amended wording: since ticket #451 the description's resolved code links are Host file URLs too, so the Step Diff Link is no longer the block's single absolute path) · Amended by: spec #446 panel-contract coherence review (the Step Diff Link uses the agent panel's `file://` contract; the OS-level `zed://file` shape was measured rejected by that panel)
+Status: accepted (spec #428) · Amended by: spec #446, tickets #450–#452 (compare-and-restore snapshot bytes, resolved code links and panel-compatible Host file URLs), and ADR 0058 (the local `/diff` command replaces the internal command in visible ACP blocks). The standalone command and structured comparison data remain available to their existing callers.
 
 A Step that comments a change opens with a Step Diff Link: it names the file and the two commits the Tour compares, and it opens the comparison the Tour declares — never the moving worktree. Two decisions make that possible, and one measurement decides how far the link can go.
 
