@@ -8,14 +8,17 @@ the npm test and packaging scripts.
 The Test workflow runs for pull requests and for pushes to the default branch.
 Linux and Windows run the compiled, renderer, script, package and standalone
 suites as a matrix. In the Test workflow, all Darwin suites and all MCP Apps
-macOS suites share the single `test-macos` job on `macos-15-intel` and run
-sequentially there. This reduces runner-acquisition contention after repeated
-cancellations: hosted runs 52501430934 and 52506588622 each cancelled both
-`macos-15-intel` jobs after 15 minutes with zero steps, and five of six macOS
-acquisitions cancelled across three runs. This change does not claim or
-guarantee that a hosted macOS runner will be available. The Intel image runs
-the same Darwin code paths. These builds verify the VSIX but do not retain it
-as an Actions artifact.
+macOS suites share the single `test-macos` job on `macos-15` and run
+sequentially there. GitHub's [hosted-runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+identifies `macos-15` as the explicit arm64 pool and `macos-15-intel` as Intel.
+The one-job consolidation, every suite, their step order, and the 90-minute
+timeout remain unchanged. Switching only the `runs-on` label is an availability
+experiment, not a guarantee: hosted runs 52501430934 and 52506588622 each
+cancelled both former `macos-15-intel` jobs after 15 minutes with zero steps,
+and consolidated run 52513139936 then cancelled its only `test-macos` job (job
+162463634126) on `macos-15-intel` after 15 minutes with zero steps. Intel
+coverage is not claimed for this run. These builds verify the VSIX but do not
+retain it as an Actions artifact.
 
 The compiled suites also run the agent-management package tests on each OS.
 

@@ -97,15 +97,17 @@ jobs:
 
   # All Darwin and MCP Apps macOS suites share this job sequentially to reduce
   # runner-acquisition contention. Hosted runs 52501430934 and 52506588622 each
-  # cancelled both macos-15-intel jobs after 15 minutes with zero steps; across
-  # three runs, five of six macOS acquisitions cancelled. This does not guarantee
-  # runner availability. The Intel image runs the same Darwin code paths, and
-  # the arch-specific rasterizer binaries are proved by the Release workflow,
+  # cancelled both former macos-15-intel jobs after 15 minutes with zero steps;
+  # consolidated run 52513139936 then cancelled its only test-macos job (job
+  # 162463634126) on macos-15-intel after 15 minutes with zero steps. Switching
+  # only this label to GitHub's explicit arm64 macos-15 pool is an availability
+  # experiment, not a guarantee. Intel coverage is not claimed for this run.
+  # Arch-specific rasterizer binaries remain proved by the Release workflow,
   # on one runner per target.
   test-macos:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     timeout-minutes: 90
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

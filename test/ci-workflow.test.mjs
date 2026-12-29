@@ -103,7 +103,7 @@ test("root and CI script commands explicitly discover the identity regression", 
   }
 });
 
-test("all macOS suites share one sequential job", () => {
+test("all macOS suites share one sequential job on explicit macos-15 arm64", () => {
   const jobs = [];
   let currentJob;
   let inJobs = false;
@@ -132,6 +132,11 @@ test("all macOS suites share one sequential job", () => {
   assert.equal(macosJobs[0].name, "test-macos");
 
   const macosLines = macosJobs[0].lines;
+  assert.deepEqual(
+    macosLines.filter(line => /^    runs-on:/.test(line)),
+    ["    runs-on: macos-15"],
+    "the only macOS job explicitly requests GitHub's arm64 macos-15 pool"
+  );
   const commandIndex = command => macosLines.findIndex(line => line.trim() === `run: ${command}`);
   const installIndex = commandIndex("npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund");
   const cleanInstallIndex = commandIndex("npm run test:clean-install --prefix experiments/mcp-apps");
