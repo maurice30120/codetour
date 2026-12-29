@@ -25,6 +25,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, renameSync, readFileSync, symlinkSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -246,7 +247,7 @@ async function withMcpAppServer(tourFiles, fn, files = {}, envForRoot = null) {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       await closed;
     }
-    rmSync(root, { force: true, recursive: true, maxRetries: 50, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

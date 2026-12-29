@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createAcpStepChatResponder } from "codetour-agent-management";
@@ -63,7 +64,7 @@ test("the terminal's controller probes the catalogue instead of trusting PATH", 
       await controller.dispose();
     }
   } finally {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -97,7 +98,7 @@ test("an explicit ACP command replaces the catalogue behind the controller", { t
       await controller.dispose();
     }
   } finally {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -398,7 +399,7 @@ test("a restored path answers through the real ACP responder", { timeout: 60_000
     assert.match(answer, /Tour answer/);
     await responder.dispose();
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -436,7 +437,7 @@ test("the agent is told the diagnostic of the context it receives", {
     assert.match(JSON.stringify(prompt?.params),
       /The anchor was not found; the whole file is sent\./);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -475,7 +476,7 @@ test("the agent is told why a target cannot be displayed", {
     assert.match(JSON.stringify(prompt?.params),
       /do not guess or read another file as a stand-in/);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -520,7 +521,7 @@ test("the agent is told which comparison is missing, never given another version
     assert.match(sent, /No code is currently displayed for this tour step/);
     assert.match(sent, /The comparison of src\/a\.ts between/);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

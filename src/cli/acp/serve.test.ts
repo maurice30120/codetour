@@ -2,7 +2,8 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -106,7 +107,7 @@ test("codetour acp serve answers a Host on the standard channel", { timeout: 60_
   }
   assert.equal(await exitOf(child), 0, "the agent exits once the channel is closed");
   child.kill("SIGKILL");
-  rmSync(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** The fake ACP agent the package ships as its test double, as a real child process. */
@@ -208,7 +209,7 @@ test(
     // command would keep the host's terminal open forever.
     assert.equal(await exitOf(child), 0, "the agent exits once the channel is closed");
     child.kill("SIGKILL");
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 );

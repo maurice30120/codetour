@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -362,7 +363,7 @@ test("navigation through the reader's app-only tools connects no model, and the 
     } else {
       process.env.CODETOUR_WORKSPACE = previousWorkspace;
     }
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

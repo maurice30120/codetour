@@ -3,7 +3,8 @@ import * as assert from "node:assert";
 import * as childProcess from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
@@ -113,7 +114,7 @@ test("every ACP agent CodeTour launches carries the child marker", async () => {
     // a Host-style spawn would inherit — stays unmarked.
     assert.equal(process.env[ACP_AGENT_CHILD_ENV], undefined);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -218,6 +219,6 @@ test("a host-style spawn from the same process carries no marker", async () => {
     assert.equal(code, 0);
     assert.equal(readEnv(hostOut).marker, null, "a host-style spawn carries no marker");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
