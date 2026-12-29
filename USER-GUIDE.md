@@ -454,6 +454,48 @@ server in local HTTP mode and connect it to the upstream
 The browser itself is not a host: basic-host supplies the generic sandbox and
 MCP bridge. See [browser setup](experiments/mcp-apps/README.md).
 
+### Mistral Vibe (spec #490 — evaluated 2026-12-28, Vibe 3.2.9)
+
+Vibe was evaluated against the same bundle. The result separates the **App
+Server boundary** from the **clients**, because Vibe splits the host role
+between them:
+
+| Capability | Vibe App Server boundary (stdio) | Vibe terminal 3.2.9 | Vibe Desktop |
+|---|---|---|---|
+| Discovery of the `_meta.ui.resourceUri` binding | **Verified** — 10 tools discovered, `ui://codetour/reader` served | **Absent** | Not verified |
+| Interactive rendering | Not verified (no client sandbox driven) | **Absent** (NO-GO) | Not verified |
+| App-only tool access | **Verified** — all 10 tools model-invisible, callable from the app boundary | n/a | Not verified |
+| Navigation without model | **Verified** — A → B → A, also with the model unavailable | n/a — use the terminal reader | Not verified |
+| Opening without model | **Verified at the boundary** — no client UI action verified; no Entrypoints in 3.2.9 | **Absent** | Not verified |
+
+- **App Server boundary: GO.** Registering the server with `vibe mcp add
+  codetour --transport stdio --command <node> --arg <path>/dist/cli.js --arg
+  mcp-app --arg serve --arg=--stdio --env CODETOUR_WORKSPACE=<worktree>`
+  works, and the App Server serves the reader resource and the app-only tool
+  calls (`session/mcpApp/readResource`, `session/mcpApp/callTool`) with **no
+  model call**: opening, reading and A → B → A navigation all verified live,
+  refusals (unknown tool, invalid arguments, unknown session, out-of-workspace
+  Tour) never move the selection, and navigation keeps working after a failed
+  model turn.
+- **Vibe terminal: NO-GO as a graphical reader host.** The terminal cannot
+  render `ui://` resources (no MCP Apps surface in the 3.2.9 binary). To read
+  a Tour in a Vibe terminal, use the **terminal reader** on the same
+  workspace — verified on the same Tour, arrow keys navigate A → B → A, no
+  model involved:
+
+  ```bash
+  cd /ABSOLUTE/PATH/TO/GIT-WORKTREE
+  codetour "Your Tour title"     # --renderer terminal is the default; needs an interactive TTY
+  ```
+
+- **Vibe Desktop: not verified** (not installed at evaluation time; the App
+  Server source names it as the client declaring `mcpServerApps`). Opening
+  the reader from a client UI without a model call remains an open gate, and
+  **full compatibility is not claimed** for any Vibe client.
+
+Full evidence, the reproducible procedure and the not-run list:
+[Vibe setup and evaluation](experiments/mcp-apps/VIBE.md).
+
 ### Running from the installed CLI (no checkout)
 
 The standalone archive ships both integrations behind the installed `codetour`
