@@ -26,6 +26,7 @@ export {
 
 export {
   StepChatAgentUnavailableError,
+  StepChatAnswerIncompleteError,
   type StepChatAgentIdentity,
   type StepChatAnswerEvents,
   type StepChatContext,
@@ -38,6 +39,7 @@ export {
 } from "./stepChatContract";
 
 export {
+  ACP_AGENT_CHILD_ENV,
   spawnAcpAgent,
   type AcpAgentEntry,
   type AcpAgentProcess,
@@ -87,6 +89,12 @@ export {
   type TourStepContext,
   type TourStepExchange
 } from "./acpSession";
+
+export {
+  CODETOUR_GRAPHICAL_MCP_SERVER_NAME,
+  excludeGraphicalMcpServers,
+  isGraphicalCodeTourMcpServer
+} from "./mcpServerGuard";
 
 export {
   createAcpStepChatResponder,

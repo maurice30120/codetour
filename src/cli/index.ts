@@ -9,8 +9,12 @@ import { loadTour } from "../store/tourSchema";
 import { runCreateTourCommand } from "./createTour";
 import { runReviseTourCommand } from "./reviseTour";
 import { runAcpServe } from "./acp/serve";
+import { runMcpAppServeCommand } from "./mcpApp/serve";
 import { doctor, installAgents, listAgents, uninstallAgents, agentIds } from "./agentIntegrations";
 import { installChosenAgents, terminalSelectionSession } from "./agentSelection";
+import {
+  printHostPlans, printHostRemoval, runHostList, runHostRemove, runHostSetup
+} from "./hostConfiguration";
 import { installerManagedDirectory, removeInstallerInstallation } from "./installation";
 import { runTerminalTour } from "./terminal";
 import { runInternalOpenStepDiff } from "./internalOpenStepDiff";
@@ -140,6 +144,60 @@ function buildProgram(): Command {
     .description("serve an agent session on stdin and stdout")
     .action(async () => {
       process.exitCode = await runAcpServe();
+    });
+  // The MCP Apps reader a Host displays. Like the ACP command it parses its
+  // own command line and owns its exit code, and `mcp-app` is a reserved
+  // token: a Tour whose title is `mcp-app` reaches the reader through the
+  // numbered prompt or --internal-tour-id, never by name. The retired `mcp`
+  // generation entry stays retired (ADR 0038): this server reads only, binds
+  // no public interface, and nothing starts it but an explicit Host command.
+  command
+    .command("mcp-app")
+    .description("serve the CodeTour MCP App reader, for a Host that displays it")
+    .command("serve")
+    .description("serve the reader MCP App on one explicit local transport")
+    .option("--stdio", "speak the Model Context Protocol on stdin and stdout")
+    .option("--http", "serve Streamable HTTP on the loopback interface only")
+    .option("--port <number>", "TCP port for --http (default: the PORT environment variable or 3001)")
+    .allowExcessArguments(false)
+    .action(async (options: { stdio?: boolean; http?: boolean; port?: string }) => {
+      process.exitCode = await runMcpAppServeCommand(options);
+    });
+  // Host registration proposals (ticket #472): the registrations a Host reads
+  // — the MCP Apps reader for VS Code, the ACP agent for Zed — proposed from
+  // the CLI with the exact changes displayed before approval, and removable.
+  // `host` joins `acp` and `mcp-app` as a reserved token: a Tour whose title
+  // is `host` reaches the reader through the numbered prompt or
+  // --internal-tour-id, never by name. Nothing is registered automatically:
+  // only an explicit `host setup` writes, and only after an approval.
+  const hostCommand = command
+    .command("host")
+    .description("propose, list and remove the CodeTour registrations a Host reads");
+  hostCommand
+    .command("list")
+    .description("report every host registration proposal and its state")
+    .action(async () => {
+      const { plans, errors } = await runHostList();
+      printHostPlans(line => console.log(line), "Host registrations:", plans);
+      for (const error of errors) console.error("CodeTour: " + error);
+      process.exitCode = errors.length ? 1 : 0;
+    });
+  hostCommand
+    .command("setup <host>")
+    .description("display the exact registration changes for a Host (vscode, zed or all) and apply them on approval")
+    .action(async (hostId: string) => {
+      const report = await runHostSetup(hostId, terminalSelectionSession());
+      for (const error of report.errors) console.error("CodeTour: " + error);
+      process.exitCode = report.exitCode;
+    });
+  hostCommand
+    .command("remove <host>")
+    .description("remove only the registration entries this CLI manages (vscode, zed or all)")
+    .action(async (hostId: string) => {
+      const report = await runHostRemove(hostId);
+      printHostRemoval(line => console.log(line), hostId, report);
+      for (const error of report.errors) console.error("CodeTour: " + error);
+      process.exitCode = report.exitCode;
     });
   return command;
 }

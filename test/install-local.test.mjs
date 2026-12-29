@@ -39,12 +39,14 @@ test("--dry-run prints the whole local flow and writes nothing", { skip }, () =>
   assert.equal(planned.status, 0, planned.stderr);
   const out = planned.stdout;
 
-  // The embedded sources are regenerated before the build: the web assets are
-  // the step a local build used to miss, and the reader then serves the assets
-  // of the previous revision.
+  // The embedded sources are regenerated before the build so the installed
+  // reader never serves the previous revision's plugins and review skill.
+  // The removed web reader has no embed step left (ticket #459): the web
+  // assets script was deleted with the renderer in PR #458, and rerunning it
+  // would fail the whole install under `set -e`.
   assert.match(out, /run embed:copilot-plugin/);
   assert.match(out, /run embed:pi-plugin/);
-  assert.match(out, /run embed:web-assets/);
+  assert.doesNotMatch(out, /embed:web-assets/);
   assert.match(out, /run embed:review-skill/);
   assert.match(out, /run (package|build)$/m);
   assert.match(out, /--install-extension/);
@@ -52,6 +54,7 @@ test("--dry-run prints the whole local flow and writes nothing", { skip }, () =>
   assert.match(out, /--install copilot/);
   assert.match(out, /run check:fast/);
   assert.match(out, /run package:standalone -- --output/);
+  assert.doesNotMatch(out, /--renderer web/);
   assert.equal(existsSync(archive), false, "a dry run must not build the archive");
 });
 

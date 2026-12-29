@@ -10,6 +10,7 @@ import {
   type AgentControllerState,
   type AgentTerminalConnection
 } from "../src/agentController";
+import * as acpAgentProcess from "../src/acpAgentProcess";
 import type { AgentProfile } from "../src/agentCatalogue";
 import type { StepChatContext } from "../src/stepChatContract";
 
@@ -196,6 +197,78 @@ test("a session launches its agent lazily and streams neutral events", async () 
     await controller.dispose();
     await agent.cleanup();
   }
+});
+
+test("controller disposal waits for an already-closing session's transport", {
+  timeout: 20_000
+}, async () => {
+  const agent = agentWorkspace();
+  const controller = createAgentController({
+    workspaceRoot: agent.workspace,
+    profiles: [fakeProfile("Copilot", 0, agent)],
+    // Keep the probe in process: this test controls the one conversation launch.
+    probe: async () => ({ availability: { state: "available", configOptions: [] } })
+  });
+  const originalSpawn = acpAgentProcess.spawnAcpAgent;
+  const processModule = acpAgentProcess as unknown as Record<string, unknown>;
+  let releaseDisposal: () => void = () => {};
+  const disposalGate = new Promise<void>(resolve => { releaseDisposal = resolve; });
+  let markDisposalStarted: () => void = () => {};
+  const disposalStarted = new Promise<void>(resolve => { markDisposalStarted = resolve; });
+  let closing: Promise<void> | undefined;
+  let disposing: Promise<void> | undefined;
+  let disposedBeforeRelease: boolean | undefined;
+  try {
+    await controller.open();
+    processModule.spawnAcpAgent = (entry: Parameters<typeof originalSpawn>[0]) => {
+      const spawned = originalSpawn(entry);
+      const dispose = spawned.dispose;
+      spawned.dispose = async () => {
+        try {
+          await dispose();
+        } finally {
+          markDisposalStarted();
+        }
+        // Controlled handle simulation: the real direct transport is gone, but
+        // its owner still cannot release the workspace until this gate opens.
+        await disposalGate;
+      };
+      return spawned;
+    };
+    const session = controller.openSession();
+    await session.prompt({ text: "Question", context: stepContext });
+    processModule.spawnAcpAgent = originalSpawn;
+
+    // The surface releases its session without awaiting it, then disposes the
+    // controller. Both public calls must nevertheless cover the same close.
+    closing = session.close();
+    void closing.catch(() => undefined);
+    let disposed = false;
+    disposing = controller.dispose().then(() => { disposed = true; });
+    void disposing.catch(() => undefined);
+    await disposalStarted;
+    for (let turn = 0; turn < 3; turn++) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    disposedBeforeRelease = disposed;
+  } finally {
+    processModule.spawnAcpAgent = originalSpawn;
+    releaseDisposal();
+    const pending = [closing, disposing].filter(
+      (promise): promise is Promise<void> => promise !== undefined
+    );
+    const settled = await Promise.allSettled(pending);
+    await controller.dispose();
+    await agent.cleanup();
+    for (const result of settled) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+  assert.equal(
+    disposedBeforeRelease,
+    false,
+    "controller disposal resolved while the session's transport disposal was still gated"
+  );
 });
 
 test("the session's models are the values the answering agent announces", async () => {

@@ -1,3 +1,4 @@
+import type * as acp from "@agentclientprotocol/sdk";
 import { signInPlan, type AgentSignInPlan } from "./agentAuth";
 import { messageOf } from "./messageOf";
 import {
@@ -150,6 +151,12 @@ export interface AgentControllerOptions {
   profiles?: readonly AgentProfile[];
   /** The Agent Probe; the bounded package probe (`probeAgentProfile`) when omitted. */
   probe?: AgentProbe;
+  /**
+   * The MCP server configurations relayed to every answering agent this
+   * controller opens. The graphical CodeTour reader server is always excluded
+   * (ticket #461) and every other server is preserved; absent, none relayed.
+   */
+  mcpServers?: readonly acp.McpServer[];
 }
 
 /**
@@ -237,6 +244,8 @@ function availabilityDetail(availability: AgentAvailability): string | undefined
 class ControllerSession implements AgentSession {
   private responder: StepChatResponder;
   private closed = false;
+  /** The one close promise, shared with a controller disposing concurrently. */
+  private closing: Promise<void> | undefined;
   /** True while the message in flight was stopped by the reader. */
   private interrupted = false;
 
@@ -297,13 +306,21 @@ class ControllerSession implements AgentSession {
     this.responder.cancel?.();
   }
 
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
+  close(): Promise<void> {
+    if (this.closing) {
+      return this.closing;
     }
     this.closed = true;
-    this.controller.forget(this);
-    await this.responder.dispose?.();
+    this.closing = (async () => {
+      try {
+        await this.responder.dispose?.();
+      } finally {
+        // Keep the session visible to controller.dispose() until its actual
+        // disposal settles; forgetting it earlier strands an in-flight close.
+        this.controller.forget(this);
+      }
+    })();
+    return this.closing;
   }
 
   /** The Agent Profile this conversation currently addresses, if any. */
@@ -329,6 +346,8 @@ class ControllerSession implements AgentSession {
 
 class LivingAgentController implements AgentController {
   readonly workspaceRoot: string;
+  /** The MCP server configurations relayed to answering agents (guarded). */
+  readonly mcpServers: readonly acp.McpServer[] | undefined;
   private readonly selection: AgentSelection;
   private readonly listeners = new Set<(state: AgentControllerState) => void>();
   private readonly sessions = new Set<ControllerSession>();
@@ -340,6 +359,7 @@ class LivingAgentController implements AgentController {
 
   constructor(options: AgentControllerOptions) {
     this.workspaceRoot = options.workspaceRoot ?? "";
+    this.mcpServers = options.mcpServers;
     this.selection =
       options.selection ??
       new AgentSelection({
@@ -485,6 +505,9 @@ class LivingAgentController implements AgentController {
     return createFallbackStepChatResponder(
       cwd => this.selection.candidates(cwd),
       {
+        // Ticket #461: the relayed MCP configuration reaches every answering
+        // agent through the guarded session seam (graphical reader excluded).
+        mcpServers: this.mcpServers,
         // A message sent while the initial probe runs waits for it: it is
         // never handed to an Agent Profile this reader has not verified.
         whenReady: () => this.selection.whenInitialProbeSettled(),

@@ -1,102 +1,28 @@
 /**
- * #457: a portable MCP Apps reading surface, not a second CodeTour engine.
- * All workspace discovery and step descriptions come from the production code.
+ * #457 development harness: the production MCP App server
+ * (src/cli/mcpApp/server.ts) serving the UI bundle this experiment's own
+ * build produces. The shipped CLI entry (`codetour mcp-app serve`, ticket
+ * #471) serves the same production server with the bundle that ships in
+ * dist/ — one server, two entry points, no parallel reader.
+ *
+ * The reading-session authority (ticket #464) lives in the production server
+ * and src/cli/readingSession.ts; this harness only injects how the UI bundle
+ * is loaded and, for the cross-interface suite, an optional shared manager.
  */
 import fs from "node:fs/promises";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
-import { discoverWorkspaceTours, repositoryRoot } from "../../src/cli/workspaceTours";
-import { stepTitle } from "../../src/cli/displayedStep";
-import { renderStepDescriptionMarkdown } from "../../src/cli/stepDescription";
+import {
+  createCodeTourAppServer as createProductionCodeTourAppServer,
+  type CodeTourAppServerOptions
+} from "../../src/cli/mcpApp/server";
 
-const RESOURCE_URI = "ui://codetour/reader";
 const HTML_FILE = fileURLToPath(new URL("./dist/mcp-app.html", import.meta.url));
 
-function workspaceRoot(): string {
-  const configured = path.resolve(process.env.CODETOUR_WORKSPACE ?? process.cwd());
-  try {
-    return repositoryRoot(configured);
-  } catch {
-    return configured;
-  }
-}
-
-async function currentReading(tourId?: string, requestedIndex = 0) {
-  const workspace = workspaceRoot();
-  const tours = await discoverWorkspaceTours(workspace);
-  const selected = tourId === undefined ? tours[0] : tours.find(tour => tour.id === tourId);
-  if (tourId !== undefined && !selected) {
-    throw new Error("Requested Tour is no longer available in this workspace.");
-  }
-  if (!Number.isSafeInteger(requestedIndex) || requestedIndex < 0) {
-    throw new Error("Step index must be a non-negative integer.");
-  }
-  if (selected && selected.steps.length && requestedIndex >= selected.steps.length) {
-    throw new Error("Requested Step is no longer available in this Tour.");
-  }
-  const index = selected?.steps.length ? requestedIndex : 0;
-  const step = selected?.steps[index];
-  return {
-    tours: tours.map(tour => ({
-      id: tour.id,
-      title: tour.title,
-      steps: tour.steps.map((item, i) => ({ index: i, title: stepTitle(item, i) }))
-    })),
-    selectedTourId: selected?.id ?? null,
-    selectedIndex: index,
-    step: step ? {
-      title: stepTitle(step, index),
-      target: step.file || step.uri || step.directory || step.view || "",
-      line: step.line ?? null,
-      description: await renderStepDescriptionMarkdown(workspace, step.description, { diagramMode: "source" })
-    } : null,
-    message: selected ? "This Tour has no steps." : "No Tours in this workspace."
-  };
-}
-
-function answer(reading: Awaited<ReturnType<typeof currentReading>>) {
-  // Always include text for clients that do not support MCP Apps. The full
-  // description stays in structuredContent for the interactive UI.
-  const selected = reading.tours.find(tour => tour.id === reading.selectedTourId);
-  const summary = selected && reading.step
-    ? selected.title + " — Step " + (reading.selectedIndex + 1) + "/" + selected.steps.length +
-      ": " + reading.step.title + " (" + (reading.step.target || "no file") + ")"
-    : reading.message;
-  return { content: [{ type: "text" as const, text: summary || "No Tour available." }], structuredContent: reading };
-}
-
-export function createCodeTourAppServer() {
-  const server = new McpServer({ name: "CodeTour MCP App Spike", version: "0.1.0" });
-
-  registerAppTool(server, "show_codetour", {
-    title: "Show CodeTour",
-    description: "Open the guided CodeTour reader for this workspace.",
-    inputSchema: z.object({}),
-    annotations: { readOnlyHint: true },
-    _meta: { ui: { resourceUri: RESOURCE_URI } }
-  }, async () => answer(await currentReading()));
-
-  registerAppTool(server, "codetour_step", {
-    title: "Read a CodeTour step",
-    description: "Read a selected step in the interactive reader without an LLM call.",
-    inputSchema: z.object({ tourId: z.string(), stepIndex: z.number().int().nonnegative() }),
-    annotations: { readOnlyHint: true },
-    _meta: { ui: { resourceUri: RESOURCE_URI, visibility: ["app"] } }
-  }, async ({ tourId, stepIndex }) => answer(await currentReading(tourId, stepIndex)));
-
-  registerAppResource(server, RESOURCE_URI, RESOURCE_URI, { mimeType: RESOURCE_MIME_TYPE },
-    async () => ({
-      contents: [{
-        uri: RESOURCE_URI,
-        mimeType: RESOURCE_MIME_TYPE,
-        text: await fs.readFile(HTML_FILE, "utf8")
-        // No network access or external origin is required by this bundled UI.
-      }]
-    })
-  );
-
-  return server;
+export function createCodeTourAppServer(
+  options: Pick<CodeTourAppServerOptions, "readingSessions" | "conversation" | "reviewComments"> = {}
+) {
+  return createProductionCodeTourAppServer({
+    loadReaderHtml: () => fs.readFile(HTML_FILE, "utf8"),
+    ...options
+  });
 }

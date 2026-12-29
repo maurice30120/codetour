@@ -143,7 +143,7 @@ export function setStepChatAgentController(
  */
 export function setStepChatResponder(next?: StepChatResponder): void {
   injectedResponder = next;
-  closeStepChatAgents();
+  void closeStepChatAgents();
   conversations.setAgents(
     next ? { openSession: () => responderSession(next) } : undefined
   );
@@ -206,7 +206,7 @@ export function openStepChatAgents(
   // An injected responder is the tests' transport: opening the panel keeps
   // the injected agent stack instead of replacing it with a controller.
   if (injectedResponder !== undefined) return;
-  closeStepChatAgents();
+  void closeStepChatAgents();
   if (!createController) return;
   const created = createController(root);
   // The session held here only paints the agent and model state; the
@@ -224,8 +224,11 @@ export function openStepChatAgents(
   void created.open();
 }
 
-/** Closes the reading panel's Agent Controller: nothing it probed outlives it. */
-export function closeStepChatAgents(): void {
+/**
+ * Closes the reading panel's Agent Controller. The returned promise settles
+ * when its disposal does, so a caller can release the workspace afterwards.
+ */
+export function closeStepChatAgents(): Promise<void> {
   const current = controller;
   controller = undefined;
   session = undefined;
@@ -236,7 +239,7 @@ export function closeStepChatAgents(): void {
   if (injectedResponder === undefined) {
     conversations.setAgents(undefined);
   }
-  void current?.dispose();
+  return current?.dispose() ?? Promise.resolve();
 }
 
 /**

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type { AcpAgentEntry } from "./acpAgentProcess";
 import { findModelSelector, type AcpModelValue } from "./acpModelOptions";
 import { messageOf } from "./messageOf";
+import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME } from "./mcpServerGuard";
 import { piAcpEntry } from "./piReadonlyLauncher";
 import { vibeAcpEntry } from "./vibeAcpEntry";
 
@@ -48,7 +49,20 @@ export const AGENT_CATALOGUE: readonly AgentProfile[] = [
     rank: 0,
     entry: cwd => ({
       command: "copilot",
-      args: ["--acp", "--stdio", "--available-tools=view,grep,glob", "--disable-builtin-mcps"],
+      args: [
+        "--acp",
+        "--stdio",
+        "--available-tools=view,grep,glob",
+        "--disable-builtin-mcps",
+        // Spec #457 follow-up to #461: the relay guard never sees what an
+        // agent discovers on its own from the workspace `.mcp.json`, so the
+        // launch entry also disables the graphical reader server by name —
+        // the one canonical name shared with the #461 relay guard and the
+        // Host registration, never a duplicated literal (ADR 0034 precedent:
+        // the restriction lives in the launch entry, not in user config).
+        "--disable-mcp-server",
+        CODETOUR_GRAPHICAL_MCP_SERVER_NAME
+      ],
       cwd,
       useDefaultMode: true
     })

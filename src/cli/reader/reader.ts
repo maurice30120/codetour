@@ -134,6 +134,8 @@ class TerminalReader implements TourReader {
    * the reader asked for it or the agent reported its own change (ADR 0036).
    */
   private modelWarning: { message: string; confirmed: string | undefined } | undefined;
+  /** The latest model request; a question waits for its confirmation. */
+  private modelSelection: Promise<void> | undefined;
 
   private layout: TerminalLayout;
   private terminalRows: number;
@@ -166,7 +168,10 @@ class TerminalReader implements TourReader {
    * The open model picker and its highlighted row (ticket #266); undefined
    * while it is closed. It owns the keyboard until it closes.
    */
-  private picker: { kind: "agent" | "model"; selected: number; notice?: string } | undefined;
+  private picker:
+    | { kind: "agent"; selected: number; notice?: string }
+    | { kind: "model"; selected: number | undefined; notice?: string }
+    | undefined;
 
   private stepScrollTop = 0;
   private stepViewportRows = 0;
@@ -425,7 +430,15 @@ class TerminalReader implements TourReader {
     if (this.finished) return;
     const text = question.trim();
     if (!text) return;
-    await this.conversation.ask(this.current, text);
+    const step = this.current;
+    if (this.modelSelection) {
+      await this.modelSelection;
+      // Confirmation yields to navigation: a question for a Step that is no
+      // longer current and displayed is stale, never a prompt for the old Step.
+      if (this.finished || this.current !== step || this.displayedStep !== step) return;
+    }
+    if (this.finished) return;
+    await this.conversation.ask(step, text);
     // The store reports every streaming update through its own callback;
     // the settled exchange (completed, failed or interrupted) is painted
     // here, exactly as the pre-#104 reader's settle path did.
@@ -741,8 +754,17 @@ class TerminalReader implements TourReader {
    * while the picker is open can never make the two disagree.
    */
   private pickerIndex(length: number): number {
-    if (!length || !this.picker) return -1;
-    return Math.min(Math.max(this.picker.selected, 0), length - 1);
+    const picker = this.picker;
+    if (!length || !picker) return -1;
+    if (picker.kind === "model" && picker.selected === undefined) {
+      // A probe can publish configOptions before its awaited continuation
+      // runs. Initialize from the state now visible at the public seam, not
+      // from the row zero placeholder used while the picker was empty.
+      const announced = this.conversation.announcedModel;
+      const effective = announced?.values.findIndex(value => value.value === announced.value) ?? -1;
+      picker.selected = Math.max(0, effective);
+    }
+    return Math.min(Math.max(picker.selected ?? 0, 0), length - 1);
   }
 
   /**
@@ -794,7 +816,11 @@ class TerminalReader implements TourReader {
     const effective = announced
       ? announced.values.findIndex(value => value.value === announced.value)
       : -1;
-    const picker = { kind: "model" as const, selected: Math.max(0, effective), notice: undefined as string | undefined };
+    const picker: { kind: "model"; selected: number | undefined; notice?: string } = {
+      kind: "model",
+      selected: effective >= 0 ? effective : undefined,
+      notice: undefined
+    };
     this.picker = picker;
     if (announced || this.conversation.agentIdentity?.effective) return;
     const preparation = this.conversation.settle();
@@ -804,8 +830,13 @@ class TerminalReader implements TourReader {
       () => {
         if (this.picker === picker) {
           picker.notice = undefined;
-          const current = this.conversation.announcedModel;
-          picker.selected = Math.max(0, current?.values.findIndex(value => value.value === current.value) ?? 0);
+          // Do not overwrite a highlight the reader already initialized or
+          // moved while the probe was settling.
+          if (picker.selected === undefined) {
+            const current = this.conversation.announcedModel;
+            const currentEffective = current?.values.findIndex(value => value.value === current.value) ?? -1;
+            picker.selected = current?.values.length ? Math.max(0, currentEffective) : undefined;
+          }
         }
         this.notify();
       },
@@ -819,12 +850,14 @@ class TerminalReader implements TourReader {
 
   /** Moves the highlighted row by one, clamped inside the announced models. */
   private movePicker(delta: number): void {
-    if (!this.picker) return;
-    const count = this.picker.kind === "agent"
+    const picker = this.picker;
+    if (!picker) return;
+    const count = picker.kind === "agent"
       ? this.conversation.agentNames.length
       : this.announcedModels().length;
-    if (!count) return;
-    this.picker.selected = Math.min(Math.max(this.picker.selected + delta, 0), count - 1);
+    const selected = this.pickerIndex(count);
+    if (selected < 0) return;
+    picker.selected = Math.min(Math.max(selected + delta, 0), count - 1);
   }
 
   /**
@@ -874,7 +907,7 @@ class TerminalReader implements TourReader {
     if (!this.conversation.canSelectModel) return;
     this.modelWarning = undefined;
     this.notify();
-    void Promise.resolve(this.conversation.selectModel(value.value)).then(
+    this.modelSelection = Promise.resolve(this.conversation.selectModel(value.value)).then(
       () => {
         const confirmed = this.conversation.announcedModel;
         if (confirmed && confirmed.value !== value.value) {

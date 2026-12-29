@@ -93,7 +93,12 @@ test("CLI errors do not write or launch", () => {
     assert.match(run(empty, ["Architecture"]).stderr, /Git worktree/);
     assert.notEqual(run(root, ["Missing Tour"]).status, 0);
     assert.match(run(root, ["Missing Tour"]).stderr, /not found/);
-    assert.match(run(root, ["Architecture", "--renderer", "unknown"]).stderr, /Unknown renderer/);
+    // The web and html renderers were removed with the bespoke browser reader
+    // (PR #458, ticket #459): only terminal and vscode remain, and the removed
+    // names must keep being refused rather than silently accepted.
+    for (const removed of ["unknown", "web", "html"]) {
+      assert.match(run(root, ["Architecture", "--renderer", removed]).stderr, /Unknown renderer/);
+    }
     assert.match(run(root, ["Architecture", "--unexpected"]).stderr, /Unknown option/);
     assert.match(run(root, ["Architecture", "--renderer"]).stderr, /Missing value/);
   } finally {
@@ -187,6 +192,25 @@ test("the CLI help names the ACP command a Host launches", () => {
     const acpHelp = run(root, ["acp", "--help"]);
     assert.equal(acpHelp.status, 0, acpHelp.stderr);
     assert.match(acpHelp.stdout, /serve\s+serve an agent session on stdin and stdout/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the CLI help names the MCP App command a Host launches", () => {
+  const { root } = fixture();
+  try {
+    const help = run(root, ["--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /mcp-app\s+serve the CodeTour MCP App reader/);
+    const appHelp = run(root, ["mcp-app", "--help"]);
+    assert.equal(appHelp.status, 0, appHelp.stderr);
+    assert.match(appHelp.stdout, /serve \[options\]\s+serve the reader MCP App on one explicit local transport/);
+    const serveHelp = run(root, ["mcp-app", "serve", "--help"]);
+    assert.equal(serveHelp.status, 0, serveHelp.stderr);
+    assert.match(serveHelp.stdout, /--stdio/);
+    assert.match(serveHelp.stdout, /--http/);
+    assert.match(serveHelp.stdout, /--port/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

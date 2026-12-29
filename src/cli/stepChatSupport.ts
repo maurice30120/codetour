@@ -1,3 +1,4 @@
+import type * as acp from "@agentclientprotocol/sdk";
 import {
   AGENT_CATALOGUE,
   agentCatalogueLabel,
@@ -6,10 +7,14 @@ import {
   type AgentProfile,
   type StepChatContext
 } from "codetour-agent-management";
+import type { StepConversationGrounding } from "../agent/stepConversations";
+import type { FrozenTourRefs } from "../core/codeProvenance";
 import { comparisonPaths } from "../core/stepContextDiff";
+import type { ReviewComment } from "../core/reviewComments";
+import { spellReviewTarget } from "../core/reviewTarget";
 import { stepSourceCode } from "../core/stepContextWindow";
-import type { CodeTourStep } from "../store";
-import type { ReadonlyStepContext } from "./stepContext";
+import type { CodeTour, CodeTourStep } from "../store";
+import { resolveReadonlyStepContext, type ReadonlyStepContext } from "./stepContext";
 
 /**
  * The terminal's explanation when no ACP agent is installed on the machine:
@@ -28,11 +33,17 @@ export const NO_AGENT_INSTALLED_MESSAGE =
  */
 export function createReaderAgentController(
   root: string,
-  options: { profiles?: readonly AgentProfile[]; env?: NodeJS.ProcessEnv } = {}
+  options: {
+    profiles?: readonly AgentProfile[];
+    env?: NodeJS.ProcessEnv;
+    /** Relayed to answering agents; the graphical reader is excluded (#461). */
+    mcpServers?: readonly acp.McpServer[];
+  } = {}
 ): AgentController {
   return createAgentController({
     workspaceRoot: root,
-    profiles: options.profiles ?? terminalAgentProfiles(options.env ?? process.env)
+    profiles: options.profiles ?? terminalAgentProfiles(options.env ?? process.env),
+    mcpServers: options.mcpServers
   });
 }
 
@@ -132,5 +143,76 @@ export function buildStepChatContext(
     ...(context.diagnostic ? { diagnostic: context.diagnostic } : {}),
     description
   };
+}
+
+/**
+ * The grounding of one Step question, as the shared conversation engine
+ * consumes it (ADR 0027, ADR 0042): the Step Context the message that opens a
+ * session carries — the code the reader displays, through the same resolution
+ * every reader uses, with its Code Provenance reference — and the workspace
+ * the agent answers in. Every reading surface grounds a question through this
+ * one composition, so the bytes a question sends are the bytes the reading
+ * displays (ADR 0043).
+ */
+export function buildStepQuestionGrounding(input: {
+  workspaceRoot: string;
+  tour: CodeTour;
+  step: CodeTourStep;
+  refs: FrozenTourRefs;
+}): StepConversationGrounding {
+  const { workspaceRoot, tour, step, refs } = input;
+  return {
+    workspaceRoot,
+    // The Step Context is captured once, for the message that opens the
+    // Step's session: the author's description and the code the reader
+    // displays. Nothing of the whole document travels, and a target that
+    // cannot be resolved is reported instead of substituted (ADR 0019,
+    // ADR 0043).
+    context: () => {
+      const displayed = resolveReadonlyStepContext(workspaceRoot, tour, step, refs);
+      const context = buildStepChatContext(step, displayed);
+      return displayed.provenance && displayed.readFile
+        ? {
+            context,
+            reference: {
+              provenance: displayed.provenance,
+              readFile: displayed.readFile
+            }
+          }
+        : context;
+    }
+  };
+}
+
+/**
+ * The demand an explicit review analysis sends (ticket #469): the selected
+ * comments, each with the target it annotates, oldest first, and the reader's
+ * own question last when there is one. The relevant context — the Step Context
+ * the session opened with — travels beside this demand through the shared
+ * grounding, not inside it, so the bytes the agent analyzes are the bytes the
+ * reading displays (ADR 0043). Every reading surface formats the demand
+ * through this one composition.
+ */
+export function buildReviewAnalysisDemand(input: {
+  comments: readonly ReviewComment[];
+  question?: string;
+}): string {
+  if (input.comments.length === 0) {
+    throw new Error("A review analysis needs at least one selected review comment.");
+  }
+  const lines = [
+    "Analyze the selected review comments on this tour step, in the step context this session opened with.",
+    "",
+    "Selected review comments, oldest first:",
+    ...input.comments.map(
+      (comment, index) =>
+        `${index + 1}. ${spellReviewTarget(comment.target)} — ${comment.body.replace(/\n/g, "\n   ")}`
+    )
+  ];
+  const question = input.question?.trim();
+  if (question) {
+    lines.push("", `The reader asks: ${question}`);
+  }
+  return lines.join("\n");
 }
 

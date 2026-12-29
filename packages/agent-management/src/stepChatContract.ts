@@ -100,6 +100,30 @@ export interface StepChatAgentIdentity {
  */
 export class StepChatAgentUnavailableError extends Error {}
 
+/**
+ * The agent ended its turn without a complete answer: the ACP stop reason is
+ * anything but `end_turn` — a refusal, an exhausted token or turn budget, a
+ * cancellation. The exchange is incomplete, so it must never settle as a
+ * clean answer, never enter the history a later session replays, and its
+ * session is released (spec #457, ticket #465 AC3: exclude incomplete or
+ * failed exchanges and release on error).
+ *
+ * This is not a profile availability failure: the agent answered, and its
+ * answer is incomplete. The diagnostic the agent streamed travels in the
+ * message — classification reads the stop reason, never the text, and never
+ * hides what the reader was shown.
+ */
+export class StepChatAnswerIncompleteError extends Error {
+  constructor(
+    /** The ACP stop reason the turn ended with. */
+    readonly stopReason: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "StepChatAnswerIncompleteError";
+  }
+}
+
 /** Streaming callbacks for one step question's answer. */
 export interface StepChatAnswerEvents {
   /**

@@ -96,6 +96,10 @@ _Avoid_: Prototype, variant A
 A discussion with an agent about one Tour Step, grounded in its displayed code and explanation; each Tour Step has its own.
 _Avoid_: Tour chat, workspace chat
 
+**Review Comment**:
+A reader's annotation attached to the target a Tour Step displays — a code location or the comparison a diff Step shows — created and reread through the Core retention (`src/core/reviewComments.ts`) per Tour Workspace, under the workspace's own Git directory beside the Step Diff Link mirror, so it survives the reopening of the reader that wrote it and two workspaces never mix theirs. Reading and writing review comments is model-free; only the reader's explicit analysis action sends the selected comments, with the Step Context the Tour Step Conversation grounds them in, to the answering agent, and a failed or interrupted analysis never destroys the retained comments.
+_Avoid_: Note, remark, code comment
+
 **Step Context**:
 What a Tour Step Conversation's agent is given about its Tour Step when a session opens: the full description, the targeted code or diff with its Code Provenance, and the step's completed exchanges in order.
 _Avoid_: Prompt context, grounding
@@ -155,12 +159,16 @@ The one object a Playback Surface owns to select, probe, launch and release the 
 _Avoid_: Conversation controller, agent manager, agent stack
 
 **ACP Session**:
-One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash or a change of agent releases the session with its process.
+One conversation held with a single agent process over the Agent Client Protocol, bound to one Tour Step and opened at its first question; that first message carries the Step Context, later questions continue the same session, and leaving the step, an explicit stop, an error, a crash, a change of agent or the reader's close releases the session with its process.
 _Avoid_: Chat session, Step Chat session, ACP connection
 
 **Host Session**:
 The session a Host opens with CodeTour and keeps for the whole reading: it holds the workspace the Host named and the Tour and Tour Step currently selected, it survives every change of step, and it carries no conversation of its own — the exchanges belong to the ACP Session of the step they were asked on (ADR 0042).
 _Avoid_: ACP Session, panel session, chat session
+
+**Reading Session**:
+One reader's held reading state in the shared reading-session manager (`src/cli/readingSession.ts`, spec #457 decision 5): the canonical Tour Workspace, the discovered Tours, the selected Tour and Tour Step, and a selection revision that starts at 0 for the initial selection and is bumped by every later actual change of Tour or Step, including none → first Tour/Step when Tours appear on a later restore. The MCP App view and the ACP façade are adapters over this one authority — a Host Session is associated with its Reading Session explicitly by identity, never inferred from a thread — so two readers never mix and a stale response cannot overwrite the latest selection.
+_Avoid_: reader state, view session, thread identity
 
 **Step Visit**:
 The reading-dependent line under a Step Block's heading: `First visit.` when no question has reached that Step in this Host Session; otherwise a `Back on this Step — …` line stating `no completed exchange`, `1 completed exchange`, or `N completed exchanges`. The count includes only exchanges the next Step Context would replay — not pending, failed or interrupted — and the line never reprints the discussion (ADR 0053).
@@ -173,6 +181,10 @@ _Avoid_: PR link, diff button, GitHub link, compare link
 **Host file URL**:
 The target a click opens a workspace file with on a Host: a `file://` URL accepted by the agent panel's file handler, with the absolute path in URL-path form percent-encoded segment by segment, a UNC server as the URL authority, and a declared line position travelling as the `#L<line>` fragment the panel parses — built by the one conversion of `src/cli/hostFileUrl.ts` (measured against Zed's `mention.rs` and `thread_view.rs`) for the Step Diff Link's snapshot target and the ACP Playback Surface's resolved code links alike, and decoded independently by the test simulator `src/test/hostFileUrl.ts` (ADR 0045, ADR 0048).
 _Avoid_: zed://file, OS-listener URL, deep link
+
+**Editor Adapter**:
+The per-Host port that opens a validated Tour Anchor or Step Diff Link side in an editor on an explicit reader action. A Playback Surface without one keeps its standard Host link opening and states its limits.
+_Avoid_: generic URL fallback, private editor URI scheme
 
 ### Distribution
 

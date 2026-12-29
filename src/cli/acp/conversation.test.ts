@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as acp from "@agentclientprotocol/sdk";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentProfile } from "codetour-agent-management";
@@ -202,8 +203,8 @@ async function reading(options: {
         () => !launches(log).some(pid => processAlive(pid)),
         "ending the reading left its agent process behind"
       );
-      rmSync(root, { recursive: true, force: true });
-      rmSync(agentHome, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 }
@@ -250,8 +251,8 @@ test("a question is grounded in the Step the reader is on, and its answer reache
     host.connection.close();
     await conversation.dispose();
     await waitUntil(() => !launches(log).some(pid => processAlive(pid)), "ending the reading left its agent process behind");
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -569,8 +570,8 @@ test("two Host Sessions on one workspace keep their exchanges to themselves", { 
       () => !launches(log).some(pid => processAlive(pid)),
       "ending the reading left an agent process behind"
     );
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -909,7 +910,42 @@ test("a change in one Host Session leaves the other Host Session's reading alone
       () => !launches(log).some(pid => processAlive(pid)),
       "ending the reading left an agent process behind"
     );
-    rmSync(root, { recursive: true, force: true });
-    rmSync(agentHome, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(agentHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("closing the Host Session releases its conversation reader and agent process (ticket #465)", { timeout: 60_000 }, async () => {
+  const session = await reading();
+  try {
+    await session.ask("What opens this Step?");
+    await session.host.waitForBlocks(2);
+    const agent = launches(session.log)[1];
+    assert.ok(agent !== undefined && processAlive(agent), "the question started an agent");
+
+    // The Host closes the session: the reading ends, and its reader — with
+    // the agent process it started — is released (ADR 0042, ticket #465).
+    await session.host.connection.agent.request(acp.methods.agent.session.close, {
+      sessionId: session.sessionId
+    });
+    await waitUntil(() => !processAlive(agent), "the closed Host Session kept its agent process");
+
+    // A new Host Session starts isolated: the closed session's exchanges
+    // never travel into its first question.
+    const fresh = await openSession(session.host, session.root);
+    await ask(session.host, fresh.sessionId, "A new session?");
+    await session.host.waitForBlocks(4);
+    assert.equal(session.host.blocks[3], "Tour answer, part two.", "the new session is answered");
+    const prompts = promptsOf(session.log);
+    assert.ok(
+      !prompts[prompts.length - 1].includes("Previous exchanges"),
+      "the closed session's exchanges never travel into a new one"
+    );
+    assert.ok(
+      !prompts[prompts.length - 1].includes("What opens this Step?"),
+      "the closed session's question is not re-injected either"
+    );
+  } finally {
+    await session.close();
   }
 });

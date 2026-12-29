@@ -1,6 +1,6 @@
 # Standalone CodeTour distribution
 
-The standalone distribution is a single artifact with one launcher and one product: `codetour` reads existing Tours in the terminal or VS Code and creates new ones from a JSON proposal (`codetour create-project-tour`, `codetour create-changes-tour`). It includes the CodeTour CLI bundle, the embedded agent-integration files it installs, the TermDOM and punycode dependency closures, the platform-specific Mermaid rasterizer, and the official Node.js 24.18.0 runtime. End users do not need to install Node.js, a VS Code extension, or have administrator privileges. Git must be available on PATH because CodeTour discovers the current Git worktree and reads historical snapshots through Git; Project Tours also work before a workspace is a Git repository, but Changes Tours and historical snapshots always require Git.
+The standalone distribution is a single artifact with one launcher and one product: `codetour` reads existing Tours in the terminal or VS Code, creates new ones from a JSON proposal (`codetour create-project-tour`, `codetour create-changes-tour`), serves the MCP Apps reader to a Host (`codetour mcp-app serve`) and speaks the Agent Client Protocol to a Host (`codetour acp serve`). It includes the CodeTour CLI bundle, the single-file MCP App UI (`dist/mcp-app.html`), the embedded agent-integration files it installs, the TermDOM and punycode dependency closures, the platform-specific Mermaid rasterizer, and the official Node.js 24.18.0 runtime. End users do not need to install Node.js, a VS Code extension, or have administrator privileges, and none of the served integrations needs a development checkout. Git must be available on PATH because CodeTour discovers the current Git worktree and reads historical snapshots through Git; Project Tours also work before a workspace is a Git repository, but Changes Tours and historical snapshots always require Git.
 
 ## Build
 
@@ -45,11 +45,104 @@ From any directory inside a Git worktree, run the packaged `codetour` launcher (
 ```
 
 The default renderer is the terminal. The former `--renderer web` and
-`--renderer html` browser-specific implementations have been removed.
-For browser playback use the separate **MCP Apps experimental server** together
-with an upstream generic MCP Apps host; it is not embedded in this standalone
-CLI artifact. See `experiments/mcp-apps/README.md`. No additional CodeTour
-browser UI is maintained.
+`--renderer html` browser-specific implementations have been removed, and the
+installed CLI keeps refusing them. Browser playback is hosted only by standard
+MCP Apps clients (issue #457); no additional CodeTour browser UI is maintained.
+
+### Serve the MCP Apps reader and the ACP agent from the installed archive
+
+Two integrations launch from the same installed launcher, with no development
+checkout and no separately installed dependencies (ticket #471):
+
+```sh
+# The MCP Apps reader a Host displays (VS Code over stdio, basic-host over HTTP)
+/path/to/codetour-distribution/codetour mcp-app serve --stdio
+/path/to/codetour-distribution/codetour mcp-app serve --http --port 3001
+
+# The ACP agent a Host drives
+/path/to/codetour-distribution/codetour acp serve
+```
+
+`codetour mcp-app serve` requires exactly one explicit transport — `--stdio`
+(the Model Context Protocol on stdin and stdout) or `--http` (Streamable HTTP
+at `http://127.0.0.1:<port>/mcp`, default port 3001, overridden by `--port` or
+the `PORT` environment variable). The HTTP transport binds the IPv4 loopback
+interface only; there is no public-server option. The server is reading-only
+(ADR 0038 exception): it serves the `ui://codetour/reader` resource — the
+single-file UI that ships as `dist/mcp-app.html` next to the CLI bundle — the
+app-only `show_codetour` opening tool (global and thread Entrypoints; the
+explicit default-off `CODETOUR_EXPERIMENTAL_MODEL_OPENING=1` opt-in exposes
+only it to the model, ticket #463; its result is a minimal acknowledgement
+carrying no reading data, ticket #461), the app-only `codetour_reading` tool
+the View uses to fetch the current reading itself, and the app-only, read-only
+`codetour_step` selection tool, reusing the production discovery, title,
+description, Step Context code/diff and Code Provenance code (tickets
+#460/#461/#466/#467/#468). It exposes no generation tool and no Tour write
+capability. When trusted Host configuration declares an Editor Adapter
+(ADR 0056), it also exposes the app-only `codetour_open` action for the current
+validated target and diff sides; the command and args stay server-side, targets
+are confined to the canonical Tour Workspace, and the CLI spawns without a
+shell. Without a declaration that tool is absent and `ui/open-link` is
+unchanged, as it is for supported http(s) links even with an adapter.
+
+The View's question, stop, review-annotation and review-analysis calls are
+app-only and present the displayed `sessionId` and `revision`; the server
+refuses a stale revision after selection-boundary cleanup and before the side
+effect. View teardown calls app-only `codetour_release`, which releases the
+technical reader and agent processes while retaining the ReadingSession and
+selection for same-identity restoration. Explicit `codetour_close` remains the
+separate action that also disposes the ReadingSession. Review comments retain
+their existing Core storage and are sent to an agent only by explicit analysis.
+
+The workspace the reader serves is the Git worktree of `CODETOUR_WORKSPACE`
+when set, and of the current directory otherwise. Nothing starts either server
+automatically and `--install` writes no MCP server declaration; a Host launches
+the command itself. The one explicit way to register them is `codetour host`
+(ticket #472, ADR 0054) — see below. See `experiments/mcp-apps/README.md` and
+`experiments/mcp-apps/VSCODE.md` for Host configuration examples.
+
+### Register a Host with `codetour host` (ticket #472, ADR 0054)
+
+The same launcher proposes the registrations a Host reads, displays the exact
+changes before any approval, and removes only what it can prove it owns:
+
+```sh
+codetour host list            # every proposal and its state, nothing written
+codetour host setup vscode    # propose the workspace .mcp.json MCP entry
+codetour host setup zed       # propose the user settings.json ACP entry
+codetour host setup all       # every supported proposal
+codetour host remove vscode   # delete only the entries this CLI owns
+codetour host remove all
+```
+
+`host setup` plans against the real configuration file without writing it,
+prints the file, the key path and the exact JSON entry, and asks one approval
+in an interactive terminal. Any answer but an explicit `y`/`yes` — including
+the end of input — refuses, and nothing is written; without a terminal the
+plan is still displayed but nothing can be approved. Supported proposals today:
+`vscode-mcp` (workspace-root `.mcp.json`, `mcpServers.codetourApp` launching
+`codetour mcp-app serve --stdio` with `CODETOUR_WORKSPACE` set to the current
+Git worktree) and `zed-acp` (user `settings.json`, `agent_servers.CodeTour`
+launching `codetour acp serve`; `CODETOUR_ZED_SETTINGS` relocates the file).
+The VS Code entry also declares `CODETOUR_EDITOR_ADAPTER` with `vscode-cli`,
+`code` and `["--goto"]` by default; set `CODETOUR_VSCODE_CLI=code-insiders` or
+an absolute CLI path when running setup to record another variant. An older
+entry without that declaration is a conflict and is preserved, never migrated
+silently. Zed's entry is unchanged.
+Absent capabilities are reported and never written: VS Code has no documented
+external-ACP surface (ticket #463) and Zed MCP Apps is the gated ticket #473
+evaluation. A key that already holds a different entry is a conflict, reported
+with its content and left byte-identical; an unparseable (for example
+JSONC-with-comments) file blocks its proposal untouched. Re-running setup
+finds the entry already current and changes nothing.
+
+After an approval, each applied entry is launch-verified: the CLI spawns it
+exactly as the Host would read it and completes the MCP or ACP `initialize`
+handshake, requiring the `codetour` identity and a clean exit when the channel
+closes. `host remove` deletes only an entry that still deep-equals what this
+CLI would write today — same recorded launcher, same workspace — and preserves
+and reports user modifications, other installations' entries and every
+third-party setting; a file the removal empties is deleted with its entry.
 
 ### Create Tours with the packaged launcher
 
@@ -75,9 +168,12 @@ nothing and `2` for a usage or IO failure. The
 validation.
 
 The retired `mcp` token is now an ordinary word: a Tour titled `mcp` opens like
-any other title. No MCP server ships with this artifact (ADR 0038), and
-`npm run test:standalone` asserts that the artifact carries neither a server
-bundle nor a server declaration.
+any other title. `acp`, `mcp-app` and `host` are reserved command tokens — a Tour with
+one of those titles reaches the reader through the numbered prompt or
+`--internal-tour-id`, never by name. No generation MCP server ships with this
+artifact (ADR 0038): the only server is the reading-only MCP App reader behind
+`codetour mcp-app serve`, and `npm run test:standalone` asserts that the
+artifact carries the reader UI and no generation server declaration.
 
 ### Install agent integrations with `codetour --install`
 
@@ -128,7 +224,7 @@ Execution can be blocked by macOS Gatekeeper, Windows security controls, or an e
 
 ## Validation status
 
-`npm run test:standalone` builds an artifact for the running host and tests Tour discovery with the packaged runtime, with a PATH that exposes no global Node executable on macOS. The legacy browser playback smoke test has been retired with its implementation.
+`npm run test:standalone` builds an artifact for the running host and tests Tour discovery with the packaged runtime, with a PATH that exposes no global Node executable on macOS. The legacy browser playback smoke test has been retired with its implementation. Since ticket #471 the suite also drives the installed archive the way a Host does: the official MCP client discovers the reader tools, reads `ui://codetour/reader` and navigates a real two-step Tour through `codetour mcp-app serve --stdio`; an ACP client completes the `initialize` handshake and opens a session through `codetour acp serve`; the removed `--renderer web` / `--renderer html` / `--no-open` options stay refused; and the vscode renderer opens a Tour through a fake `code` host. On POSIX these protocol tests launch the installed launcher; on Windows they launch the archive's bundled Node on `dist/cli.js`, because `cmd.exe` cannot be spawned without a shell from the test harness.
 
 On macOS it also runs the packaged terminal reader in a pseudo-terminal and checks that a Tour Step appears and the reader exits. This does not prove the graphical terminal window works, validate Copilot, or replace testing on a fresh machine without a global runtime and without admin access. Windows and both macOS architectures each need their own actual artifact and graphical smoke test before the POC packaging acceptance criterion is complete.
 

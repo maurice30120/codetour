@@ -2,6 +2,7 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { rm } = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -51,6 +52,65 @@ function spawnPackagedSync(args, options = {}) {
   return spawnSync(launch.command, launch.args, { ...options, shell: launch.shell });
 }
 
+// A spawn environment of defined string values only, as the MCP stdio client
+// transport requires.
+function cleanEnv(extra = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries({ ...restrictedEnv(), ...extra })) {
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+// The exit code of a child, under a deadline: a hung server fails one test.
+function exitOf(child) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("the server did not exit when its Host closed the channel")),
+      15000
+    );
+    child.once("exit", code => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+}
+
+// A real Git workspace with one two-step Tour, as a Host would open it from
+// the installed archive.
+function mcpFixtureRepo(name) {
+  const repo = path.join(shared.tmp, name);
+  fs.mkdirSync(repo);
+  const git = spawnSync("git", ["init", "-q", repo], { encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
+  fs.mkdirSync(path.join(repo, ".tours"));
+  fs.mkdirSync(path.join(repo, "src"));
+  fs.writeFileSync(path.join(repo, "src", "first.ts"), "export const first = 1;\n");
+  fs.writeFileSync(path.join(repo, "src", "second.ts"), "export const second = 2;\n");
+  fs.writeFileSync(path.join(repo, ".tours", "fixture.tour"), JSON.stringify({
+    title: "Package fixture",
+    steps: [
+      { title: "Beginning", description: "First description", file: "src/first.ts", line: 1 },
+      { title: "Next", description: "Second description", file: "src/second.ts", line: 2 }
+    ]
+  }));
+  return repo;
+}
+
+// How a Host launches a stdio server from the installed archive. On POSIX the
+// installed launcher is spawned directly; on Windows cmd.exe cannot be
+// spawned without a shell here, so the archive's own bundled Node runs
+// dist/cli.js — the same bundle the launcher forwards to.
+function packagedStdioLaunch(args) {
+  if (process.platform === "win32") {
+    return {
+      command: path.join(shared.artifact, "node.exe"),
+      args: [path.join(shared.artifact, "dist", "cli.js"), ...args],
+    };
+  }
+  return { command: shared.launcher, args };
+}
+
 // One real artifact for the running host, shared by every test in this file.
 let shared;
 before(() => {
@@ -71,8 +131,10 @@ before(() => {
   };
 });
 
-after(() => {
-  if (shared) fs.rmSync(shared.tmp, { recursive: true, force: true });
+after(async () => {
+  if (shared) {
+    await rm(shared.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
 test("packaged CLI reads a Tour without a globally available Node executable", () => {
@@ -117,6 +179,20 @@ test("packaged codetour installs and uninstalls the Copilot plugin offline", () 
   assert.match(installed.stdout, /Installed the CodeTour plugin/);
   assert.ok(fs.existsSync(path.join(pluginDirectory, "plugin.json")));
   assert.equal(fs.existsSync(path.join(workspace, "copilot home", "skills")), false);
+  // No graphical MCP server is transmitted automatically (ticket #471): the
+  // installed integration carries no MCP server declaration. The reader
+  // server starts only when a Host explicitly runs `codetour mcp-app serve`.
+  const installedFiles = listFilesRecursively(pluginDirectory);
+  assert.ok(
+    !installedFiles.some(file => file.endsWith("mcp.json")),
+    "no mcp.json is installed"
+  );
+  for (const file of installedFiles) {
+    const fullPath = path.join(pluginDirectory, file);
+    if (!fs.statSync(fullPath).isFile()) continue;
+    const content = fs.readFileSync(fullPath, "utf8");
+    assert.doesNotMatch(content, /mcpServers/, `${file} declares an MCP server`);
+  }
 
   const removed = spawnPackagedSync(["--uninstall", "copilot"], { cwd: workspace, env, encoding: "utf8" });
   assert.equal(removed.status, 0, removed.stderr);
@@ -162,19 +238,279 @@ test("packaged codetour creates a Tour with no MCP server running", () => {
   );
 });
 
-test("the artifact ships no MCP server and no declaration of one", () => {
-  // The invariant that replaces the retired single-server check: the artifact
-  // carries the reader, the creation commands and the plugin files, and no
-  // server bundle, marker or launch declaration.
+test("packaged codetour serves the MCP App reader to the official MCP client", { timeout: 60000 }, async () => {
+  // Ticket #471: from the installed archive, with no development checkout,
+  // the official MCP client discovers the reader tools, reads the
+  // ui://codetour/reader resource and navigates a real Tour over stdio.
+  const { Client } = require("@modelcontextprotocol/client");
+  const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
+  const { RESOURCE_MIME_TYPE } = require("@modelcontextprotocol/ext-apps/server");
+  const repo = mcpFixtureRepo("mcp reader repo");
+  const launch = packagedStdioLaunch(["mcp-app", "serve", "--stdio"]);
+  const transport = new StdioClientTransport({
+    command: launch.command,
+    args: launch.args,
+    env: cleanEnv({ CODETOUR_WORKSPACE: repo }),
+    stderr: "pipe",
+    cwd: repo,
+  });
+  const client = new Client({ name: "standalone-mcp-test", version: "0.1.0" });
+  let diagnostics = "";
+  transport.stderr?.setEncoding("utf8");
+  transport.stderr?.on("data", chunk => { diagnostics += chunk; });
+  try {
+    await client.connect(transport);
+    const tools = (await client.listTools()).tools;
+    // Ticket #461 added the View's own app-only data tool (codetour_reading);
+    // ticket #465 added the app-only conversation tools; ticket #469 added the
+    // app-only review comment tools; the spec #457 follow-up added the
+    // app-only agent picker (codetour_agent).
+    assert.deepEqual(
+      tools.map(tool => tool.name).sort(),
+      [
+        "codetour_agent",
+        "codetour_ask",
+        "codetour_close",
+        "codetour_reading",
+        "codetour_release",
+        "codetour_review_ask",
+        "codetour_review_comment",
+        "codetour_review_comments",
+        "codetour_step",
+        "codetour_stop",
+        "show_codetour"
+      ]
+    );
+    // Ticket #460 ships in the archive too: the opening tool is app-only
+    // with global and thread Entrypoints.
+    const opening = tools.find(tool => tool.name === "show_codetour");
+    assert.deepEqual(opening?._meta?.ui?.visibility, ["app"]);
+    assert.deepEqual(opening?._meta?.ui?.entrypoints, [{ type: "global" }, { type: "thread" }]);
+    assert.deepEqual(
+      tools.find(tool => tool.name === "codetour_reading")?._meta?.ui?.visibility,
+      ["app"]
+    );
+    for (const tool of tools) {
+      assert.deepEqual(tool._meta?.ui?.visibility, ["app"], tool.name + " is app-only in the archive");
+      if (tool.name !== "show_codetour") {
+        assert.equal(tool._meta?.ui?.entrypoints, undefined, tool.name + " declares no Entrypoint");
+      }
+    }
+
+    const resource = await client.readResource({ uri: "ui://codetour/reader" });
+    assert.equal(resource.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
+    assert.match(resource.contents[0]?.text ?? "", /CodeTour MCP App/);
+    // Ticket #466 ships in the archive too: the served UI carries its CSP
+    // with a fresh per-read nonce stamped on the inlined module script.
+    const served = resource.contents[0]?.text ?? "";
+    assert.doesNotMatch(served, /__CSP_NONCE__/);
+    const nonce = /script-src 'nonce-([A-Za-z0-9_-]+)'/.exec(served)?.[1];
+    assert.ok(nonce, "script-src requires a nonce");
+    assert.ok(served.includes(`<script type="module" crossorigin nonce="${nonce}">`));
+
+    // Ticket #461 ships in the archive too: the opening result is a minimal
+    // acknowledgement (only the opaque session identity, no reading data), and
+    // the View fetches the reading itself through the app-only codetour_reading
+    // tool, presenting that identity (ticket #464).
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    assert.notEqual(opened.isError, true);
+    assert.deepEqual(Object.keys(opened.structuredContent ?? {}), ["sessionId"], "the opening result carries only the session identity, no reading data");
+    const sessionId = opened.structuredContent?.sessionId;
+    assert.equal(typeof sessionId, "string");
+    const first = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.notEqual(first.isError, true);
+    const id = first.structuredContent?.selectedTourId;
+    assert.equal(first.structuredContent?.sessionId, sessionId);
+    assert.equal(typeof id, "string");
+    assert.equal(first.structuredContent?.step?.title, "Beginning");
+    // Ticket #468 ships in the archive too: the step carries the shared Step
+    // Context resolution and the Code Provenance of the displayed version.
+    assert.equal(first.structuredContent?.step?.code?.kind, "code");
+    assert.equal(typeof first.structuredContent?.step?.provenance, "string");
+
+    const second = await client.callTool({
+      name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 }
+    });
+    assert.notEqual(second.isError, true);
+    assert.equal(second.structuredContent?.selectedIndex, 1);
+    assert.equal(second.structuredContent?.step?.title, "Next");
+    assert.equal(diagnostics, "", "a healthy stdio session writes no diagnostic");
+  } finally {
+    await client.close().catch(() => {});
+  }
+});
+
+test("packaged codetour opens a validated target through the declared editor adapter", { timeout: 60000 }, async () => {
+  const { Client } = require("@modelcontextprotocol/client");
+  const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
+  const repo = mcpFixtureRepo("mcp editor adapter repo");
+  const canonicalRoot = fs.realpathSync.native(repo);
+  const log = path.join(repo, "editor.json");
+  const fakeCli = path.join(repo, "fake editor.cjs");
+  fs.writeFileSync(fakeCli,
+    "const fs = require('node:fs');\n" +
+    `fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));\n`
+  );
+  const runtime = path.join(shared.artifact, process.platform === "win32" ? "node.exe" : "node");
+  const adapter = JSON.stringify({
+    type: "vscode-cli",
+    command: runtime,
+    args: [fakeCli, "--goto"]
+  });
+  const launch = packagedStdioLaunch(["mcp-app", "serve", "--stdio"]);
+  const transport = new StdioClientTransport({
+    command: launch.command,
+    args: launch.args,
+    env: cleanEnv({ CODETOUR_WORKSPACE: repo, CODETOUR_EDITOR_ADAPTER: adapter }),
+    stderr: "pipe",
+    cwd: repo,
+  });
+  const client = new Client({ name: "standalone-editor-adapter-test", version: "0.1.0" });
+  let diagnostics = "";
+  transport.stderr?.setEncoding("utf8");
+  transport.stderr?.on("data", chunk => { diagnostics += chunk; });
+  try {
+    await client.connect(transport);
+    const open = (await client.listTools()).tools.find(tool => tool.name === "codetour_open");
+    assert.deepEqual(open?._meta?.ui?.visibility, ["app"]);
+    assert.equal(open?._meta?.ui?.entrypoints, undefined);
+    const opened = await client.callTool({ name: "show_codetour", arguments: {} });
+    const sessionId = opened.structuredContent?.sessionId;
+    const reading = await client.callTool({ name: "codetour_reading", arguments: { sessionId } });
+    assert.equal(reading.structuredContent?.editorOpen, true);
+    const result = await client.callTool({
+      name: "codetour_open",
+      arguments: {
+        sessionId,
+        revision: reading.structuredContent?.revision,
+        target: "target"
+      }
+    });
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    const invocation = JSON.parse(fs.readFileSync(log, "utf8"));
+    assert.deepEqual(invocation.argv, [
+      "--goto",
+      `${fs.realpathSync.native(path.join(repo, "src", "first.ts"))}:1`
+    ]);
+    assert.equal(invocation.cwd, canonicalRoot);
+    assert.equal(diagnostics, "");
+  } finally {
+    await client.close().catch(() => {});
+  }
+});
+
+test("packaged codetour acp serve initializes an ACP session", { timeout: 60000 }, async () => {
+  // Ticket #471: from the installed archive, the ACP agent a Host launches
+  // answers the initialize handshake and opens a session on the workspace.
+  const acp = require("@agentclientprotocol/sdk");
+  const { spawn } = require("node:child_process");
+  const { Readable, Writable } = require("node:stream");
+  const repo = mcpFixtureRepo("acp reader repo");
+  const launch = packagedStdioLaunch(["acp", "serve"]);
+  const child = spawn(launch.command, launch.args, {
+    cwd: repo, env: cleanEnv(), stdio: ["pipe", "pipe", "pipe"],
+  });
+  let diagnostics = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", chunk => { diagnostics += chunk; });
+  const connection = acp.client({ name: "standalone-host" }).connect(
+    acp.ndJsonStream(
+      Writable.toWeb(child.stdin),
+      Readable.toWeb(child.stdout)
+    )
+  );
+  try {
+    const initialized = await connection.agent.request(acp.methods.agent.initialize, {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      clientCapabilities: { fs: { readTextFile: true }, session: { configOptions: {} } }
+    });
+    assert.equal(initialized.protocolVersion, acp.PROTOCOL_VERSION);
+    assert.equal(initialized.agentInfo?.name, "codetour");
+
+    const session = await connection.agent.request(acp.methods.agent.session.new, {
+      cwd: repo, mcpServers: []
+    });
+    assert.deepEqual(
+      session.configOptions?.map(option => option.id),
+      ["tour", "step"],
+      "the session announces the Tour and the Step, and nothing else"
+    );
+    assert.equal(diagnostics, "", "a healthy session writes no diagnostic");
+  } finally {
+    connection.close();
+    child.stdin.end();
+  }
+  assert.equal(await exitOf(child), 0, "the agent exits once the channel is closed");
+  child.kill("SIGKILL");
+});
+
+test("packaged codetour refuses the removed Web renderer options", () => {
+  // Ticket #471: the installed archive keeps refusing the removed browser
+  // reader options instead of silently accepting them.
+  const repo = mcpFixtureRepo("web options repo");
+  for (const removed of ["web", "html"]) {
+    const result = spawnPackagedSync(["Package fixture", "--renderer", removed], {
+      cwd: repo, env: restrictedEnv(), encoding: "utf8"
+    });
+    assert.notEqual(result.status, 0, removed);
+    assert.match(result.stderr, /Unknown renderer/);
+  }
+  const noOpen = spawnPackagedSync(["Package fixture", "--no-open"], {
+    cwd: repo, env: restrictedEnv(), encoding: "utf8"
+  });
+  assert.notEqual(noOpen.status, 0);
+  assert.match(noOpen.stderr, /Unknown option/);
+});
+
+test("packaged codetour opens a Tour with the vscode renderer", { skip: process.platform === "win32" }, () => {
+  // Ticket #471: the vscode render path works from the installed archive,
+  // through the same fake `code` host the compiled CLI suite uses.
+  const repo = mcpFixtureRepo("vscode renderer repo");
+  const bin = path.join(repo, "bin");
+  fs.mkdirSync(bin);
+  const code = path.join(bin, "code");
+  const invocations = path.join(repo, "code.log");
+  fs.writeFileSync(code, '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.147.0; else printf "%s\\n" "$@" >> "$CODETOUR_CODE_LOG"; fi\n');
+  fs.chmodSync(code, 0o755);
+  const base = restrictedEnv();
+  const result = spawnPackagedSync(["Package fixture", "--renderer", "vscode"], {
+    cwd: repo,
+    encoding: "utf8",
+    env: {
+      ...base,
+      PATH: bin + path.delimiter + (base.PATH || ""),
+      CODETOUR_CODE_LOG: invocations,
+    }
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const [workspace, flag, uri] = fs.readFileSync(invocations, "utf8").trim().split("\n");
+  assert.equal(workspace, fs.realpathSync.native(repo));
+  assert.equal(flag, "--open-url");
+  assert.equal(new URL(uri).searchParams.get("tour"), ".tours/fixture.tour");
+  assert.equal(new URL(uri).searchParams.get("step"), "1");
+});
+
+test("the artifact ships the reading-only MCP App and no generation server", () => {
+  // Ticket #471: the archive carries the MCP App reader of the ADR 0038
+  // reading-only exception — the single-file UI next to the CLI bundle, which
+  // `codetour mcp-app serve` serves — and still no generation server: the
+  // retired `codetour mcp` shape and its bundle stay gone.
+  assert.ok(
+    fs.existsSync(path.join(shared.artifact, "dist", "mcp-app.html")),
+    "dist/mcp-app.html ships next to dist/cli.js"
+  );
   assert.equal(fs.existsSync(path.join(shared.artifact, "dist", "mcp-server.js")), false);
   for (const file of listFilesRecursively(shared.artifact)) {
     if (!file.endsWith(".js")) continue;
     const content = fs.readFileSync(path.join(shared.artifact, file), "utf8");
     assert.doesNotMatch(content, /Usage: codetour-mcp/, `${file} carries an MCP server entry`);
   }
+  const bundle = fs.readFileSync(path.join(shared.artifact, "dist", "cli.js"), "utf8");
+  assert.match(bundle, /show_codetour/);
+  assert.match(bundle, /codetour_reading/, "ticket #461's data tool ships in the bundle");
+  assert.match(bundle, /ui:\/\/codetour\/reader/);
   // The critical-review pack travels inside the bundle, so a created critical
   // Changes Tour has its method offline.
-  const bundle = fs.readFileSync(path.join(shared.artifact, "dist", "cli.js"), "utf8");
   assert.match(bundle, /\*\*Standards:\*\*/);
   assert.match(bundle, /Matt Pocock/);
 });

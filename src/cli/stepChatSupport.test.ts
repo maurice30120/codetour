@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createAcpStepChatResponder } from "codetour-agent-management";
@@ -12,6 +13,7 @@ import {
 import { STEP_CONTEXT_MAX_BYTES } from "../core/stepContextWindow";
 import { resolveReadonlyStepContext } from "./stepContext";
 import {
+  buildReviewAnalysisDemand,
   buildStepChatContext,
   createReaderAgentController,
   NO_AGENT_INSTALLED_MESSAGE,
@@ -62,7 +64,7 @@ test("the terminal's controller probes the catalogue instead of trusting PATH", 
       await controller.dispose();
     }
   } finally {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -96,7 +98,7 @@ test("an explicit ACP command replaces the catalogue behind the controller", { t
       await controller.dispose();
     }
   } finally {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -397,7 +399,7 @@ test("a restored path answers through the real ACP responder", { timeout: 60_000
     assert.match(answer, /Tour answer/);
     await responder.dispose();
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -435,7 +437,7 @@ test("the agent is told the diagnostic of the context it receives", {
     assert.match(JSON.stringify(prompt?.params),
       /The anchor was not found; the whole file is sent\./);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -474,7 +476,7 @@ test("the agent is told why a target cannot be displayed", {
     assert.match(JSON.stringify(prompt?.params),
       /do not guess or read another file as a stand-in/);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -519,7 +521,7 @@ test("the agent is told which comparison is missing, never given another version
     assert.match(sent, /No code is currently displayed for this tour step/);
     assert.match(sent, /The comparison of src\/a\.ts between/);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -530,4 +532,78 @@ test("the no-agent explanation spells the catalogue in its rank order", () => {
     NO_AGENT_INSTALLED_MESSAGE,
     "No ACP agent is installed (Copilot, Vibe, Pi, Codex or Claude Code)."
   );
+});
+
+test("the review analysis demand spells each selected comment with its target, oldest first", () => {
+  // Ticket #469: the explicit action sends the selected comments and nothing
+  // else of the store — each with the target it annotates, in retention order.
+  const demand = buildReviewAnalysisDemand({
+    comments: [
+      {
+        id: "c1",
+        target: { tourId: "file:///architecture.tour", stepIndex: 0, file: "src/pipeline.ts", line: 70 },
+        body: "This loop looks quadratic.",
+        createdAt: "2026-12-28T10:00:00.000Z"
+      },
+      {
+        id: "c2",
+        target: {
+          tourId: "file:///architecture.tour",
+          stepIndex: 0,
+          file: "src/pipeline.ts",
+          line: 88,
+          endLine: 92
+        },
+        body: "Should this be a separate function?",
+        createdAt: "2026-12-28T10:01:00.000Z"
+      }
+    ]
+  });
+  assert.equal(
+    demand,
+    [
+      "Analyze the selected review comments on this tour step, in the step context this session opened with.",
+      "",
+      "Selected review comments, oldest first:",
+      "1. src/pipeline.ts:70 — This loop looks quadratic.",
+      "2. src/pipeline.ts:88-92 — Should this be a separate function?"
+    ].join("\n")
+  );
+});
+
+test("the review analysis demand names the comparison a diff-step comment annotates", () => {
+  const baseRef = "a".repeat(40);
+  const ref = "b".repeat(40);
+  const demand = buildReviewAnalysisDemand({
+    comments: [
+      {
+        id: "c1",
+        target: {
+          tourId: "file:///changes.tour",
+          stepIndex: 2,
+          file: "src/pipeline.ts",
+          line: 14,
+          comparison: { baseFile: "src/old-pipeline.ts", baseRef, file: "src/pipeline.ts", ref }
+        },
+        body: "This hunk drops the error handling.",
+        createdAt: "2026-12-28T10:00:00.000Z"
+      }
+    ],
+    question: "  Does this overlap the previous comment?  "
+  });
+  assert.equal(
+    demand,
+    [
+      "Analyze the selected review comments on this tour step, in the step context this session opened with.",
+      "",
+      "Selected review comments, oldest first:",
+      `1. src/old-pipeline.ts → src/pipeline.ts:14 (Comparison ${"a".repeat(7)} → ${"b".repeat(7)}) — This hunk drops the error handling.`,
+      "",
+      "The reader asks: Does this overlap the previous comment?"
+    ].join("\n")
+  );
+});
+
+test("the review analysis demand refuses to send nothing", () => {
+  assert.throws(() => buildReviewAnalysisDemand({ comments: [] }), /at least one/i);
 });

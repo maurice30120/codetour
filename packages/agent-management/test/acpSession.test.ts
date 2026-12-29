@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
@@ -9,6 +10,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type { AcpAgentEntry } from "../src/acpAgentProcess";
 import { spawnAcpAgent } from "../src/acpAgentProcess";
 import { openAskSession } from "../src/acpSession";
+import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME } from "../src/mcpServerGuard";
 
 /**
  * Session-layer tests drive a deterministic fake ACP agent at the real
@@ -66,7 +68,7 @@ async function waitForLog(
   }
 }
 
-function createWorkspace(): { workspace: string; cleanup: () => void } {
+function createWorkspace(): { workspace: string; cleanup: () => Promise<void> } {
   const workspace = mkdtempSync(path.join(tmpdir(), "codetour-acp-"));
   writeFileSync(
     path.join(workspace, "anchor.js"),
@@ -74,7 +76,14 @@ function createWorkspace(): { workspace: string; cleanup: () => void } {
   );
   return {
     workspace,
-    cleanup: () => rmSync(workspace, { recursive: true, force: true })
+    cleanup: async () => {
+      await rm(workspace, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100
+      });
+    }
   };
 }
 
@@ -111,7 +120,7 @@ test("an Ask mode is also selected by name when its id differs", async () => {
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -150,7 +159,7 @@ test("a mode change away from Ask is detected and the next question is refused",
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -165,7 +174,7 @@ test("a session refuses to open without an Ask mode", async () => {
     );
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -186,7 +195,7 @@ test("a session fails fast when the ACP entry exits at launch", async () => {
       await agent.dispose();
     }
   } finally {
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -234,7 +243,7 @@ test("closing the session interrupts the in-flight turn and releases the agent p
     ]);
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -311,7 +320,7 @@ test("the client refuses write and terminal requests and verifies the tools the 
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -377,7 +386,7 @@ test("read-only tool use is granted once, served inside the workspace only, and 
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -427,7 +436,7 @@ test("a prompt's captured reference serves its own version to fs/read_text_file"
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -481,7 +490,7 @@ test("cancelling interrupts an in-flight answer and frees the session for the ne
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -538,7 +547,7 @@ test("a prompt carries the tour step context and receives the complete answer", 
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -588,7 +597,7 @@ test("an ask session starts the ACP entry, advertises no write or terminal capab
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -622,7 +631,7 @@ test("an ask session announces the terminal authentication capability, like the 
     assert.deepEqual(capabilities._meta, { "terminal-auth": true });
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -641,7 +650,7 @@ test("an unresponsive agent fails startup within the deadline", async () => {
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -655,7 +664,7 @@ test("an agent session selects its exact read-only mode", async () => {
     const result = await session.prompt("Explain", { filePath: "anchor.js", description: "Constants", code: "const first = 1;" });
     assert.match(result.message, /Tour answer/);
     await session.close();
-  } finally { await agent.dispose(); workspace.cleanup(); }
+  } finally { await agent.dispose(); await workspace.cleanup(); }
 });
 
 
@@ -677,7 +686,7 @@ for (const behavior of ["default", "rogue"]) {
       }
       assert.equal(readLog(logPath).some(row => row.method === "session/set_mode"), false);
       await session.close();
-    } finally { await agent.dispose(); workspace.cleanup(); }
+    } finally { await agent.dispose(); await workspace.cleanup(); }
   });
 }
 
@@ -746,7 +755,7 @@ test("the configOptions capability is announced and the model a session announce
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -827,7 +836,7 @@ test("a requested model the agent offers is confirmed by set_config_option on th
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -855,7 +864,7 @@ test("a requested model the agent does not offer is asked nothing and keeps the 
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -885,7 +894,7 @@ test("a live model change counts only once the agent confirms it; a refusal keep
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 
   const refusedWorkspace = createWorkspace();
@@ -944,7 +953,7 @@ test("a model change the agent reports by itself is followed", async () => {
     }
   } finally {
     await agent.dispose();
-    workspace.cleanup();
+    await workspace.cleanup();
   }
 });
 
@@ -997,5 +1006,80 @@ test("a closed session sends session/close only to an agent that negotiated it",
     await plainAgent.dispose();
     negotiated.cleanup();
     plain.cleanup();
+  }
+});
+
+test("the graphical MCP server is excluded from the configuration relayed to the agent; other servers are preserved (ticket #461)", async () => {
+  // Spec #457 decision 3: the configurations relayed to an ACP agent never
+  // carry the graphical CodeTour reader server, and every other server the
+  // reader relays arrives unchanged. Observed on the wire: the fake agent
+  // records the exact `session/new` params it received.
+  const workspace = createWorkspace();
+  const logPath = path.join(workspace.workspace, "agent.log");
+  const agent = spawnAcpAgent(fakeAgentEntry(logPath));
+  const graphical = {
+    name: CODETOUR_GRAPHICAL_MCP_SERVER_NAME,
+    command: "/usr/bin/node",
+    args: ["/abs/path/experiments/mcp-apps/main.ts", "--stdio"],
+    env: []
+  };
+  const thirdParty = {
+    name: "filesystem",
+    command: "/usr/bin/node",
+    args: ["/abs/path/fs-server.js"],
+    env: []
+  };
+  try {
+    const session = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: agent,
+      cwd: workspace.workspace,
+      mcpServers: [graphical, thirdParty]
+    });
+    try {
+      const records = await waitForLog(logPath, found =>
+        found.some(record => record.method === "session/new")
+      );
+      const newSession = records.find(record => record.method === "session/new")!;
+      const relayed = (newSession.params as { mcpServers?: unknown[] }).mcpServers;
+      assert.deepEqual(
+        relayed,
+        [thirdParty],
+        "the agent receives every other server and never the graphical reader"
+      );
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await agent.dispose();
+    await workspace.cleanup();
+  }
+});
+
+test("no MCP server configuration is relayed to the agent by default (ticket #461)", async () => {
+  // Status quo pinned: a reader that relays no configuration sends an empty
+  // list, so no server — graphical or other — reaches the agent unless the
+  // reader explicitly relays one through the guarded seam.
+  const workspace = createWorkspace();
+  const logPath = path.join(workspace.workspace, "agent.log");
+  const agent = spawnAcpAgent(fakeAgentEntry(logPath));
+  try {
+    const session = await openAskSession({
+      agentProfileName: "Copilot",
+      transport: agent,
+      cwd: workspace.workspace
+    });
+    try {
+      const records = await waitForLog(logPath, found =>
+        found.some(record => record.method === "session/new")
+      );
+      const newSession = records.find(record => record.method === "session/new")!;
+      assert.deepEqual((newSession.params as { mcpServers?: unknown[] }).mcpServers, []);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await agent.dispose();
+    await workspace.cleanup();
   }
 });

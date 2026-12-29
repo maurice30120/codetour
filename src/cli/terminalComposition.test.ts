@@ -1,6 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentProfile } from "codetour-agent-management";
@@ -194,7 +195,7 @@ test("the composed reader probes the CODETOUR_ACP_COMMAND agent and lists the mo
     assert.equal(reader.getState().conversation.agent?.effective, true);
   } finally {
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -226,7 +227,7 @@ test("a refused model keeps the agent's own value and says so on the status line
     );
   } finally {
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -257,7 +258,7 @@ test("an agent that announces no model says so instead of inventing values", {
     assert.equal(reader.getState().picker?.notice, "agent-managed model");
   } finally {
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -309,7 +310,7 @@ test("the reader picks an installed agent and its model before sending a questio
     assert.doesNotMatch(readFileSync(copilotLog, "utf8"), /session\/prompt/);
   } finally {
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -337,7 +338,7 @@ test("no installed Agent Profile leaves the composed reader without an agent", {
     assert.match(reader.getState().picker?.hint ?? "", /r refresh/);
   } finally {
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -393,7 +394,7 @@ test("a terminal connection plan is displayed with its exact command and never r
   } finally {
     process.env.PATH = previousPath;
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -434,7 +435,7 @@ test("the terminal reader clears every conversation and releases its ACP session
     assert.equal(prompts[1][prompts[1].length - 1], "Fresh start?");
   } finally {
     await reader.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -495,9 +496,13 @@ test("a change of agent or model asked while an answer streams is ignored", {
     // The stop releases the session, so the composition leaves nothing behind.
     conversation.stop(0);
     assert.deepEqual(conversation.exchangesFor(0).map(exchange => exchange.interrupted), [true]);
+    await waitUntil(
+      () => (agentAlive(pid) ? undefined : true),
+      "the stopped agent process to exit"
+    );
   } finally {
     await conversation.dispose();
     await controller.dispose();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

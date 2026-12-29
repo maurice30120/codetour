@@ -50,7 +50,7 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0040 | — | [Install the standalone CLI per user from release archives](0040-install-the-standalone-cli-per-user-from-release-archives.md) |
 | 0042 | — | [Open one ACP session per Tour Step and reinject its history only when the session opens](0042-open-one-acp-session-per-tour-step-and-reinject-history-only-on-open.md) |
 | 0043 | — | [Build one Step Context for every reader, without ever substituting another version of the code](0043-build-one-step-context-for-every-reader-without-substituting-versions.md) |
-| 0044 | — | [Serve the web reader from the standalone CLI on loopback](0044-serve-the-web-reader-from-the-standalone-cli-on-loopback.md) |
+| 0044 | — | [Serve the web reader from the standalone CLI on loopback](0044-serve-the-web-reader-from-the-standalone-cli-on-loopback.md) — **superseded/historical (spec #457); file retained as design context** |
 | 0045 | — | [Leave the author's Mermaid fence to a Host that draws its own diagrams](0045-leave-the-mermaid-fence-to-a-host-that-draws-its-own-diagrams.md) |
 | 0046 | — | [Select the Tour and the Step with two session configuration options](0046-select-the-tour-and-the-step-with-two-session-configuration-options.md) |
 | 0047 | — | [Write a Step Block as one agent message, not a thread of its own](0047-write-a-step-block-as-one-agent-message.md) |
@@ -59,8 +59,11 @@ Before release 0.2.0 the records carried other numbers, and some were retired wi
 | 0050 | — | [Follow a change of Step with one location the Host's editor can open](0050-follow-a-step-change-with-one-location-the-host-can-open.md) |
 | 0052 | — | [Record the end-to-end verification of the corrected Zed path](0052-record-the-end-to-end-verification-of-the-corrected-zed-path.md) |
 | 0053 | — | [Name the one thread a reading lives in, and state each return to a Step](0053-name-the-one-thread-a-reading-lives-in-and-state-each-return.md) |
+| 0054 | — | [Propose Host registrations with displayed changes, and remove only what the CLI owns](0054-propose-host-registrations-with-displayed-changes-and-remove-only-what-the-cli-owns.md) |
+| 0055 | — | [Record the Zed MCP Apps host evaluation: NO-GO for the bundle, façade path unchanged](0055-record-the-zed-mcp-apps-host-evaluation.md) |
+| 0056 | — | [Open MCP App targets through declared per-surface Editor Adapters](0056-open-mcp-app-targets-through-declared-editor-adapters.md) |
 
-**Cross-branch numbering and retirement note.** `integration/428-poc-zed` still has a live 0051 and uses 0052 and 0053 for different records; this branch retired 0051 and uses 0052 and 0053. At the merge, keep this branch's retirement of 0051 — the target's record is superseded and its references must be updated — and renumber this branch's 0052 to 0054 and its 0053 to 0055 in one explicit `docs(adr)` commit containing the file renames and every docs, src and test reference update. Until that merge the sibling branches keep their own numbers under this explicit plan; neither side may silently keep a duplicate or competing 0051 decision.
+**Cross-branch numbering and retirement note.** `integration/428-poc-zed` still has a live 0051 and uses 0052 and 0053 for different records; this branch retired 0051 and now occupies 0052–0056, including **0054–0056** for the records above. The old 0052/0053 collision plan is historical only: those numbers are occupied and this index issues **no pending renumbering instruction**. At any future merge with `integration/428-poc-zed`, preserve this branch's retirement of 0051 and resolve every competing number explicitly in one `docs(adr)` commit containing any necessary file renames and every docs, src and test reference update; neither side may silently keep a duplicate or competing 0051 decision. Until then the sibling branches keep their own numbers, and no record is renumbered merely to fill a gap.
 
 Retired after 0.2.0 — **0051**, *Let the Host choose the Agent Profile that answers*: removed by spec #446, ticket #447 (ADR 0046's two selectors replaced the Host-chosen agent). The file is deleted and, per the rule above, the number stays a gap; this note is its marker in the index, the table below staying scoped to pre-0.2.0 former numbers.
 

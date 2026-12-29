@@ -60,6 +60,14 @@ class ScriptedModelResponder implements ConversationResponder {
   adopt = true;
   /** An answer the test keeps in flight, so the streaming state is observable. */
   hold: Promise<string> | undefined;
+  /** A confirmation the test can hold back to exercise request ordering. */
+  modelConfirmation: Promise<void> | undefined;
+  /** A transport failure the test can return from the confirmation request. */
+  modelFailure: Error | undefined;
+  /** A probe whose announced models can be published before its promise settles. */
+  settle: (() => Promise<void>) | undefined;
+  /** The confirmed model each prompt actually observed, in order. */
+  readonly promptedModels: string[] = [];
 
   identity(): StepChatAgentIdentity {
     return this.agent;
@@ -69,12 +77,17 @@ class ScriptedModelResponder implements ConversationResponder {
     return this.selector;
   }
 
-  selectModel(value: string): void {
+  selectModel(value: string): void | Promise<void> {
     this.requested.push(value);
-    if (!this.adopt) return;
-    if (!this.selector?.values.some(option => option.value === value)) return;
-    this.selector = { ...this.selector, value };
-    this.agent = { ...this.agent, model: value };
+    if (this.modelFailure) return Promise.reject(this.modelFailure);
+    const apply = () => {
+      if (!this.adopt) return;
+      if (!this.selector?.values.some(option => option.value === value)) return;
+      this.selector = { ...this.selector, value };
+      this.agent = { ...this.agent, model: value };
+    };
+    if (this.modelConfirmation) return this.modelConfirmation.then(apply);
+    apply();
   }
 
   openSession(): AgentSession {
@@ -84,7 +97,10 @@ class ScriptedModelResponder implements ConversationResponder {
       models: () => (responder.selector
         ? { options: responder.selector.values, model: responder.selector.value }
         : undefined),
-      prompt: () => Promise.resolve(responder.hold ?? "Fake answer"),
+      prompt: () => {
+        responder.promptedModels.push(responder.agent.model ?? "");
+        return Promise.resolve(responder.hold ?? "Fake answer");
+      },
       cancel: () => undefined,
       close: async () => undefined
     };
@@ -129,6 +145,41 @@ test("the reader opens the model picker on `m` with the models the agent announc
   await reader.close();
 });
 
+test("the picker uses the confirmed model when a probe publishes values before settling", async () => {
+  const responder = new ScriptedModelResponder();
+  const announced = responder.selector!;
+  responder.selector = undefined;
+  responder.agent = { agent: "Copilot", effective: false };
+  let release!: () => void;
+  const settling = new Promise<void>(resolve => { release = resolve; });
+  responder.settle = () => {
+    // The catalogue records the probe's configOptions before its caller's
+    // awaited probeUnverified() continuation runs. Publish that same state
+    // while holding the continuation back deterministically.
+    responder.selector = announced;
+    return settling;
+  };
+  const reader = harness(responder);
+  await reader.open();
+  try {
+    reader.pressKey({ key: "m" });
+    assert.deepEqual(
+      reader.getState().picker?.items.map(item => item.label),
+      ["Fast", "Balanced", "Smart"]
+    );
+    // Smart is the confirmed row, so one row up is Balanced. This key sequence
+    // must not depend on whether the probe's promise continuation has run.
+    reader.pressKey({ key: "ArrowUp" });
+    reader.pressKey({ key: "Enter" });
+    release();
+    await flushed();
+    assert.deepEqual(responder.requested, ["balanced"]);
+  } finally {
+    release();
+    await reader.close();
+  }
+});
+
 test("choosing a model applies it to the session and displays the confirmed Effective Model", async () => {
   const responder = new ScriptedModelResponder();
   const reader = harness(responder);
@@ -150,6 +201,94 @@ test("choosing a model applies it to the session and displays the confirmed Effe
     "the status line names the confirmed model: " +
     JSON.stringify(reader.getState().status.rightSegments));
   await reader.close();
+});
+
+test("a question waits for a requested model confirmation before prompting", async () => {
+  const responder = new ScriptedModelResponder();
+  let confirm: (() => void) | undefined;
+  responder.modelConfirmation = new Promise<void>(resolve => { confirm = resolve; });
+  const reader = harness(responder);
+  await reader.open();
+  reader.pressKey({ key: "m" });
+  reader.pressKey({ key: "ArrowUp" });
+  reader.pressKey({ key: "Enter" });
+
+  const asking = reader.ask("Why?");
+  await flushed();
+  const beforeConfirmation = [...responder.promptedModels];
+  confirm?.();
+  await asking;
+  try {
+    assert.deepEqual(beforeConfirmation, [], "no prompt overtakes the pending confirmation");
+    assert.deepEqual(responder.promptedModels, ["balanced"], "the prompt observes the confirmed model");
+    await reader.ask("Later?");
+    assert.deepEqual(responder.promptedModels, ["balanced", "balanced"], "a settled selection blocks no later question");
+  } finally {
+    await reader.close();
+  }
+});
+
+test("navigation during model confirmation refuses the stale question", async () => {
+  const responder = new ScriptedModelResponder();
+  let confirm: (() => void) | undefined;
+  responder.modelConfirmation = new Promise<void>(resolve => { confirm = resolve; });
+  const reader = harness(responder);
+  await reader.open();
+  reader.pressKey({ key: "m" });
+  reader.pressKey({ key: "ArrowUp" });
+  reader.pressKey({ key: "Enter" });
+
+  const asking = reader.ask("Why?");
+  reader.pressKey({ key: "ArrowRight" });
+  await flushed();
+  confirm?.();
+  await asking;
+  try {
+    assert.equal(reader.getState().currentStep, 1);
+    assert.deepEqual(responder.promptedModels, [], "a hidden old Step receives no stale prompt");
+  } finally {
+    await reader.close();
+  }
+});
+
+test("a rejected model confirmation does not block current or later questions", async () => {
+  const responder = new ScriptedModelResponder();
+  responder.modelFailure = new Error("confirmation failed");
+  const reader = harness(responder);
+  await reader.open();
+  try {
+    reader.pressKey({ key: "m" });
+    reader.pressKey({ key: "ArrowUp" });
+    reader.pressKey({ key: "Enter" });
+    await reader.ask("First?");
+    assert.deepEqual(responder.promptedModels, ["smart"]);
+    assert.ok(reader.getState().status.rightSegments.includes("model: confirmation failed"));
+    await reader.ask("Later?");
+    assert.deepEqual(responder.promptedModels, ["smart", "smart"]);
+  } finally {
+    await reader.close();
+  }
+});
+
+test("a refused model keeps the agent value for current and later questions", async () => {
+  const responder = new ScriptedModelResponder();
+  responder.adopt = false;
+  const reader = harness(responder);
+  await reader.open();
+  try {
+    reader.pressKey({ key: "m" });
+    reader.pressKey({ key: "ArrowUp" });
+    reader.pressKey({ key: "Enter" });
+    await reader.ask("First?");
+    assert.deepEqual(responder.promptedModels, ["smart"]);
+    assert.equal(reader.getState().conversation.agent?.model, "smart");
+    assert.ok(reader.getState().status.rightSegments.includes("model: Balanced refused"));
+    await reader.ask("Later?");
+    assert.deepEqual(responder.promptedModels, ["smart", "smart"]);
+    assert.equal(reader.getState().conversation.agent?.model, "smart");
+  } finally {
+    await reader.close();
+  }
 });
 
 test("a model the agent refuses becomes a visible error and its own value stays displayed", async () => {

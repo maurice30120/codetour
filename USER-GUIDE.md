@@ -441,7 +441,8 @@ Use Edit in the CodeTour tree or comment toolbar. The extension opens an untitle
 CodeTour uses **one MCP App interface** for every compatible host. Browser
 playback no longer has a custom CodeTour HTTP reader or a static HTML export.
 The CLI options `--renderer web`, `--renderer html` and `--no-open` have
-been removed (issue #457).
+been removed (issue #457); the CLI accepts only `--renderer terminal` (the
+default) and `--renderer vscode`, and refuses the removed names.
 
 To read a Tour in VS Code, connect the CodeTour MCP Apps server to Copilot
 and invoke `show_codetour`. See
@@ -453,9 +454,124 @@ server in local HTTP mode and connect it to the upstream
 The browser itself is not a host: basic-host supplies the generic sandbox and
 MCP bridge. See [browser setup](experiments/mcp-apps/README.md).
 
-The MCP Apps reader is experimental. It currently provides Tour and Step
-selectors, previous/next navigation, and the step description as source text.
-Full Markdown/Mermaid rendering, code/diff navigation, and Step conversations
-have not yet been validated in the new UI; those features are not promised
-by this initial migration. Terminal playback and the VS Code extension remain
-separate non-browser integrations.
+### Running from the installed CLI (no checkout)
+
+The standalone archive ships both integrations behind the installed `codetour`
+launcher (ticket #471), so a Host needs no development checkout:
+
+```bash
+# stdio Host (VS Code): the server speaks MCP on stdin and stdout
+codetour mcp-app serve --stdio
+
+# browser Host (basic-host): Streamable HTTP on the loopback interface only
+codetour mcp-app serve --http --port 3001
+
+# the ACP agent a Host drives
+codetour acp serve
+```
+
+`mcp-app serve` requires exactly one explicit transport; the HTTP transport
+binds `127.0.0.1` only and there is no public-server option. The reader server
+is reading-only (ADR 0038 exception): the `ui://codetour/reader` resource, the
+app-only `show_codetour` opening tool (global and thread Entrypoints, with an
+explicit default-off model-opening opt-in; its result is a minimal
+acknowledgement that carries no reading data, ticket #461), the app-only
+`codetour_reading` tool the View uses to fetch the current reading itself, and
+the app-only `codetour_step` selection tool — no generation tool and no Tour
+write capability. A trusted Host declaration (ADR 0056) additionally exposes
+the app-only `codetour_open` action for the current validated target and diff
+sides; without one, that tool is absent and `ui/open-link` is unchanged, as it
+is for supported http(s) links even with an adapter. The reading surface
+covers Tour and Step selection, rich sanitized Markdown descriptions with
+images and Mermaid diagrams, and the shared Step Context code windows, diffs
+and Code Provenance. The workspace is the Git worktree of
+`CODETOUR_WORKSPACE` when set, and of the current directory otherwise. Nothing
+starts either server automatically and `--install` writes no MCP server
+declaration; a Host launches the command itself. The single-file UI ships as
+`dist/mcp-app.html` inside the archive. See
+[the standalone distribution notes](src/cli/standalone-distribution.md) for the
+full contract.
+
+### Registering a Host from the CLI (ticket #472)
+
+Instead of hand-writing the Host configuration, the installed CLI can propose
+it, show the exact changes, and apply them only after your approval:
+
+```bash
+codetour host list            # every proposal and its state; writes nothing
+codetour host setup vscode    # propose the workspace .mcp.json MCP entry
+codetour host setup zed       # propose the user settings.json ACP entry
+codetour host remove vscode   # remove only the entries this CLI owns
+```
+
+`host setup` prints the target file, the key path and the exact JSON entry,
+then asks one approval in an interactive terminal. Any answer but an explicit
+`y`/`yes` — including pressing Enter or Ctrl-D — refuses, and nothing is
+written; without a terminal the plan is displayed but cannot be approved.
+Today the supported proposals are the VS Code MCP Apps reader (workspace-root
+`.mcp.json`, `mcpServers.codetourApp` launching `codetour mcp-app serve
+--stdio` for the current Git worktree) and the Zed ACP agent (user
+`settings.json`, `agent_servers.CodeTour` launching `codetour acp serve`).
+The VS Code proposal also displays the trusted `CODETOUR_EDITOR_ADAPTER`
+declaration (`vscode-cli`, `code`, `["--goto"]` by default) and records the
+approving shell's `PATH` in the entry's `env`, so the reader's agent picker
+discovers and spawns the installed agent CLIs even when VS Code was launched
+from the Dock or Spotlight with the minimal GUI PATH.
+
+**Privacy warning — do not commit the generated entry.** Its `env` contains
+machine-specific `PATH` and absolute workspace data, so the workspace
+`.mcp.json` entry **must not be committed to source control**; keep it local to
+this machine. `host setup` displays this warning before asking for approval.
+Retaining the approval-gated setup-shell PATH is an explicit accepted POC
+judgement, not a removed data flow. Run
+`CODETOUR_VSCODE_CLI=code-insiders codetour host setup vscode` — or set that
+variable to an absolute CLI path — to record Insiders explicitly. Older entries
+without the declaration are conflicts and remain untouched; Zed is unchanged.
+See [VS Code setup](experiments/mcp-apps/VSCODE.md) for the exact JSON and the
+workspace-confinement and no-shell rules.
+Capabilities a Host does not have are reported and never written (VS Code has
+no documented external-ACP surface; Zed MCP Apps is still under evaluation),
+and a key that already holds a different entry is reported as a conflict and
+left untouched. Configuration files are read as strict JSON: a file with
+comments (JSONC, common in Zed settings) is refused untouched — edit it by
+hand in that case. Re-running an approved setup changes nothing, and each
+applied entry is launch-verified by completing the MCP or ACP handshake the
+Host would perform. `host remove` deletes only an entry that still matches
+exactly what this CLI wrote — user edits, other installations and all
+third-party settings are preserved and reported. See ADR 0054 for the decision
+record.
+
+### Building and running from a clean checkout
+
+The server imports CodeTour's production TypeScript, whose `codetour-*`
+package imports resolve to each package's built `dist/`. The experiment's
+build compiles every transitive workspace package before the UI bundle, so a
+clean checkout needs no pre-existing artifacts (ticket #459):
+
+```bash
+# From the repository root
+npm ci
+npm ci --prefix packages/description-renderer
+npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund
+npm run build --prefix experiments/mcp-apps   # renderer + agent-management + UI bundle
+CODETOUR_WORKSPACE=/absolute/path/to/worktree npm run start --prefix experiments/mcp-apps -- --http
+```
+
+`npm run start` (and `start:stdio`) rebuilds first, so the reader is
+executable from a clean install without a separate build step. The server
+listens on `127.0.0.1:3001/mcp` by default (`PORT` overrides). Two automated
+suites guard this flow on Linux, Windows and macOS in CI:
+`test:clean-install` (rebuild from zero artifacts, then boot and discover)
+and `test:contract` (official MCP client: tool discovery, resource read,
+real Tour Step selection, and refused invalid or out-of-workspace selections
+leaving the current selection intact).
+
+The MCP Apps reader is experimental. Automated contracts cover Tour and Step
+selection, sanitized Markdown/Mermaid, shared code and diff reading, explicit
+conversations and review comments, and declared editor opening with fake CLIs.
+Terminal playback and the VS Code extension remain separate non-browser
+integrations. Real-Host painting and editor GUI behavior are distinct manual
+gates: see `experiments/mcp-apps/README.md` for the basic-host evidence and
+`experiments/mcp-apps/VSCODE.md` for the current VS Code status. The parent's
+real VS Code click-through remains open; this change did not drive a real Host
+or modify real settings. Zed remains governed by ticket #473's NO-GO record.

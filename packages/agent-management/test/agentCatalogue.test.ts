@@ -13,6 +13,7 @@ import {
   type AgentProfileView
 } from "../src/agentCatalogue";
 import { createFallbackStepChatResponder } from "../src/fallbackStepChatAgent";
+import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME } from "../src/mcpServerGuard";
 import { piAcpEntry } from "../src/piReadonlyLauncher";
 import { StepChatAgentUnavailableError } from "../src/stepChatContract";
 
@@ -117,6 +118,27 @@ test("the catalogue is a versioned constant in explicit rank order", () => {
     assert.equal(byName.get("Pi")?.useDefaultMode, true);
     assert.equal(byName.get("Pi")?.modeId, undefined);
   }
+});
+
+test("the Copilot launch disables the graphical reader server by its one shared name", () => {
+  // Spec #457 follow-up to #461: the #461 relay guard only sees the MCP
+  // configurations CodeTour relays, never what an agent discovers on its own
+  // from the workspace. The Copilot launch entry therefore also disables the
+  // graphical reader server by name, so an agent-side discovery of the
+  // workspace `.mcp.json` never starts a second reader.
+  const copilot = catalogueProfiles("/workspace").find(profile => profile.name === "Copilot");
+  assert.ok(copilot, "Copilot is launchable on this platform");
+  const args = copilot.entry.args ?? [];
+  const flag = args.indexOf("--disable-mcp-server");
+  assert.ok(flag >= 0, "the Copilot entry disables an MCP server by name");
+  assert.ok(flag + 1 < args.length, "the flag carries its server name");
+  // One owner of the server identity: the launch flag names the very constant
+  // the #461 relay guard filters by and the Host registration writes, not a
+  // duplicated literal that could drift from them.
+  assert.equal(args[flag + 1], CODETOUR_GRAPHICAL_MCP_SERVER_NAME);
+  // The canonical name itself is the wire contract with Hosts (the name
+  // experiments/mcp-apps/VSCODE.md documents and `host setup vscode` writes).
+  assert.equal(CODETOUR_GRAPHICAL_MCP_SERVER_NAME, "codetourApp");
 });
 
 test("a launcher-less Pi reports a connection error and is never launched", async () => {

@@ -11,6 +11,7 @@ import {
 } from "./stepChatAgent";
 import {
   StepChatAgentUnavailableError,
+  StepChatAnswerIncompleteError,
   type StepChatAgentIdentity,
   type StepChatResponder
 } from "./stepChatContract";
@@ -140,6 +141,11 @@ export function createFallbackStepChatResponder(
             return answer;
           } catch (error) {
             if (attempt !== generation) throw error;
+            // An answer the agent ended without completing is not a profile
+            // availability failure (spec #457/#465): the agent answered, so
+            // its profile is not degraded and no other agent is spliced into
+            // the question, whatever streamed before the stop reason arrived.
+            if (error instanceof StepChatAnswerIncompleteError) throw error;
             // A visible answer belongs to one agent; never splice another into it.
             if (streamed) throw error;
             const reason = messageOf(error);
