@@ -1,5 +1,9 @@
 # CodeTour MCP Apps spike — #457
 
+The combined Zed, MCP App and ACP server branch is documented in
+[INTEGRATION.md](INTEGRATION.md), including source branches, merge decisions,
+cross-interface navigation and validation results.
+
 **Single-interface contract:** this MCP App bundle is the only graphical CodeTour UI to develop for VS Code, browser Hosts and future Zed support. There will be **no bespoke CodeTour Web frontend**; the Web case uses an unmodified, generic MCP Apps Host such as the official `basic-host`. A normal browser is not itself an MCP Apps Host.
 
 This is a **separate experiment** based on the ongoing Zed ACP port (#428, #446).

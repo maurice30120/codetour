@@ -534,6 +534,25 @@ declaration; a Host launches the command itself. The single-file UI ships as
 [the standalone distribution notes](src/cli/standalone-distribution.md) for the
 full contract.
 
+### Reading in Zed through ACP
+
+Register `codetour acp serve` as the external CodeTour agent. The Host Session
+offers Tour and Step selectors; same-title Tours carry a distinguishing path.
+The Step selector marks the current Step with ▶, a successfully displayed Step
+with ✓, and an unread Step with ○.
+
+Type `/next` or `/prev` to move locally, or `/diff` to open the selected Step's
+declared comparison in the native editor. These exact commands call no model;
+an ordinary question goes to that Step's conversation. Returning to a Step
+retains its completed exchanges. Blocks show the numbered title, visit line,
+comparison when present, description and closing rule. History is append-only;
+Focus and Compact views remain unavailable.
+
+Zed's ACP integration and hosting the graphical MCP App are separate
+capabilities. The recorded Zed evaluation is NO-GO for the MCP App bundle;
+the ACP reading path remains available. See the [Zed evaluation](experiments/mcp-apps/ZED.md)
+and the [combined integration record](experiments/mcp-apps/INTEGRATION.md).
+
 ### Registering a Host from the CLI (ticket #472)
 
 Instead of hand-writing the Host configuration, the installed CLI can propose
