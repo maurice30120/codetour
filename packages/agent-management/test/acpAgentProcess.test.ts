@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -48,6 +48,25 @@ function envProbeEntry(outPath: string, env?: Record<string, string>): AcpAgentE
 
 function readEnv(outPath: string): SeenEnv {
   return JSON.parse(readFileSync(outPath, "utf8")) as SeenEnv;
+}
+
+async function waitFor<T>(check: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const value = check();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 test("every ACP agent CodeTour launches carries the child marker", async () => {
@@ -101,4 +120,78 @@ test("a host-style spawn from the same process carries no marker", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("dispose waits for stdio close and shares an in-flight disposal", {
+  timeout: 20_000
+}, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "codetour-acp-close-"));
+  const releasePath = path.join(dir, "release");
+  const holderPath = path.join(dir, "holder-pid");
+  const holderScript = `
+    const fs = require("fs");
+    const release = process.argv[1];
+    const timer = setInterval(() => {
+      try { fs.readFileSync(release); } catch { return; }
+      clearInterval(timer);
+      process.exit(0);
+    }, 10);
+    setTimeout(() => process.exit(0), 10_000).unref();
+  `;
+  const directScript = `
+    const fs = require("fs");
+    const { spawn } = require("child_process");
+    const holder = spawn(process.execPath,
+      ["-e", ${JSON.stringify(holderScript)}, process.argv[2]],
+      { cwd: process.cwd(), stdio: ["ignore", "inherit", "inherit"] }
+    );
+    holder.unref();
+    fs.writeFileSync(process.argv[1], String(holder.pid));
+    setTimeout(() => process.exit(0), 50);
+  `;
+  const agent = spawnAcpAgent({
+    command: process.execPath,
+    args: ["-e", directScript, holderPath, releasePath],
+    cwd: dir
+  });
+  let first: Promise<void> | undefined;
+  let second: Promise<void> | undefined;
+  let holderPid: number | undefined;
+  let disposedBeforeRelease: { first: boolean; second: boolean } | undefined;
+  try {
+    assert.equal(await agent.exited, 0, "the direct child exited");
+    holderPid = Number(readFileSync(holderPath, "utf8"));
+    assert.ok(holderPid > 0 && alive(holderPid), "the descendant still holds stdio");
+
+    let firstDisposed = false;
+    let secondDisposed = false;
+    first = agent.dispose().then(() => { firstDisposed = true; });
+    second = agent.dispose().then(() => { secondDisposed = true; });
+    void first.catch(() => undefined);
+    void second.catch(() => undefined);
+    for (let turn = 0; turn < 3; turn++) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    disposedBeforeRelease = { first: firstDisposed, second: secondDisposed };
+  } finally {
+    writeFileSync(releasePath, "release");
+    const pending = [first, second].filter(
+      (promise): promise is Promise<void> => promise !== undefined
+    );
+    const settled = await Promise.allSettled(pending);
+    if (holderPid !== undefined) {
+      await waitFor(() => (alive(holderPid!) ? undefined : true), "the stdio holder to exit");
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    await agent.dispose();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const result of settled) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+  assert.deepEqual(
+    disposedBeforeRelease,
+    { first: false, second: false },
+    "both callers must wait for stdio close, not only the direct child's exit"
+  );
 });

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -86,7 +87,9 @@ function harness(behavior?: string): EngineHarness {
     conversations: new StepConversations(agents),
     cleanup: async () => {
       await controller.dispose();
-      rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+      // Node 24.18's synchronous rmSync does not retry Windows EPERM. The
+      // asynchronous rimraf does, with a bound; persistent failures still throw.
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 }
