@@ -1,6 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -148,7 +149,9 @@ test("the terminal and VS Code pick the same Agent Profile from one catalogue", 
     await reader.close();
     await closeStepChatAgents();
     setStepChatAgentController(undefined);
-    rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+    // Dispose first, then use the asynchronous rimraf whose Windows EPERM
+    // retries work on the pinned Node 24.18; the bound never hides failure.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

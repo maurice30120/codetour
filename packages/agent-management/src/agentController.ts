@@ -244,6 +244,8 @@ function availabilityDetail(availability: AgentAvailability): string | undefined
 class ControllerSession implements AgentSession {
   private responder: StepChatResponder;
   private closed = false;
+  /** The one close promise, shared with a controller disposing concurrently. */
+  private closing: Promise<void> | undefined;
   /** True while the message in flight was stopped by the reader. */
   private interrupted = false;
 
@@ -304,13 +306,21 @@ class ControllerSession implements AgentSession {
     this.responder.cancel?.();
   }
 
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
+  close(): Promise<void> {
+    if (this.closing) {
+      return this.closing;
     }
     this.closed = true;
-    this.controller.forget(this);
-    await this.responder.dispose?.();
+    this.closing = (async () => {
+      try {
+        await this.responder.dispose?.();
+      } finally {
+        // Keep the session visible to controller.dispose() until its actual
+        // disposal settles; forgetting it earlier strands an in-flight close.
+        this.controller.forget(this);
+      }
+    })();
+    return this.closing;
   }
 
   /** The Agent Profile this conversation currently addresses, if any. */

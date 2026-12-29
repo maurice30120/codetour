@@ -74,18 +74,20 @@ export function spawnAcpAgent(entry: AcpAgentEntry): AcpAgentProcess {
     child.once("error", reject);
     child.once("exit", (code: number | null) => resolve(code));
   });
+  /** Process exit can precede stdio close; disposal must cover both. */
+  const closed: Promise<number | null> = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code: number | null) => resolve(code));
+  });
+  void closed.catch(() => undefined);
 
   const stream = acp.ndJsonStream(
     Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
   );
 
-  let disposed = false;
-  const dispose = async () => {
-    if (disposed) {
-      return;
-    }
-    disposed = true;
+  let disposal: Promise<void> | undefined;
+  const dispose = (): Promise<void> => disposal ??= (async () => {
     if (child.exitCode === null && !child.killed) {
       child.kill("SIGTERM");
       const killTimeout = setTimeout(() => {
@@ -97,7 +99,10 @@ export function spawnAcpAgent(entry: AcpAgentEntry): AcpAgentProcess {
     } else {
       await exited.catch(() => undefined);
     }
-  };
+    // Node can emit exit before stdio close. Every caller shares this wait so
+    // none can release the workspace while those handles remain open.
+    await closed.catch(() => undefined);
+  })();
 
   return { stream, exited, dispose };
 }
