@@ -102,3 +102,50 @@ test("root and CI script commands explicitly discover the identity regression", 
     assert.ok(command.split(/\s+/).includes(file), "CI lists the identity regression: " + command);
   }
 });
+
+test("all macOS suites share one sequential job", () => {
+  const jobs = [];
+  let currentJob;
+  let inJobs = false;
+  for (const line of readFileSync(workflowPath, "utf8").split(/\r?\n/)) {
+    if (line === "jobs:") {
+      inJobs = true;
+      continue;
+    }
+    if (!inJobs) continue;
+    if (line.length > 0 && !/^\s/.test(line)) break;
+    const match = line.match(/^  ([\w-]+):\s*$/);
+    if (match) {
+      currentJob = { name: match[1], lines: [] };
+      jobs.push(currentJob);
+    } else if (currentJob) {
+      currentJob.lines.push(line);
+    }
+  }
+
+  const requestsMacos = job => job.lines.some(line =>
+    /^    runs-on:\s*macos-/i.test(line) ||
+    /^        os:\s*\[[^\]]*\bmacos-/i.test(line)
+  );
+  const macosJobs = jobs.filter(requestsMacos);
+  assert.equal(macosJobs.length, 1, "exactly one job requests a macOS runner");
+  assert.equal(macosJobs[0].name, "test-macos");
+
+  const macosLines = macosJobs[0].lines;
+  const commandIndex = command => macosLines.findIndex(line => line.trim() === `run: ${command}`);
+  const installIndex = commandIndex("npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund");
+  const cleanInstallIndex = commandIndex("npm run test:clean-install --prefix experiments/mcp-apps");
+  const contractIndex = commandIndex("npm run test:contract --prefix experiments/mcp-apps");
+  const standaloneIndex = commandIndex("npm run test:standalone");
+  assert.notEqual(installIndex, -1, "the macOS job installs the MCP experiment dependencies");
+  assert.notEqual(cleanInstallIndex, -1, "the macOS job runs the MCP clean-install suite");
+  assert.notEqual(contractIndex, -1, "the macOS job runs the MCP contract suite");
+  assert.ok(standaloneIndex >= 0 && standaloneIndex < installIndex && installIndex < cleanInstallIndex && cleanInstallIndex < contractIndex,
+    "the MCP install and suites run sequentially after all existing root Darwin suites");
+
+  const mcpApps = jobs.find(job => job.name === "mcp-apps");
+  assert.ok(mcpApps, "the mcp-apps job remains present");
+  const matrixOs = mcpApps.lines.find(line => /^        os:/.test(line));
+  assert.ok(matrixOs, "the mcp-apps job retains its OS matrix");
+  assert.doesNotMatch(matrixOs, /\bmacos-/i, "the mcp-apps matrix no longer requests macOS");
+});

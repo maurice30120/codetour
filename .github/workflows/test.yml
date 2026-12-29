@@ -69,14 +69,14 @@ jobs:
 
   mcp-apps:
     # Validate the standard MCP Apps server with the official MCP v2 client on
-    # every desktop OS (ticket #459). This test does not substitute for the
-    # manual upstream basic-host UI test. macOS uses the Intel image for the
-    # same runner-acquisition reason as the test-macos job below.
+    # Linux and Windows (ticket #459). The same suites run on macOS in the
+    # single test-macos job below, avoiding a second macOS runner acquisition.
+    # This test does not substitute for the manual upstream basic-host UI test.
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -95,14 +95,16 @@ jobs:
       - name: Verify MCP Apps contract
         run: npm run test:contract --prefix experiments/mcp-apps
 
-  # Darwin suites. The hosted arm64 macOS pool (macos-latest) repeatedly fails
-  # to hand out a runner inside GitHub's 15-minute acquisition limit, which
-  # cancelled this job on every recent push to the default branch. The Intel
-  # image runs the same Darwin code paths, and the arch-specific rasterizer
-  # binaries are proved by the Release workflow, on one runner per target.
+  # All Darwin and MCP Apps macOS suites share this job sequentially to reduce
+  # runner-acquisition contention. Hosted runs 52501430934 and 52506588622 each
+  # cancelled both macos-15-intel jobs after 15 minutes with zero steps; across
+  # three runs, five of six macOS acquisitions cancelled. This does not guarantee
+  # runner availability. The Intel image runs the same Darwin code paths, and
+  # the arch-specific rasterizer binaries are proved by the Release workflow,
+  # on one runner per target.
   test-macos:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
-    timeout-minutes: 45
+    timeout-minutes: 90
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -133,3 +135,9 @@ jobs:
         run: npm run package
       - name: Test standalone distribution
         run: npm run test:standalone
+      - name: Install MCP Apps experiment dependencies
+        run: npm install --prefix experiments/mcp-apps --no-package-lock --no-audit --no-fund
+      - name: Verify clean-install build and server boot
+        run: npm run test:clean-install --prefix experiments/mcp-apps
+      - name: Verify MCP Apps contract
+        run: npm run test:contract --prefix experiments/mcp-apps
