@@ -22,6 +22,13 @@ This section records the editor-adapter follow-up; the ticket #463 sections belo
 
 ### Declare the VS Code adapter explicitly
 
+> **Privacy warning — do not commit this entry.** The `env` below contains the
+> approving shell's machine-specific `PATH` and the absolute workspace path.
+> This workspace `.mcp.json` entry **must not be committed to source control**;
+> keep it local to this machine. For this POC, retaining the approval-gated
+> setup-shell PATH is an explicit accepted judgement, not a removed data flow.
+> `codetour host setup vscode` displays the same warning before approval.
+
 Add one string-valued environment entry to the existing `mcpServers.codetourApp` registration (ADR 0056). Use the absolute CLI path for the actual VS Code variant:
 
 ```json
@@ -60,7 +67,10 @@ server discovers and spawns the same agents a terminal launch would.
 `codetour host setup vscode` records it automatically from the approving
 shell; a hand-written registration must add it explicitly. No machine path is
 hardcoded in the product, and the catalogue's commands, arguments and
-read-only confinement are unchanged.
+read-only confinement are unchanged. The ready proposal prints the privacy
+warning above **before** its approval question; the scripted-terminal regression
+asserts that ordering and that refusal still writes nothing, while the separate
+PATH-recording regression proves the setup-shell PATH is retained.
 
 The proposal displays the exact JSON before approval. An older entry without the declaration is a **conflict** and is preserved, not silently migrated or removed; add the displayed environment entry manually or create a fresh registration after reviewing the conflict.
 
@@ -71,7 +81,7 @@ An ACP agent CodeTour launches to answer a Step question runs with this workspac
 1. **Launch flag (Copilot profile).** The catalogue's Copilot entry passes `--disable-mcp-server codetourApp` — the same canonical name constant (`CODETOUR_GRAPHICAL_MCP_SERVER_NAME`) the #461 relay guard filters by and this registration writes, so the three owners never drift.
 2. **Environment marker + server refusal (every agent).** Every ACP agent process CodeTour launches carries the `CODETOUR_ACP_AGENT_CHILD` marker, stamped only at the agent spawn seam. `codetour mcp-app serve` refuses to start when it inherits that marker — non-zero exit, a stderr diagnostic naming the marker, no tool registered, no transport bound — whatever name the agent registered the server under and whichever agent discovered the file. A Host's own spawn carries no marker and serves normally; the CLI's self-stamped `CODETOUR_CLI_ENTRY` never triggers the refusal.
 
-Both are pinned by automated tests at the catalogue, spawn and shipped-bundle seams. **Not live-verified here:** that the real Copilot CLI honors `--disable-mcp-server` in `--acp` mode by not spawning the server, and that an agent passes the marker env through to the MCP servers it spawns — those remain manual gates, with the exact steps in `spec-457-notes/implementation-recursive-mcp.md`.
+Both are pinned by automated tests at the catalogue, spawn and shipped-bundle seams. **Not live-verified here:** that the real Copilot CLI honors `--disable-mcp-server` in `--acp` mode by not spawning the server, and that an agent passes the marker env through to the MCP servers it spawns. The remaining manual gate is self-contained: in a disposable fixture workspace with this registration present, start a real Copilot ACP session, ask one Step question, and inspect its journal and child-process environment for (1) no second `codetourApp` launch and (2) `CODETOUR_ACP_AGENT_CHILD=1` inherited by any agent-spawned server. Record both outcomes as PASS or FAIL; until that real-host run, neither behavior is claimed live-verified.
 
 ### The common opening port
 
@@ -81,7 +91,7 @@ With a valid declaration, the reading carries `editorOpen: true` and the server 
 { "sessionId": "…", "revision": 7, "target": "target" }
 ```
 
-`target` is `target`, `base` or `arrival`. The server restores that session, refuses a stale revision, and derives the path from the current shared Tour Anchor or Step Diff Link decision. It does not accept a path, URL, command, argument list or `shell` from the model or View. The configured command and args never appear in the reading. The adapter resolves lexical and native-real paths, requires an existing file inside the canonical Tour Workspace, and spawns with `shell: false`; the validated `path:line` follows the configured args ending in `--goto`. Diff sides use line 1 because their links display no line position. A snapshot under a linked worktree's external Git directory is outside that workspace and is refused.
+`target` is `target`, `base` or `arrival`. The server restores that session and runs `conversation.select` to observe the current Step and release the Step left behind **before** it refuses a stale revision or derives a path from the shared Tour Anchor or Step Diff Link decision. The real-server/fake-agent regression proves old-process release, no editor launch on refusal, and binding of the next real prompt to the new Step. The server does not accept a path, URL, command, argument list or `shell` from the model or View. The configured command and args never appear in the reading. The adapter resolves lexical and native-real paths, requires an existing file inside the canonical Tour Workspace, and spawns with `shell: false`; the validated `path:line` follows the configured args ending in `--goto`. Diff sides use line 1 because their links display no line position. A snapshot under a linked worktree's external Git directory is outside that workspace and is refused.
 
 Without a declaration, `codetour_open` is absent and the View keeps `ui/open-link` with its copyable limit. Supported http(s) links always keep `ui/open-link`, even with an adapter. Malformed declarations and unknown adapter types fail closed. Opening starts no agent and sends no prompt; navigation remains model-free.
 
@@ -148,6 +158,7 @@ Grepping the installed, minified build artifacts on 2026-12-28:
 | Inline / panel display | inline **verified** (#460) | **unverified** | inline render **verified live** (parent session: the MCP App rendered inline in Copilot Chat); panel **absent per docs** |
 | Quick navigation (Prev/Next/select) | **verified** (#460) + automated both transports | **unverified** | automated stdio contract + live Next/Previous **verified** (parent session) |
 | Editor navigation | #468 Host link preserved; ADR 0056 adapter covered by automated fake-CLI contracts; basic-host not re-measured | **unverified** | direct `code-insiders --goto` **verified**; Next → Open in editor **user-confirmed live** through merge `5ed664c` (parent session, opt-in configuration); diff-side and https opening **not run** |
+| Host-registration PATH privacy | setup-display automation **verified (final review)**: warning precedes approval; refusal writes nothing; setup-shell PATH remains recorded | **not separately executed** | same transport-independent setup automation **verified**; no real Host settings written and GUI-launched PATH discovery remains an open live gate |
 
 Cells marked « parent session » are **cumulative project evidence** from the
 real Insiders 1.152.0 + Copilot Chat 0.80.2026121808 session on this bundle
@@ -169,11 +180,15 @@ automated suites plus a live basic-host run (see the #470 record in
 > handling, diff-side/https opening, explicit question and return, review
 > creation and analysis, close/reopen, interruption, two-workspace isolation,
 > live image/Mermaid/diff painting) remain manual gates for the parent. The
-> trusted agent-catalogue PATH recording fix merged into the integration
-> branch at `4c5aa89` (the registration now records the approving shell's
-> PATH, see above); its live gate in a GUI-launched host is not claimed
-> complete here, and the recursive Copilot-side `.mcp.json` discovery remains
-> on a separate active branch.
+> trusted agent-catalogue PATH recording remains in the approval-gated
+> registration as an explicit accepted POC judgement; the pre-approval warning
+> that its machine-specific PATH/workspace entry must not be committed is now
+> pinned by the scripted setup-display test (see above). Its live gate in a
+> GUI-launched host is not claimed complete. Recursive-discovery defenses are
+> integrated, but their real Copilot-side launch-flag and marker-inheritance
+> gates remain open. Final-review automated regressions also cover stale-editor
+> boundary cleanup, the later none-to-first selection revision, and shared
+> code/diff review-target spelling; they are not real-host reruns.
 
 ## Experimental fallback — implemented, DEFAULT OFF (spec #457 decision 4)
 

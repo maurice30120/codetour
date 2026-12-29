@@ -595,11 +595,21 @@ function indented(value: unknown, prefix: string): string {
   return JSON.stringify(value, null, 2).split("\n").map(line => prefix + line).join("\n");
 }
 
+const VSCODE_MCP_PRIVACY_WARNING =
+  "WARNING: The proposed .mcp.json entry contains machine-specific PATH and workspace data " +
+  "and must not be committed to source control. Keep this entry local to this machine.";
+
 function printPlan(print: (line: string) => void, plan: ProposalPlan): void {
   const label = `[${plan.protocol}] ${plan.displayName}`;
   switch (plan.state) {
     case "ready":
       print(`  ${label}: ready`);
+      if (plan.id === "vscode-mcp") {
+        // Accepted POC privacy judgement: the approval-gated setup-shell PATH
+        // remains in the workspace entry, but the machine-specific data is
+        // called out before the reader can approve or write it.
+        print(`    ${VSCODE_MCP_PRIVACY_WARNING}`);
+      }
       print(`    File: ${plan.file}`);
       print(`    Add ${plan.keyPath?.join(".")}:`);
       print(indented(plan.entry, "      "));

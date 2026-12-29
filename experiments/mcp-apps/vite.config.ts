@@ -10,6 +10,14 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 // lands in the experiment.
 export default defineConfig({
   root: fileURLToPath(new URL("../../src/cli/mcpApp", import.meta.url)),
+  resolve: {
+    alias: [{
+      // Keep the production import unchanged, but resolve its package index to
+      // the existing pure comparison-identity source for this UI-only build.
+      find: /^codetour-agent-management$/,
+      replacement: fileURLToPath(new URL("../../packages/agent-management/src/comparisonIdentity.ts", import.meta.url))
+    }]
+  },
   plugins: [viteSingleFile()],
   build: {
     outDir: fileURLToPath(new URL("./dist", import.meta.url)),

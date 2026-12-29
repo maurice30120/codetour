@@ -167,7 +167,7 @@ The session a Host opens with CodeTour and keeps for the whole reading: it holds
 _Avoid_: ACP Session, panel session, chat session
 
 **Reading Session**:
-One reader's held reading state in the shared reading-session manager (`src/cli/readingSession.ts`, spec #457 decision 5): the canonical Tour Workspace, the discovered Tours, the selected Tour and Tour Step, and a selection revision bumped by every actual change of Tour or Step. The MCP App view and the ACP façade are adapters over this one authority — a Host Session is associated with its Reading Session explicitly by identity, never inferred from a thread — so two readers never mix and a stale response cannot overwrite the latest selection.
+One reader's held reading state in the shared reading-session manager (`src/cli/readingSession.ts`, spec #457 decision 5): the canonical Tour Workspace, the discovered Tours, the selected Tour and Tour Step, and a selection revision that starts at 0 for the initial selection and is bumped by every later actual change of Tour or Step, including none → first Tour/Step when Tours appear on a later restore. The MCP App view and the ACP façade are adapters over this one authority — a Host Session is associated with its Reading Session explicitly by identity, never inferred from a thread — so two readers never mix and a stale response cannot overwrite the latest selection.
 _Avoid_: reader state, view session, thread identity
 
 **Step Visit**:

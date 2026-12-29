@@ -4,8 +4,9 @@
  *
  * One reading session holds what a reader is reading: the canonical Tour
  * Workspace (ADR 0037), the Tours discovered there, the selected Tour and Tour
- * Step, and a selection revision bumped by every actual change of Tour or
- * Step. The MCP App view and the ACP façade are two adapters over this one
+ * Step, and a selection revision that starts at 0 for the initial selection
+ * and is bumped by every later actual change of Tour or Step. The MCP App view
+ * and the ACP façade are two adapters over this one
  * authority — neither keeps a selection state of its own, so a selection made
  * through one interface is the selection the other interface reads, and two
  * readers never mix because every session carries its own explicit identity.
@@ -48,10 +49,11 @@ export interface ReadingSession {
   /** The selected Tour and Tour Step, or nothing in a workspace without Tours. */
   readonly selection: ReadingSelection | undefined;
   /**
-   * The identity of the current selection, bumped by every actual change of
-   * Tour or Step. An operation that settled against an older revision belongs
-   * to a selection the reader has left (ADR 0049); re-selecting the Step
-   * already selected bumps nothing.
+   * The identity of the current selection. A newly opened session's initial
+   * selection is revision 0; every later actual change of Tour or Step,
+   * including none -> first Tour/Step on a restore, bumps it. An operation
+   * that settled against an older revision belongs to a selection the reader
+   * has left (ADR 0049); re-selecting the Step already selected bumps nothing.
    */
   readonly revision: number;
 }
@@ -151,7 +153,7 @@ export class ReadingSessionManager {
       revision: 0
     };
     this.sessions.set(session.id, session);
-    await this.refresh(session);
+    await this.refresh(session, true);
     return snapshotOf(session);
   }
 
@@ -182,7 +184,7 @@ export class ReadingSessionManager {
         revision: 0
       };
       this.sessions.set(session.id, session);
-      await this.refresh(session);
+      await this.refresh(session, true);
       return snapshotOf(session);
     });
   }
@@ -260,12 +262,21 @@ export class ReadingSessionManager {
     return session;
   }
 
-  /** Re-discovers the workspace's Tours and keeps the selection still valid. */
-  private async refresh(session: MutableReadingSession): Promise<void> {
+  /**
+   * Re-discovers the workspace's Tours and keeps the selection still valid.
+   * The first discovery of a newly opened session establishes the revision-0
+   * baseline. On every later refresh, none -> first Tour/Step is an actual
+   * selection change and therefore bumps the revision like every other change.
+   */
+  private async refresh(session: MutableReadingSession, initialOpen = false): Promise<void> {
     session.tours = await this.discover(session.workspace);
     const remembered = session.selection;
     if (!remembered) {
-      session.selection = session.tours.length > 0 ? { tour: session.tours[0], stepIndex: 0 } : undefined;
+      const selection = session.tours.length > 0
+        ? { tour: session.tours[0], stepIndex: 0 }
+        : undefined;
+      if (selection && !initialOpen) session.revision += 1;
+      session.selection = selection;
       return;
     }
     const tour = session.tours.find(candidate => candidate.id === remembered.tour.id);

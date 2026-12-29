@@ -372,6 +372,51 @@ test("a late opening response cannot overwrite a newer session delivered by onto
   });
 });
 
+test("review targets spell code and diff comments with the same comparison as the agent demand", async () => {
+  const baseRef = "a".repeat(40);
+  const ref = "b".repeat(40);
+  await withView(async (app, dom) => {
+    app.handler = request => {
+      if (request.name === "codetour_review_comments") {
+        return Promise.resolve({
+          structuredContent: {
+            sessionId: "session-1",
+            revision: 0,
+            comments: [
+              {
+                id: "code-comment",
+                body: "Code comment",
+                target: { tourId: "tour-1", stepIndex: 0, file: "src/a.ts", line: 2, endLine: 4 }
+              },
+              {
+                id: "diff-comment",
+                body: "Diff comment",
+                target: {
+                  tourId: "tour-1",
+                  stepIndex: 0,
+                  file: "src/a.ts",
+                  line: 14,
+                  comparison: { baseFile: "src/old-a.ts", baseRef, file: "src/a.ts", ref }
+                }
+              }
+            ]
+          }
+        });
+      }
+      return new Promise(() => {});
+    };
+    app.ontoolresult?.({ structuredContent: reading("session-1", 0, "Step A", 0) });
+    await flush();
+
+    const spelled = Array.from(dom.window.document.querySelectorAll(".review-target"))
+      .map(element => element.textContent);
+    assert.deepEqual(spelled, [
+      "src/a.ts:2-4",
+      `src/old-a.ts → src/a.ts:14 (Comparison ${"a".repeat(7)} → ${"b".repeat(7)})`
+    ]);
+  });
+});
+
 test("a deferred review comment carries the revision of the Step that was displayed when the reader acted", async () => {
   await withView(async (app, dom) => {
     const opening = deferred<ToolResult>();

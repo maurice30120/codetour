@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -261,6 +261,8 @@ async function reading(
     profiles?: readonly AgentProfile[];
     /** The extra agent journals a custom catalogue writes, awaited at cleanup. */
     journals?: readonly string[];
+    /** A trusted editor declaration for the server under test, when needed. */
+    editorAdapter?: unknown;
   } = {}
 ): Promise<McpReading> {
   const root = options.root ?? fixture();
@@ -271,7 +273,10 @@ async function reading(
     profiles: options.profiles ?? [options.profile ?? fakeProfile(log, options.behavior)]
   });
   const previousWorkspace = process.env.CODETOUR_WORKSPACE;
+  const previousEditorAdapter = process.env.CODETOUR_EDITOR_ADAPTER;
   process.env.CODETOUR_WORKSPACE = root;
+  if (options.editorAdapter === undefined) delete process.env.CODETOUR_EDITOR_ADAPTER;
+  else process.env.CODETOUR_EDITOR_ADAPTER = JSON.stringify(options.editorAdapter);
   const server = createCodeTourAppServer({
     loadReaderHtml: async () => "<!doctype html><title>CodeTour MCP App</title>",
     readingSessions: manager,
@@ -351,6 +356,8 @@ async function reading(
       } else {
         process.env.CODETOUR_WORKSPACE = previousWorkspace;
       }
+      if (previousEditorAdapter === undefined) delete process.env.CODETOUR_EDITOR_ADAPTER;
+      else process.env.CODETOUR_EDITOR_ADAPTER = previousEditorAdapter;
       const journals = [log, ...(options.journals ?? [])];
       await waitUntil(
         () => !journals.some(journal => launches(journal).some(pid => processAlive(pid))),
@@ -538,6 +545,80 @@ test("a stale-question refusal still observes the selection boundary and release
     );
     await waitUntil(() => !processAlive(leftAgent), "the stale-refusal path bypassed conversation.select cleanup");
     assert.equal(promptBlocksOf(session.log).length, 1, "only A's original question reached an agent");
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a stale editor opening still observes the selection boundary and releases the Step left behind", { timeout: 60_000 }, async () => {
+  const root = fixture();
+  const editorLog = path.join(root, "editor.jsonl");
+  const fakeEditor = path.join(root, "fake-editor.cjs");
+  writeFileSync(fakeEditor, `require("node:fs").writeFileSync(${JSON.stringify(editorLog)}, "opened");\n`);
+  const session = await reading({
+    root,
+    editorAdapter: {
+      type: "vscode-cli",
+      command: process.execPath,
+      args: [fakeEditor, "--goto"]
+    }
+  });
+  try {
+    const initial = await session.reading();
+    const first = await session.ask("A's active question");
+    assert.notEqual(first.result.isError, true);
+    const leftAgent = launches(session.log)[1];
+    assert.ok(leftAgent !== undefined && processAlive(leftAgent), "A holds its agent");
+
+    // Move the authoritative selection through another adapter, without
+    // telling this server's conversation composition. The delayed editor
+    // request must restore and observe that boundary before refusing A's
+    // revision, just like Ask/Stop/Review do.
+    const moved = await session.manager.select({
+      sessionId: session.sessionId,
+      workspace: session.root,
+      tourId: session.tourId,
+      stepIndex: 1
+    });
+    const observed: Array<{ stepIndex: number | undefined; revision: number }> = [];
+    const originalSelect = session.conversation.select;
+    session.conversation.select = current => {
+      observed.push({ stepIndex: current.selection?.stepIndex, revision: current.revision });
+      originalSelect(current);
+    };
+
+    const stale = await session.client.callTool({
+      name: "codetour_open",
+      arguments: {
+        sessionId: session.sessionId,
+        revision: initial.revision,
+        target: "target"
+      }
+    });
+    assert.equal(stale.isError, true, JSON.stringify(stale));
+    assert.match(JSON.stringify(stale), /reading moved/i);
+    assert.equal(existsSync(editorLog), false, "the stale click launched no editor");
+    assert.deepEqual(
+      observed,
+      [{ stepIndex: 1, revision: moved.revision }],
+      `the stale open skipped conversation.select; oldAgentAlive=${processAlive(leftAgent)}; result=${JSON.stringify(stale)}`
+    );
+    await waitUntil(
+      () => !processAlive(leftAgent),
+      "the stale editor refusal bypassed conversation.select cleanup and kept A's agent alive"
+    );
+
+    // Bind a real follow-up directly through the composition, without another
+    // server handler doing the selection for it. B's description and anchored
+    // code prove the boundary left the engine on the new Step.
+    const current = session.manager.current(session.sessionId)!;
+    const binding = await session.conversation.ask(current, "B binding probe");
+    assert.equal(binding.exchanges[binding.exchanges.length - 1]?.question, "B binding probe");
+    const prompts = promptBlocksOf(session.log);
+    assert.equal(prompts.length, 2, "only A's original question and the explicit B probe reached an agent");
+    assert.ok(prompts[1][0].includes("Description: The other half."), prompts[1][0]);
+    assert.ok(prompts[1][0].includes("const value120 = 120;"), prompts[1][0]);
+    assert.equal(existsSync(editorLog), false, "no editor launch occurred on either path");
   } finally {
     await session.cleanup();
   }
