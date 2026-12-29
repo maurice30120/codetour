@@ -103,7 +103,15 @@ async function waitUntil(condition: () => boolean, what: string): Promise<void> 
 
 /** One git command in a fixture workspace, as the #468 contract fixtures run them. */
 function git(root: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const env = { ...process.env };
+  // The fixture's repo-local identity is authoritative, even when a runner or
+  // developer shell exports empty author/committer variables.
+  for (const name of [
+    "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"
+  ]) {
+    delete env[name];
+  }
+  return execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
 }
 
 /**
@@ -585,6 +593,10 @@ test("a comment attaches to the displayed Step's target and is reread after the 
 test("a diff Step's comment keeps the comparison it annotates", { timeout: 60_000 }, async () => {
   // A real Changes Tour: two commits, and a Step that displays their diff.
   const root = workspace({});
+  // A clean CI runner has no ambient Git identity. Keep this committing
+  // fixture self-contained without reading or writing the developer's config.
+  git(root, "config", "user.name", "CodeTour CI");
+  git(root, "config", "user.email", "codetour-ci@example.invalid");
   mkdirSync(path.join(root, "src"), { recursive: true });
   writeFileSync(path.join(root, "src", "example.ts"), "const alpha = 1;\nconst beta = 2;\n");
   git(root, "add", "-A");

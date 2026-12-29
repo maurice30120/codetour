@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "os";
 import * as path from "path";
@@ -11,6 +12,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { CODETOUR_GRAPHICAL_MCP_SERVER_NAME } from "codetour-agent-management";
 import type { SelectionSession } from "./agentSelection";
 import { planHostRegistrations, runHostRemove, runHostSetup } from "./hostConfiguration";
+import { repositoryRoot } from "./workspaceTours";
 
 // Host registration proposals (ticket #472): the CLI proposes the MCP and ACP
 // registrations a Host reads, displays the exact changes before approval, and
@@ -64,6 +66,10 @@ function expectedEditorAdapter(command = "code"): string {
   return JSON.stringify({ type: "vscode-cli", command, args: ["--goto"] });
 }
 
+function assertRecordedLauncher(output: string, launcher: string): void {
+  assert.ok(output.includes(JSON.stringify(launcher)), "the recorded launcher is shown");
+}
+
 /** Selects the VS Code CLI recorded by a proposal without probing a real Host. */
 async function withVsCodeCli(command: string, run: () => Promise<void>): Promise<void> {
   const previous = process.env.CODETOUR_VSCODE_CLI;
@@ -107,6 +113,48 @@ async function withPath(value: string, run: () => Promise<void>): Promise<void> 
   }
 }
 
+/** Locate only Git's executable directory on the runner's unmodified PATH. */
+function windowsGitDirectory(inherited: string | undefined): string {
+  const located = spawnSync("where", ["git"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: inherited }
+  });
+  const executable = located.stdout.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+  if (located.status !== 0 || !executable) {
+    throw new Error("Git must be resolvable before constructing a controlled fixture PATH: " + located.stderr);
+  }
+  return path.win32.dirname(executable);
+}
+
+/** Explicit fixture entries plus Git itself, never the whole inherited PATH. */
+function fixturePath(
+  directories: string[],
+  platform: NodeJS.Platform = process.platform,
+  inherited = process.env.PATH,
+  gitDirectory = platform === "win32" ? windowsGitDirectory(inherited) : undefined
+): string {
+  const delimiter = platform === "win32" ? ";" : ":";
+  const entries = gitDirectory ? [gitDirectory, ...directories] : directories;
+  return entries.join(delimiter);
+}
+
+test("the recorded launcher assertion reads a JSON-escaped Windows path", () => {
+  const launcher = "D:\\a\\codetour\\codetour\\dist\\cli.js";
+  assertRecordedLauncher(JSON.stringify({ args: [launcher] }), launcher);
+});
+
+test("a Windows fixture PATH retains Git without leaking unrelated inherited directories", () => {
+  assert.equal(
+    fixturePath(
+      ["/usr/bin", "/bin"],
+      "win32",
+      "C:\\Git\\bin;C:\\Windows\\system32;C:\\unrelated",
+      "C:\\Git\\bin"
+    ),
+    "C:\\Git\\bin;/usr/bin;/bin"
+  );
+});
+
 test("a refusal displays the exact proposed changes and writes nothing", async () => {
   const workspace = fixtureWorkspace("codetour-host-refusal-");
   try {
@@ -123,7 +171,7 @@ test("a refusal displays the exact proposed changes and writes nothing", async (
       assert.match(output, /CODETOUR_EDITOR_ADAPTER/, "the proposed entry declares its editor adapter");
       assert.match(output, /vscode-cli/);
       assert.match(output, /--goto/);
-      assert.match(output, new RegExp(cli.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the recorded launcher is shown");
+      assertRecordedLauncher(output, cli);
       // The approval was asked exactly once, after the display.
       assert.equal(terminal.asked.length, 1);
       // A refusal mutates nothing.
@@ -199,8 +247,11 @@ test("an approval writes the Zed ACP registration and no MCP registration", asyn
 
 test("an approval writes the registration into a fresh configuration", async () => {
   const workspace = fixtureWorkspace("codetour-host-fresh-");
+  // Git for Windows uses forward slashes; expectations follow the product's
+  // repositoryRoot spelling rather than realpath's native backslashes.
+  const recordedWorkspace = repositoryRoot(workspace);
   const vscodeCli = path.join(workspace, "bin", "code-insiders");
-  const setupPath = ["/usr/bin", "/bin", "/fixture/agent-bin"].join(path.delimiter);
+  const setupPath = fixturePath(["/usr/bin", "/bin", "/fixture/agent-bin"]);
   try {
     await withCliEntry(() => withVsCodeCli(vscodeCli, () => withPath(setupPath, async () => {
       const terminal = session("y");
@@ -219,7 +270,7 @@ test("an approval writes the registration into a fresh configuration", async () 
       assert.equal(entry.command, process.execPath);
       assert.deepEqual(entry.args, [cli, "mcp-app", "serve", "--stdio"]);
       assert.deepEqual(entry.env, {
-        CODETOUR_WORKSPACE: workspace,
+        CODETOUR_WORKSPACE: recordedWorkspace,
         PATH: setupPath,
         CODETOUR_EDITOR_ADAPTER: expectedEditorAdapter(vscodeCli)
       });
@@ -238,7 +289,7 @@ test("the VS Code registration records the setup shell's PATH for agent discover
   // therefore records the PATH of the shell that performed the setup — the
   // exact entry, PATH included, is displayed before approval.
   const workspace = fixtureWorkspace("codetour-host-path-");
-  const setupPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/fixture/agent-bin"].join(path.delimiter);
+  const setupPath = fixturePath(["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/fixture/agent-bin"]);
   try {
     await withCliEntry(() => withPath(setupPath, async () => {
       // The plan carries the setup PATH before anything is written.
@@ -264,7 +315,7 @@ test("the VS Code registration records the setup shell's PATH for agent discover
 
 test("the VS Code display warns before approval that its machine-specific entry must not be committed", async () => {
   const workspace = fixtureWorkspace("codetour-host-path-warning-");
-  const setupPath = ["/usr/bin", "/bin", "/fixture/agent-bin"].join(path.delimiter);
+  const setupPath = fixturePath(["/usr/bin", "/bin", "/fixture/agent-bin"]);
   try {
     await withCliEntry(() => withPath(setupPath, async () => {
       const terminal = session("n");
@@ -768,6 +819,7 @@ test("the written Zed ACP registration launches from the host configuration", { 
       const child = spawn(entry.command, entry.args, {
         cwd: workspace, env: envWith({}), stdio: ["pipe", "pipe", "pipe"]
       });
+      const closed = once(child, "close");
       const connection = acp.client({ name: "codetour-host-configuration-test" }).connect(
         acp.ndJsonStream(
           Writable.toWeb(child.stdin!) as unknown as WritableStream<Uint8Array>,
@@ -783,11 +835,12 @@ test("the written Zed ACP registration launches from the host configuration", { 
       } finally {
         connection.close();
         child.stdin.end();
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await closed;
       }
-      child.kill("SIGKILL");
     }));
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
   }
 });
 
@@ -865,8 +918,9 @@ test("the CLI rejects an unknown host explicitly", () => {
 
 test("the CLI removes only the managed entry from a pre-existing configuration", () => {
   const workspace = fixtureWorkspace("codetour-host-cli-remove-");
+  const recordedWorkspace = repositoryRoot(workspace);
   const file = path.join(workspace, ".mcp.json");
-  const setupPath = ["/usr/bin", "/bin", "/fixture/agent-bin"].join(path.delimiter);
+  const setupPath = fixturePath(["/usr/bin", "/bin", "/fixture/agent-bin"]);
   try {
     // The exact entry the CLI would write, next to a third-party server.
     writeFileSync(file, JSON.stringify({
@@ -876,7 +930,7 @@ test("the CLI removes only the managed entry from a pre-existing configuration",
           command: process.execPath,
           args: [cli, "mcp-app", "serve", "--stdio"],
           env: {
-            CODETOUR_WORKSPACE: workspace,
+            CODETOUR_WORKSPACE: recordedWorkspace,
             PATH: setupPath,
             CODETOUR_EDITOR_ADAPTER: expectedEditorAdapter()
           },

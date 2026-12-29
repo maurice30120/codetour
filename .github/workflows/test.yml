@@ -7,6 +7,14 @@ on:
 permissions:
   contents: read
 
+# Test fixtures create real commits on clean runners. Keep that identity
+# ephemeral and identical on every OS instead of reading runner/global config.
+env:
+  GIT_AUTHOR_NAME: CodeTour CI
+  GIT_AUTHOR_EMAIL: codetour-ci@example.invalid
+  GIT_COMMITTER_NAME: CodeTour CI
+  GIT_COMMITTER_EMAIL: codetour-ci@example.invalid
+
 jobs:
   test:
     # Pull requests test the merge result; pushes test only the default branch.
@@ -51,7 +59,7 @@ jobs:
         run: npm test --prefix packages/description-renderer
       - name: Script tests
         if: matrix.suite == 'scripts'
-        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs test/installer-script.test.mjs
+        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs test/installer-script.test.mjs test/ci-workflow.test.mjs
       - name: Package extension
         if: matrix.suite == 'package'
         run: npm run package
@@ -120,7 +128,7 @@ jobs:
       - name: Renderer tests
         run: npm test --prefix packages/description-renderer
       - name: Script tests
-        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs test/installer-script.test.mjs
+        run: node --test test/copilot-hook.test.mjs test/copilot-plugin-install.test.mjs test/pi-journal.test.mjs test/journal-parity.test.mjs test/pi-plugin-install.test.mjs test/pi-extension.test.mjs test/cli-resolution.test.mjs test/cli-creation.test.mjs test/pre-commit-hook.test.mjs test/installer-script.test.mjs test/ci-workflow.test.mjs
       - name: Package extension
         run: npm run package
       - name: Test standalone distribution

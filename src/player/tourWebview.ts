@@ -58,7 +58,7 @@ export function showTourWebview(): void {
       // The conversations and the probed agent states live only as long as
       // the reading webview.
       clearStepChatConversations();
-      closeStepChatAgents();
+      void closeStepChatAgents();
     });
     // Opening the panel probes the Agent Catalogue: the availability it
     // establishes decides who answers. Once it settled — and on every later

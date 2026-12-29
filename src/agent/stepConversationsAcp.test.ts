@@ -86,7 +86,7 @@ function harness(behavior?: string): EngineHarness {
     conversations: new StepConversations(agents),
     cleanup: async () => {
       await controller.dispose();
-      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
     }
   };
 }
@@ -258,7 +258,13 @@ test("after a stop the next question opens a fresh session without the interrupt
     assert.match(after.blocks[0], /Description: The step description\./);
     assert.equal(after.blocks.length, 2, "the interrupted exchange never enters the history");
     assert.equal(after.blocks[1], "After the stop?");
+    const finalPid = agentPid(engine.logPath);
+    assert.ok(finalPid !== undefined, "the second agent process was launched");
     engine.conversations.stop("tour::0");
+    await waitUntil(
+      () => (alive(finalPid) ? undefined : true),
+      "the final stopped session's process to exit"
+    );
   } finally {
     await engine.conversations.dispose();
     await engine.cleanup();

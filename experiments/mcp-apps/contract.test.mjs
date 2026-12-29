@@ -24,7 +24,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, renameSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, renameSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -53,9 +53,49 @@ async function unusedPort() {
   return port;
 }
 
-async function connectEventually(url, logs) {
+const listeningPattern = /CodeTour MCP Apps listening at (http:\/\/127\.0\.0\.1:\d+\/mcp)/;
+
+/** Wait for the server's own bind callback, not a fixed boot-time guess. */
+async function waitForListening(child, logs) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stderr.off("data", onData);
+      child.off("exit", onExit);
+      callback(value);
+    };
+    const onData = () => {
+      const match = logs().match(listeningPattern);
+      if (match) finish(resolve, match[1]);
+    };
+    const onExit = (code, signal) => finish(reject, new Error(
+      `MCP HTTP server exited before ready (${code ?? signal})\n${logs()}`
+    ));
+    const timer = setTimeout(() => finish(reject, new Error(
+      `MCP HTTP server did not report listening within 60000ms\n${logs()}`
+    )), 60_000);
+    child.stderr.on("data", onData);
+    child.once("exit", onExit);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onExit(child.exitCode, child.signalCode);
+    } else {
+      onData();
+    }
+  });
+}
+
+/** After the bind is announced, allow only a small handshake retry budget. */
+async function connectEventually(url, logs, child, attempts = 20) {
   let latest;
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        `MCP HTTP server exited before ready (${child.exitCode ?? child.signalCode})\n${logs()}`
+      );
+    }
     const client = new Client({ name: "CodeTour MCP smoke", version: "0.1.0" });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(url)));
@@ -66,7 +106,9 @@ async function connectEventually(url, logs) {
       await sleep(100);
     }
   }
-  throw new Error("Cannot connect MCP HTTP server: " + String(latest) + "\n" + logs());
+  throw new Error(
+    "Cannot connect MCP HTTP server: " + String(latest?.cause ?? latest) + "\n" + logs()
+  );
 }
 
 /** The real two-step Tour fixture the contract navigates (ticket #460). */
@@ -80,8 +122,56 @@ const twoStepTour = {
 
 /** The identifier discovery assigns to a Tour file of the fixture workspace. */
 function tourId(root, name) {
-  return pathToFileURL(path.join(root, ".tours", name)).toString();
+  const canonicalRoot = realpathSync.native(root);
+  return pathToFileURL(path.join(canonicalRoot, ".tours", name)).toString();
 }
+
+test("Tour IDs canonicalize an aliased fixture root (ADR 0037)", () => {
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-alias-")));
+  const alias = root + "-alias";
+  symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+  try {
+    assert.equal(tourId(alias, "sample.tour"), tourId(root, "sample.tour"));
+  } finally {
+    rmSync(alias, { force: true, recursive: true });
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test("HTTP readiness allows a slow server boot on the same loopback address", { timeout: 60000 }, async () => {
+  await withMcpAppServer(null, async ({ client }) => {
+    assert.ok((await client.listTools()).tools.length > 0);
+  }, {
+    "slow-boot.cjs": "const start = Date.now(); while (Date.now() - start < 6000) {}\n"
+  }, root => ({
+    NODE_OPTIONS: `--require ${JSON.stringify(path.join(root, "slow-boot.cjs"))}`
+  }));
+});
+
+test("HTTP readiness reports an early server exit with its diagnostics", { timeout: 10000 }, async () => {
+  await assert.rejects(withMcpAppServer(null, async () => {}, {
+    "exit.cjs": "console.error('fixture boot failed'); process.exit(17);\n"
+  }, root => ({
+    NODE_OPTIONS: `--require ${JSON.stringify(path.join(root, "exit.cjs"))}`
+  })), error => {
+    assert.match(String(error), /MCP HTTP server exited before ready \(17\)/);
+    assert.match(String(error), /fixture boot failed/);
+    return true;
+  });
+});
+
+test("HTTP connection diagnostics retain the socket cause", async () => {
+  const port = await unusedPort();
+  const child = { exitCode: null, signalCode: null };
+  await assert.rejects(
+    connectEventually(`http://127.0.0.1:${port}/mcp`, () => "fixture diagnostics", child, 1),
+    error => {
+      assert.match(String(error), /ECONNREFUSED/);
+      assert.match(String(error), /fixture diagnostics/);
+      return true;
+    }
+  );
+});
 
 /**
  * The reading flow of the View since ticket #461: a user action opens the
@@ -117,11 +207,12 @@ async function openAndRead(client, sessionId) {
  * (ticket #465 points the CODETOUR_ACP_* escape hatch at the fake agent).
  */
 async function withMcpAppServer(tourFiles, fn, files = {}, envForRoot = null) {
-  // Canonical spelling: the server resolves the workspace through Git, which
-  // returns the real path (macOS /private/... vs the /var/... tmpdir spelling).
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-")));
+  // Canonical spelling: the server resolves the workspace through its native
+  // real path (macOS /private/... and the Windows long form, not an 8.3 alias).
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-")));
   const port = await unusedPort();
   let child;
+  let closed;
   let client;
   let stderr = "";
   try {
@@ -143,19 +234,24 @@ async function withMcpAppServer(tourFiles, fn, files = {}, envForRoot = null) {
       env: { ...process.env, PORT: String(port), CODETOUR_WORKSPACE: root, ...extraEnv },
       stdio: ["ignore", "ignore", "pipe"]
     });
+    closed = new Promise(resolve => child.once("close", resolve));
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", chunk => { stderr += chunk; });
-    client = await connectEventually("http://127.0.0.1:" + port + "/mcp", () => stderr);
+    const url = await waitForListening(child, () => stderr);
+    client = await connectEventually(url, () => stderr, child);
     await fn({ client, root });
   } finally {
     await client?.close().catch(() => {});
-    child?.kill();
-    rmSync(root, { force: true, recursive: true });
+    if (child) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+    }
+    rmSync(root, { force: true, recursive: true, maxRetries: 50, retryDelay: 100 });
   }
 }
 
 
-test("official MCP client discovers the app tools and loads the same UI resource", { timeout: 20000 }, async () => {
+test("official MCP client discovers the app tools and loads the same UI resource", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const tools = (await client.listTools()).tools;
     const opening = tools.find(t => t.name === "show_codetour");
@@ -169,7 +265,7 @@ test("official MCP client discovers the app tools and loads the same UI resource
   });
 });
 
-test("show_codetour declares app-only visibility, global and thread Entrypoints and the reader resource (ticket #460)", { timeout: 20000 }, async () => {
+test("show_codetour declares app-only visibility, global and thread Entrypoints and the reader resource (ticket #460)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const tools = (await client.listTools()).tools;
     const opening = tools.find(t => t.name === "show_codetour");
@@ -192,7 +288,7 @@ test("show_codetour declares app-only visibility, global and thread Entrypoints 
   });
 });
 
-test("the view fetches the current reading itself through an app-only data tool (ticket #461)", { timeout: 20000 }, async () => {
+test("the view fetches the current reading itself through an app-only data tool (ticket #461)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
     const tools = (await client.listTools()).tools;
     const reading = tools.find(t => t.name === "codetour_reading");
@@ -223,7 +319,7 @@ test("the view fetches the current reading itself through an app-only data tool 
   });
 });
 
-test("show_codetour returns a minimal opening acknowledgement with a text fallback and no reading data (ticket #461)", { timeout: 20000 }, async () => {
+test("show_codetour returns a minimal opening acknowledgement with a text fallback and no reading data (ticket #461)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     // The opening result itself, not the View's subsequent data fetch.
     const opened = await client.callTool({ name: "show_codetour", arguments: {} });
@@ -247,7 +343,7 @@ test("show_codetour returns a minimal opening acknowledgement with a text fallba
   });
 });
 
-test("sentinel data stays out of the model-facing catalogue and the opening result (ticket #461)", { timeout: 20000 }, async () => {
+test("sentinel data stays out of the model-facing catalogue and the opening result (ticket #461)", { timeout: 60000 }, async () => {
   // Ticket #461, criterion 3 (MCP seam): with sentinel data planted in a real
   // Tour, observe the tool catalogue and the opening result. No graphical tool
   // is model-visible, and the opening result carries nothing a Host could
@@ -305,7 +401,7 @@ test("sentinel data stays out of the model-facing catalogue and the opening resu
   });
 });
 
-test("the served UI bundle is self-contained: no external origin is loaded (ticket #460)", { timeout: 20000 }, async () => {
+test("the served UI bundle is self-contained: no external origin is loaded (ticket #460)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const resource = await client.readResource({ uri: "ui://codetour/reader" });
     const html = resource.contents[0]?.text ?? "";
@@ -322,7 +418,7 @@ test("the served UI bundle is self-contained: no external origin is loaded (tick
   });
 });
 
-test("an empty Tour and a workspace without Tours report explicit empty states (ticket #460)", { timeout: 20000 }, async () => {
+test("an empty Tour and a workspace without Tours report explicit empty states (ticket #460)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "empty.tour": { title: "Empty fixture", steps: [] } }, async ({ client, root }) => {
     // Opening a workspace whose only Tour has no steps is a safe, explicit
     // state — not an error and not a fabricated step.
@@ -353,7 +449,7 @@ test("an empty Tour and a workspace without Tours report explicit empty states (
   });
 });
 
-test("selections outside the Tour Workspace are refused without arbitrary access or state change (ticket #460)", { timeout: 20000 }, async () => {
+test("selections outside the Tour Workspace are refused without arbitrary access or state change (ticket #460)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
     const first = await openAndRead(client);
     const id = first.structuredContent?.selectedTourId;
@@ -361,7 +457,9 @@ test("selections outside the Tour Workspace are refused without arbitrary access
     await client.callTool({ name: "codetour_step", arguments: { sessionId, tourId: id, stepIndex: 1 } });
 
     // Only Tour identifiers discovered in this workspace are accepted. A real
-    // Tour from a different workspace is refused.
+    // Tour from a different workspace is refused under both its alias and its
+    // canonical spelling: an alias never escapes workspace confinement. Keep
+    // the non-native spelling here deliberately; tourId supplies the other.
     const foreignRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-foreign-")));
     try {
       execFileSync("git", ["init", "-q", foreignRoot]);
@@ -370,10 +468,16 @@ test("selections outside the Tour Workspace are refused without arbitrary access
         title: "Foreign fixture",
         steps: [{ title: "Foreign step", description: "Not in this workspace", file: "src/x.ts", line: 1 }]
       }));
-      const foreign = await client.callTool({
-        name: "codetour_step", arguments: { sessionId, tourId: tourId(foreignRoot, "foreign.tour"), stepIndex: 0 }
-      });
-      assert.equal(foreign.isError, true);
+      const foreignIds = new Set([
+        pathToFileURL(path.join(foreignRoot, ".tours", "foreign.tour")).toString(),
+        tourId(foreignRoot, "foreign.tour")
+      ]);
+      for (const foreignId of foreignIds) {
+        const foreign = await client.callTool({
+          name: "codetour_step", arguments: { sessionId, tourId: foreignId, stepIndex: 0 }
+        });
+        assert.equal(foreign.isError, true, "foreign alias refused: " + foreignId);
+      }
     } finally {
       rmSync(foreignRoot, { force: true, recursive: true });
     }
@@ -412,7 +516,7 @@ test("selections outside the Tour Workspace are refused without arbitrary access
   });
 });
 
-test("official MCP client navigates a real two-step Tour: opening, Next, Previous, direct selection, close and reopen (ticket #460)", { timeout: 20000 }, async () => {
+test("official MCP client navigates a real two-step Tour: opening, Next, Previous, direct selection, close and reopen (ticket #460)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
     // Opening on a user action selects the first Tour's first step; the View
     // then fetches the data it renders itself (#461): title, position N/M and
@@ -478,7 +582,7 @@ test("official MCP client navigates a real two-step Tour: opening, Next, Previou
   });
 });
 
-test("rich Markdown and embedded images reach the reader through the shared ADR 0007 pipeline", { timeout: 20000 }, async () => {
+test("rich Markdown and embedded images reach the reader through the shared ADR 0007 pipeline", { timeout: 60000 }, async () => {
   // Ticket #466, criterion 1: headings, lists, links, code blocks and embedded
   // images on a real Tour, produced by the one shared rendering pipeline —
   // observed at the MCP seam, not through internal structures.
@@ -527,7 +631,7 @@ test("rich Markdown and embedded images reach the reader through the shared ADR 
   }, { "images/tiny.png": Buffer.from(TINY_PNG_BASE64, "base64") });
 });
 
-test("dangerous markup is filtered and the served bundle loads nothing external", { timeout: 20000 }, async () => {
+test("dangerous markup is filtered and the served bundle loads nothing external", { timeout: 60000 }, async () => {
   // Ticket #466, criterion 2: scripts, attributes and dangerous URIs are
   // filtered by the shared sanitizer, and the bundle's own CSP allows no
   // external loading — observed through the official client, not internals.
@@ -585,7 +689,7 @@ test("dangerous markup is filtered and the served bundle loads nothing external"
   });
 });
 
-test("an existing Mermaid diagram reaches the reader as a sanitized SVG image through the shared pipeline", { timeout: 20000 }, async () => {
+test("an existing Mermaid diagram reaches the reader as a sanitized SVG image through the shared pipeline", { timeout: 60000 }, async () => {
   // Ticket #467, criterion 1 (display): a captioned Mermaid fence in a real
   // Tour is drawn by the one shared description renderer (ADR 0045 rasterized
   // mode — the bundle has no Mermaid runtime of its own) and travels through
@@ -648,7 +752,7 @@ test("an existing Mermaid diagram reaches the reader as a sanitized SVG image th
   });
 });
 
-test("the served bundle carries diagram zoom and reset controls under its existing CSP", { timeout: 20000 }, async () => {
+test("the served bundle carries diagram zoom and reset controls under its existing CSP", { timeout: 60000 }, async () => {
   // Ticket #467, criterion 1 (zoom, pan, reset): the single-file bundle
   // exposes per-diagram controls — zoom in, zoom out and reset — as static
   // template markup the view clones around each drawn diagram; pan is a
@@ -675,7 +779,7 @@ test("the served bundle carries diagram zoom and reset controls under its existi
   });
 });
 
-test("an invalid Mermaid syntax gives a readable diagnostic without blocking the description or navigation", { timeout: 20000 }, async () => {
+test("an invalid Mermaid syntax gives a readable diagnostic without blocking the description or navigation", { timeout: 60000 }, async () => {
   // Ticket #467, criterion 2: a captioned fence whose Mermaid source does not
   // parse is replaced by the shared renderer's compact warning, inline in the
   // description — the surrounding text and step navigation stay usable, and
@@ -733,7 +837,7 @@ test("an invalid Mermaid syntax gives a readable diagnostic without blocking the
   });
 });
 
-test("a malicious Mermaid diagram is sandboxed: sanitized SVG, no external reference, no model call", { timeout: 20000 }, async () => {
+test("a malicious Mermaid diagram is sandboxed: sanitized SVG, no external reference, no model call", { timeout: 60000 }, async () => {
   // Ticket #467, criterion 3: a captioned fence carrying script injection in
   // labels and javascript:/https: click callbacks still renders — and what
   // reaches the reader is the shared renderer's sanitized SVG (mermaid
@@ -815,7 +919,7 @@ test("a malicious Mermaid diagram is sandboxed: sanitized SVG, no external refer
   });
 });
 
-test("an unavailable image leaves the text and navigation usable without a model call", { timeout: 20000 }, async () => {
+test("an unavailable image leaves the text and navigation usable without a model call", { timeout: 60000 }, async () => {
   // Ticket #466, criterion 3. The reading path exposes only read-only
   // discovery/rendering tools and imports no agent or model client, so no
   // model call is possible in this flow; the test exercises the complete
@@ -865,7 +969,7 @@ test("an unavailable image leaves the text and navigation usable without a model
 });
 
 test("a file step reading surfaces the target, Tour Anchor, Code Provenance and code (ticket #468)",
-  { timeout: 20000 }, async () => {
+  { timeout: 60000 }, async () => {
     await withMcpAppServer({ "code.tour": {
       title: "Code reading",
       steps: [
@@ -918,7 +1022,7 @@ test("a file step reading surfaces the target, Tour Anchor, Code Provenance and 
   });
 
 test("an invalid anchor and unavailable code keep the description visible (ticket #468)",
-  { timeout: 20000 }, async () => {
+  { timeout: 60000 }, async () => {
     await withMcpAppServer({ "code.tour": {
       title: "Edge cases",
       steps: [
@@ -1014,7 +1118,7 @@ function commitChangesFixture(root) {
 }
 
 test("a Changes Tour reads its diffs and Step Diff Links from the persisted snapshots, never the modified worktree (ticket #468)",
-  { timeout: 20000 }, async () => {
+  { timeout: 60000 }, async () => {
     await withMcpAppServer({}, async ({ client, root }) => {
       const { baseRef, ref } = commitChangesFixture(root);
       writeFileSync(path.join(root, ".tours", "changes.tour"), JSON.stringify({
@@ -1144,7 +1248,7 @@ test("a Changes Tour reads its diffs and Step Diff Links from the persisted snap
   });
 
 test("an inaccessible commit is reported as unavailable, never substituted, and the description stays (ticket #468)",
-  { timeout: 20000 }, async () => {
+  { timeout: 60000 }, async () => {
     await withMcpAppServer({}, async ({ client, root }) => {
       const { baseRef } = commitChangesFixture(root);
       // The Tour names an arrival commit Git cannot read; the worktree holds a
@@ -1187,7 +1291,7 @@ test("an inaccessible commit is reported as unavailable, never substituted, and 
   });
 
 test("the step target carries a Host file URL the host adapter can open, and states the limit when it cannot (ticket #468)",
-  { timeout: 20000 }, async () => {
+  { timeout: 60000 }, async () => {
     await withMcpAppServer({ "code.tour": {
       title: "Targets",
       steps: [
@@ -1235,8 +1339,8 @@ test("the step target carries a Host file URL the host adapter can open, and sta
       assert.ok(url.startsWith("file://"), url);
       assert.ok(url.endsWith("#L3"), url);
       assert.equal(
-        realpathSync(fileURLToPath(url.slice(0, url.indexOf("#")))),
-        realpathSync(path.join(root, "src", "first.ts"))
+        realpathSync.native(fileURLToPath(url.slice(0, url.indexOf("#")))),
+        realpathSync.native(path.join(root, "src", "first.ts"))
       );
 
       // A missing file, a view and a non-file URI name no openable target:
@@ -1281,7 +1385,7 @@ const threeStepTour = {
   ]
 };
 
-test("the reader issues an explicit session identity and a selection revision with every reading (ticket #464)", { timeout: 20000 }, async () => {
+test("the reader issues an explicit session identity and a selection revision with every reading (ticket #464)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client, root }) => {
     const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
@@ -1313,7 +1417,7 @@ test("the reader issues an explicit session identity and a selection revision wi
   });
 });
 
-test("a selection without an explicit session association is refused, never inferred (ticket #464)", { timeout: 20000 }, async () => {
+test("a selection without an explicit session association is refused, never inferred (ticket #464)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
@@ -1349,7 +1453,7 @@ test("a selection without an explicit session association is refused, never infe
   });
 });
 
-test("two concurrent views on one workspace keep their selections apart (ticket #464)", { timeout: 20000 }, async () => {
+test("two concurrent views on one workspace keep their selections apart (ticket #464)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour, "other.tour": otherTour }, async ({ client }) => {
     const viewA = await openAndRead(client);
     const viewB = await openAndRead(client);
@@ -1375,7 +1479,7 @@ test("two concurrent views on one workspace keep their selections apart (ticket 
   });
 });
 
-test("reopening without the session identity starts a new, isolated session (ticket #464)", { timeout: 20000 }, async () => {
+test("reopening without the session identity starts a new, isolated session (ticket #464)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": twoStepTour }, async ({ client }) => {
     const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
@@ -1398,7 +1502,7 @@ test("reopening without the session identity starts a new, isolated session (tic
   });
 });
 
-test("a target that disappeared reuses no undue state on restore (ticket #464)", { timeout: 20000 }, async () => {
+test("a target that disappeared reuses no undue state on restore (ticket #464)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "a.tour": { title: "Alpha", steps: twoStepTour.steps }, "b.tour": otherTour }, async ({ client, root }) => {
     const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
@@ -1436,7 +1540,7 @@ test("a target that disappeared reuses no undue state on restore (ticket #464)",
   });
 });
 
-test("concurrent navigation keeps one consistent selection with monotonic revisions (ticket #464)", { timeout: 20000 }, async () => {
+test("concurrent navigation keeps one consistent selection with monotonic revisions (ticket #464)", { timeout: 60000 }, async () => {
   await withMcpAppServer({ "sample.tour": threeStepTour }, async ({ client, root }) => {
     const opened = await openAndRead(client);
     const sessionId = opened.structuredContent?.sessionId;
