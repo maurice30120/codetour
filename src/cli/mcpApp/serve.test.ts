@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import * as os from "node:os";
@@ -130,14 +131,14 @@ function collect(stream: NodeJS.ReadableStream): () => string {
   return () => text;
 }
 
-/** The exit code of a child, under a deadline: a hung server fails one test. */
+/** The exit code after stdio closes, under a deadline: a hung server fails one test. */
 function exitOf(child: ChildProcess): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error("the server did not exit when its Host closed the channel")),
       15_000
     );
-    child.once("exit", code => {
+    child.once("close", code => {
       clearTimeout(timer);
       resolve(code);
     });
@@ -414,8 +415,7 @@ test("codetour mcp-app serve --stdio exits when the Host closes the channel",
       child.stdin!.end();
     }
     assert.equal(await exitOf(child), 0, "the server exits once the channel is closed");
-    child.kill("SIGKILL");
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
   });
 
 test("the HTTP transport binds the loopback interface only", { timeout: 30_000 }, async () => {
@@ -461,6 +461,7 @@ test("codetour mcp-app serve --http serves the official client on loopback",
       [cli, "mcp-app", "serve", "--http", "--port", String(port)],
       { cwd: root, env: envWith(root), stdio: ["ignore", "ignore", "pipe"] }
     );
+    const closed = once(child, "close");
     const diagnostics = collect(child.stderr!);
     let client: Client | undefined;
     try {
@@ -473,8 +474,9 @@ test("codetour mcp-app serve --http serves the official client on loopback",
       assert.equal(first.step?.title, "Beginning");
     } finally {
       await client?.close().catch(() => {});
-      child.kill();
-      rmSync(root, { recursive: true, force: true });
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+      rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
     }
   });
 
@@ -560,10 +562,9 @@ test("codetour mcp-app serve refuses to start under the ACP-agent child marker",
         child.stdin!.end();
       }
       assert.equal(await exitOf(child), 0, "the unmarked Host launch serves and exits cleanly");
-      child.kill("SIGKILL");
       assert.equal(diagnostics(), "", "a healthy session writes no diagnostic");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
     }
   });
 

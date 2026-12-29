@@ -363,8 +363,8 @@ async function reading(
         () => !journals.some(journal => launches(journal).some(pid => processAlive(pid))),
         "ending the reading left its agent process behind"
       );
-      rmSync(root, { recursive: true, force: true });
-      rmSync(agentHome, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+      rmSync(agentHome, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
     }
   };
 }

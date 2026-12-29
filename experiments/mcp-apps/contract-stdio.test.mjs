@@ -37,7 +37,8 @@ const twoStepTour = {
 
 /** The identifier discovery assigns to a Tour file of the fixture workspace. */
 function tourId(root, name) {
-  return pathToFileURL(path.join(root, ".tours", name)).toString();
+  const canonicalRoot = realpathSync.native(root);
+  return pathToFileURL(path.join(canonicalRoot, ".tours", name)).toString();
 }
 
 /**
@@ -50,9 +51,9 @@ function tourId(root, name) {
  * always cleaned up. One shared seam for every stdio contract test (#463).
  */
 async function withMcpAppServerStdio(tourFiles, fn, env = {}) {
-  // Canonical spelling: the server resolves the workspace through Git, which
-  // returns the real path (macOS /private/... vs the /var/... tmpdir spelling).
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-stdio-")));
+  // Canonical spelling: the server resolves the workspace through its native
+  // real path (macOS /private/... and the Windows long form, not an 8.3 alias).
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "codetour-mcp-app-stdio-")));
   let client;
   try {
     execFileSync("git", ["init", "-q", root]);
@@ -314,7 +315,7 @@ test("stdio opens the current target through the declared VS Code CLI adapter", 
     const invocation = JSON.parse(readFileSync(path.join(root, "editor.json"), "utf8"));
     assert.deepEqual(invocation.argv, [
       "--goto",
-      `${realpathSync(path.join(root, "src", "first.ts"))}:1`
+      `${realpathSync.native(path.join(root, "src", "first.ts"))}:1`
     ]);
     assert.equal(invocation.cwd, root);
   }, { CODETOUR_EDITOR_ADAPTER: adapter });
